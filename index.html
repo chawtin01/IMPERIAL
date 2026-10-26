@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=50">
+  <link rel="stylesheet" href="style.css?v=51">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -167,6 +167,19 @@
     <button id="voice-end" class="pill end">End</button>
   </section>
 
+  <!-- Morning brief: a notice screen, with questions answered underneath (not saved as a chat) -->
+  <section id="brief" class="screen" hidden>
+    <header class="brief-head">
+      <div><h2 id="brief-hello">Good morning</h2><p id="brief-date" class="muted"></p></div>
+      <button id="brief-close" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div id="brief-body"></div>
+    <form id="brief-ask" class="field">
+      <input id="brief-input" placeholder="Ask about your brief" autocomplete="off" enterkeyhint="send">
+      <button type="submit" class="round" aria-label="Ask"><svg><use href="#i-send"/></svg></button>
+    </form>
+  </section>
+
   <!-- Live camera: point the phone at something and ask Opal about it -->
   <section id="camera" class="screen" hidden>
     <video id="cam-video" playsinline autoplay muted></video>
@@ -280,6 +293,6 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
-  <script type="module" src="app.js?v=50"></script>
+  <script type="module" src="app.js?v=51"></script>
 </body>
 </html>

@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.14.0";
-const BUILD = 50;
+const APP_VERSION = "1.14.1";
+const BUILD = 51;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -55,7 +55,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
-  const fades = from && ["splash", "voice", "camera"].some((s) => from.id === s || id === s);
+  const fades = from && ["splash", "voice", "camera", "brief"].some((s) => from.id === s || id === s);
   const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
   if (!slide || reduceMotion) {
@@ -2096,6 +2096,14 @@ function renderBanners() {
     b.querySelector("button").onclick = () => { p.done = true; savePromises(); };
     box.append(b);
   }
+  const today = store.get("briefToday", null);
+  if (today?.day === new Date().toDateString()) {
+    const b = document.createElement("div");
+    b.className = "banner";
+    b.innerHTML = `<span>☀️ Today's brief</span><button>Open</button>`;
+    b.querySelector("button").onclick = openBriefScreen;
+    box.append(b);
+  }
   for (const done of store.get("laterDone", [])) {
     const b = document.createElement("div");
     b.className = "banner";
@@ -2153,29 +2161,107 @@ function renderStudio() {
 // ---------- Morning brief ----------
 // The first time IMPERIAL opens each morning, Opal writes a short brief: weather, what you said you'd do, and news.
 function briefDue() {
-  return store.get("brief", true) && serverBrain() && new Date().getHours() >= 4 &&
+  return store.get("brief", true) && serverBrain() && new Date().getHours() >= 4 && $("lock").hidden !== false &&
     store.get("briefDay", "") !== new Date().toDateString() && chats.some((c) => c.messages.length);
 }
 
 async function runBrief() {
   store.set("briefDay", new Date().toDateString());
+  briefQA = [];
+  openBriefScreen();
+  $("brief-body").innerHTML = `<div class="brief-loading"><div class="ring"></div><p class="muted">Putting your brief together…</p></div>`;
   const parts = [];
   const place = store.get("briefPlace", "");
   const topics = store.get("briefTopics", "");
   const server = serverBrain();
-  if (place) parts.push(`Weather for ${place}:\n${await runTool({ name: "weather", arg: place }, server)}`);
-  const soon = Date.now() + 2 * 86400000;
-  const open = promises.filter((p) => !p.done && (!p.due || p.due < soon)).slice(0, 8);
-  if (open.length) parts.push(`Things I said I'd do:\n${open.map((p) => `- ${p.task}${p.due ? ` (${dueLabel(p.due)})` : ""}`).join("\n")}`);
-  const events = chats.flatMap((c) => c.messages.flatMap((m) => m.events ?? []))
-    .filter((e) => new Date(e.start) > Date.now() && new Date(e.start) < soon);
-  if (events.length) parts.push(`Events and reminders coming up:\n${events.map((e) => `- ${e.title}, ${eventWhen(e)}`).join("\n")}`);
-  if (topics && canSearch()) parts.push(`News:\n${await runTool({ name: "search", arg: `latest news today about ${topics}` }, server)}`);
-  const chat = { id: crypto.randomUUID(), title: `☀️ Morning brief · ${new Date().toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`,
-    updated: Date.now(), messages: [] };
-  chats.push(chat);
-  openChat(chat);
-  send(`Write my morning brief. Start with a short greeting, using my name if you know it. Then short parts for only what's below: weather, my day (what I said I'd do, and events), and 2 to 4 news headlines with links. Under 150 words. ${parts.length ? "" : "There's nothing below, so just wish me a good day and suggest setting a place and topics in Settings › Morning brief."}\n\n${parts.join("\n\n")}`, { hidden: true });
+  try {
+    if (place) parts.push(`Weather for ${place}:\n${await runTool({ name: "weather", arg: place }, server)}`);
+    const soon = Date.now() + 2 * 86400000;
+    const open = promises.filter((p) => !p.done && (!p.due || p.due < soon)).slice(0, 8);
+    if (open.length) parts.push(`Things I said I'd do:\n${open.map((p) => `- ${p.task}${p.due ? ` (${dueLabel(p.due)})` : ""}`).join("\n")}`);
+    const events = chats.flatMap((c) => c.messages.flatMap((m) => m.events ?? []))
+      .filter((e) => new Date(e.start) > Date.now() && new Date(e.start) < soon);
+    if (events.length) parts.push(`Events and reminders coming up:\n${events.map((e) => `- ${e.title}, ${eventWhen(e)}`).join("\n")}`);
+    if (topics && canSearch()) parts.push(`News:\n${await runTool({ name: "search", arg: `latest news today about ${topics}` }, server)}`);
+    const data = parts.join("\n\n");
+    const text = parts.length ? await askQuietly([opalSystem(server.model), { role: "user", content:
+      `Write my morning brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
+    store.set("briefToday", { day: new Date().toDateString(), text, data });
+  } catch (err) {
+    store.set("briefToday", { day: new Date().toDateString(), text: `*Couldn't put the brief together: ${plainError(err.message)}*`, data: parts.join("\n\n") });
+  }
+  if (!$("brief").hidden) renderBrief();
+}
+
+// The brief is its own screen, not a chat. Questions about it are answered underneath and aren't saved.
+let briefQA = [];
+
+function openBriefScreen() {
+  const hour = new Date().getHours();
+  const name = memories.map((m) => m.match(/(?:name is|called|i'm|i am)\s+([A-Z][a-z]+)/)?.[1]).find(Boolean);
+  $("brief-hello").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`;
+  $("brief-date").textContent = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  renderBrief();
+  show("brief");
+}
+
+function renderBrief() {
+  const today = store.get("briefToday", null);
+  if (!today || today.day !== new Date().toDateString()) return;
+  const body = $("brief-body");
+  body.replaceChildren();
+  const card = document.createElement("div");
+  card.className = "brief-card";
+  card.innerHTML = today.text ? render(today.text)
+    : render("Nothing to report yet. Add your town and some news topics in **Settings › Morning brief**, and tell me things you need to do.");
+  body.append(card);
+  // Today's promises, tickable right here.
+  const endOfToday = startOfDay(Date.now()) + 86400000;
+  const due = promises.filter((p) => !p.done && (!p.due || p.due < endOfToday)).slice(0, 6);
+  if (due.length) {
+    const list = document.createElement("div");
+    list.className = "brief-card";
+    list.innerHTML = `<strong class="h">To do</strong><ul class="brief-todo"></ul>`;
+    for (const p of due) {
+      const li = document.createElement("li");
+      li.innerHTML = `<input type="checkbox" aria-label="Done"><span></span><small></small>`;
+      li.querySelector("span").textContent = p.task;
+      li.querySelector("small").textContent = p.due ? dueLabel(p.due) : "";
+      li.querySelector("input").onchange = () => { p.done = true; savePromises(); li.classList.add("done"); };
+      list.querySelector("ul").append(li);
+    }
+    body.append(list);
+  }
+  for (const qa of briefQA) {
+    const q = document.createElement("p");
+    q.className = "brief-q";
+    q.textContent = qa.q;
+    const a = document.createElement("div");
+    a.className = "brief-a";
+    a.innerHTML = render(qa.a || "*Thinking…*");
+    body.append(q, a);
+  }
+  body.scrollTop = body.scrollHeight;
+}
+
+async function askBrief(question) {
+  question = question.trim();
+  const today = store.get("briefToday", null);
+  if (!question || !today || briefQA.some((qa) => !qa.a)) return;
+  $("brief-input").value = "";
+  const qa = { q: question, a: "" };
+  briefQA.push(qa);
+  renderBrief();
+  try {
+    qa.a = await askQuietly([
+      { role: "system", content: `${opalSystem(serverBrain()?.model).content}\n\nThe user is reading their morning brief and asking about it. Answer briefly and conversationally. Here is the brief:\n${today.text}\n\nAnd the information it was made from:\n${today.data}` },
+      ...briefQA.slice(0, -1).flatMap((x) => [{ role: "user", content: x.q }, { role: "assistant", content: x.a }]),
+      { role: "user", content: question },
+    ]);
+  } catch (err) {
+    qa.a = `*Couldn't answer that: ${plainError(err.message)}*`;
+  }
+  renderBrief();
 }
 
 // ---------- Ask later ----------
@@ -2353,8 +2439,15 @@ $("switch-brain").onclick = () => { store.set("readyModel", null); location.relo
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
-$("unlock").onclick = async () => { if (await unlock()) { lockNeeded = false; $("lock").hidden = true; } };
+$("unlock").onclick = async () => {
+  if (!(await unlock())) return;
+  lockNeeded = false;
+  $("lock").hidden = true;
+  if (briefDue()) runBrief();
+};
 $("lock-app").onchange = (e) => setLock(e.target.checked);
+$("brief-close").onclick = openList;
+$("brief-ask").onsubmit = (e) => { e.preventDefault(); askBrief($("brief-input").value); };
 $("brief-on").onchange = (e) => store.set("brief", e.target.checked);
 $("brief-place").onchange = (e) => store.set("briefPlace", e.target.value.trim());
 $("brief-topics").onchange = (e) => store.set("briefTopics", e.target.value.trim());
