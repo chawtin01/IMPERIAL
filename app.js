@@ -1,4 +1,4 @@
-import { CreateMLCEngine, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 import { instructions } from "./persona.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -379,9 +379,4 @@ if (Recognition) {
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();
-// The first version tried Qwen3 4B, which is too big for Safari. Free that storage once.
-if (!store.get("cleaned4B", false)) {
-  deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC").catch(() => {});
-  store.set("cleaned4B", true);
-}
 startup();
