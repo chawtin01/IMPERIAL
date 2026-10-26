@@ -64,14 +64,14 @@ jobs:
 
       - name: Quantize the weights
         run: |
-          mlc_llm convert_weight source-model --quantization "${{ inputs.quantization }}" -o "$OUT"
+          python -m mlc_llm convert_weight source-model --quantization "${{ inputs.quantization }}" -o "$OUT"
           rm -rf source-model/*.safetensors
           du -sh "$OUT"
 
       - name: Write the chat config
         run: |
           hf download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" --include "*.txt" --include "*.model"
-          mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
+          python -m mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
             --conv-template qwen2 --context-window-size 2048 --prefill-chunk-size 1024 -o "$OUT"
 
       - name: Compile the WebGPU library
@@ -79,7 +79,7 @@ jobs:
           source "$HOME/emsdk/emsdk_env.sh"
           export MLC_LLM_SOURCE_DIR="$HOME/mlc-llm"
           export TVM_SOURCE_DIR="$HOME/mlc-llm/3rdparty/tvm"
-          mlc_llm compile "$OUT/mlc-chat-config.json" --device webgpu -o "$LIB"
+          python -m mlc_llm compile "$OUT/mlc-chat-config.json" --device webgpu -o "$LIB"
           ls -la "$OUT"
 
       - name: Upload to Hugging Face
