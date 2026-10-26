@@ -18,9 +18,6 @@ on:
       hf_user:
         description: Your Hugging Face username
         required: true
-      mlc_version:
-        description: MLC nightly date to use, e.g. 0.20.dev123 (blank for the newest)
-        default: ""
 
 jobs:
   build:
@@ -39,24 +36,58 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install MLC LLM and Hugging Face tools
+      - name: Get the MLC LLM source
         run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/mlc-ai/mlc-llm.git "$HOME/mlc-llm"
+          cd "$HOME/mlc-llm" && git log -1 --format="mlc-llm %h %cd"
+
+      # The prebuilt MLC nightlies are out of step with each other (the mlc-llm wheel lags the
+      # TVM wheel) and crash while quantizing, so build both from the same source instead.
+      - name: Build TVM from source
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build llvm-18-dev libpolly-18-dev libzstd-dev
           python -m pip install --upgrade pip
-          # List the nightlies on offer, so a known-good one can be picked if the newest is broken.
-          python -m pip install --pre -f https://mlc.ai/wheels "mlc-llm-nightly-cpu==0.0.0" 2>&1 | grep -o "from versions: .*" | tr ',' '\n' | tail -25 || true
-          python -m pip install --pre -f https://mlc.ai/wheels "mlc-ai-nightly-cpu==0.0.0" 2>&1 | grep -o "from versions: .*" | tr ',' '\n' | tail -25 || true
-          v="${{ inputs.mlc_version }}"
-          if [ -n "$v" ]; then
-            python -m pip install --pre -f https://mlc.ai/wheels "mlc-llm-nightly-cpu==$v" "mlc-ai-nightly-cpu==$v"
-          else
-            python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
-          fi
+          cd "$HOME/mlc-llm/3rdparty/tvm"
+          mkdir -p build && cd build
+          cp ../cmake/config.cmake .
+          {
+            echo 'set(CMAKE_BUILD_TYPE Release)'
+            echo 'set(USE_LLVM "llvm-config-18 --ignore-libllvm --link-static")'
+            echo 'set(HIDE_PRIVATE_SYMBOLS ON)'
+            echo 'set(USE_CUDA OFF)'
+            echo 'set(USE_VULKAN OFF)'
+            echo 'set(USE_METAL OFF)'
+            echo 'set(USE_OPENCL OFF)'
+          } >> config.cmake
+          cmake .. -G Ninja
+          ninja -j"$(nproc)"
+          python -m pip install ../3rdparty/tvm-ffi
+          python -m pip install -e ../python
+          python -c "import tvm; print('tvm', tvm.__version__, tvm.__file__)"
+
+      - name: Build MLC LLM from source
+        run: |
+          cd "$HOME/mlc-llm"
+          mkdir -p build && cd build
+          {
+            echo 'set(TVM_SOURCE_DIR 3rdparty/tvm)'
+            echo 'set(CMAKE_BUILD_TYPE Release)'
+            echo 'set(USE_CUDA OFF)'
+            echo 'set(USE_CUTLASS OFF)'
+            echo 'set(USE_CUBLAS OFF)'
+            echo 'set(USE_ROCM OFF)'
+            echo 'set(USE_VULKAN OFF)'
+            echo 'set(USE_METAL OFF)'
+            echo 'set(USE_OPENCL OFF)'
+            echo 'set(USE_FLASHINFER OFF)'
+          } > config.cmake
+          cmake .. -G Ninja
+          ninja -j"$(nproc)"
+          # Newer NumPy rejects TVM dtype objects in astype; hand it the plain name.
+          grep -rl --include="*.py" "\.astype(dtype)" ../python | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
+          python -m pip install -e ../python
           python -m pip install -U huggingface_hub psutil
-          python -m pip list 2>/dev/null | grep -iE "tvm|mlc|numpy|dtypes|torch|safetensors"
-          # The nightly loaders hand NumPy a TVM dtype object, which newer NumPy rejects; give it the plain name.
-          site=$(python -c "import mlc_llm, os; print(os.path.dirname(mlc_llm.__file__))")
-          grep -rl --include="*.py" "\.astype(dtype)" "$site" | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
-          python -c "import mlc_llm, tvm; print('mlc_llm', mlc_llm.__file__); print('tvm', tvm.__version__)"
+          python -c "import mlc_llm; print('mlc_llm', mlc_llm.__file__)"
 
       - name: Install Emscripten (for the WebGPU library)
         run: |
@@ -68,23 +99,10 @@ jobs:
       - name: Build the web runtime
         run: |
           source "$HOME/emsdk/emsdk_env.sh"
-          git clone --depth 1 --recursive --shallow-submodules https://github.com/mlc-ai/mlc-llm.git "$HOME/mlc-llm"
           export MLC_LLM_SOURCE_DIR="$HOME/mlc-llm"
           export TVM_SOURCE_DIR="$HOME/mlc-llm/3rdparty/tvm"
           cd "$HOME/mlc-llm"
           ./web/prep_emcc_deps.sh
-
-      - name: Use MLC LLM's current Python code
-        # The mlc-llm nightly wheel lags far behind the TVM nightly it installs with, and the
-        # mismatch crashes while quantizing. Run the Python code from the source we just cloned,
-        # with the wheel's compiled library underneath.
-        run: |
-          wheel=$(python -c "import mlc_llm, os; print(os.path.dirname(mlc_llm.__file__))")
-          ls "$wheel"/*.so
-          grep -rl --include="*.py" "\.astype(dtype)" "$HOME/mlc-llm/python" | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
-          echo "PYTHONPATH=$HOME/mlc-llm/python" >> "$GITHUB_ENV"
-          echo "MLC_LIBRARY_PATH=$wheel" >> "$GITHUB_ENV"
-          PYTHONPATH="$HOME/mlc-llm/python" MLC_LIBRARY_PATH="$wheel" python -c "import mlc_llm; print('using', mlc_llm.__file__)"
 
       - name: Download the source model
         run: hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" --exclude "original/*"
