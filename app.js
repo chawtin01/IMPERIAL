@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.1.1";
-const BUILD = 28;
+const APP_VERSION = "1.1.2";
+const BUILD = 29;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -81,11 +81,11 @@ function show(id) {
 }
 
 // Swipe in from the left edge of a chat to go back, and swipe settings away to the left.
-function edgeSwipe(screen, fromEdge, direction, action) {
+function edgeSwipe(screen, fromEdge, direction, action, skip = () => false) {
   let x0 = null, y0 = 0;
   screen.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
-    x0 = !fromEdge || t.clientX < 28 ? t.clientX : null;
+    x0 = (!fromEdge || t.clientX < 28) && !skip() ? t.clientX : null;
     y0 = t.clientY;
   }, { passive: true });
   screen.addEventListener("touchend", (e) => {
@@ -801,6 +801,8 @@ $("delete-chat").onclick = () => {
 $("first-chat").onclick = newChat;
 edgeSwipe($("chat"), true, 1, () => $("back-btn").click());
 edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
+// Swiping right on the chats list starts a new chat (unless it's closing a row's Delete button).
+edgeSwipe($("list"), false, 1, newChat, () => openRow !== null);
 document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
 $("search").oninput = renderList;
 $("input").oninput = autosize;
