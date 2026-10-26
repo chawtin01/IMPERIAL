@@ -27,12 +27,35 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
 .muted { color: var(--muted); font-size: 14px; }
 
-/* The ring */
-.ring { flex: none; width: 72px; height: 72px; border-radius: 50%; border: 7px solid var(--opal);
-  box-shadow: 0 0 22px var(--opal-deep), inset 0 0 18px var(--opal-deep); }
-.ring.big { width: 130px; height: 130px; border-width: 13px; }
-.ring.glow { width: 88px; height: 88px; border-width: 8px; box-shadow: 0 0 40px var(--opal-deep), inset 0 0 22px var(--opal-deep); }
-.ring.tiny { width: 18px; height: 18px; border-width: 3px; margin-top: 3px; box-shadow: 0 0 8px var(--opal-deep); }
+/* The ring: a band of slowly flowing purples, like a lava lamp.
+   Two layers are cut to the band by a mask: a turning ombré, and soft blobs drifting the other way. */
+.ring { --w: 7px; position: relative; flex: none; width: 72px; height: 72px; border-radius: 50%;
+  box-shadow: 0 0 22px var(--opal-deep), inset 0 0 18px rgba(90, 30, 160, 0.6); }
+.ring::before, .ring::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - var(--w) - 0.5px), #000 calc(100% - var(--w)));
+  mask: radial-gradient(circle closest-side, transparent calc(100% - var(--w) - 0.5px), #000 calc(100% - var(--w))); }
+.ring::before { background: conic-gradient(#2a0a5c, #7b2fd0, #c39bff, #9d4edd, #3c0f7a, #d9b8ff, #6a2bb8, #2a0a5c);
+  animation: ring-spin 10s linear infinite; }
+.ring::after {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(240, 222, 255, 0.9), transparent 18%),
+    radial-gradient(circle at 50% 50%, rgba(40, 8, 90, 0.95), transparent 22%),
+    radial-gradient(circle at 50% 50%, rgba(190, 130, 255, 0.85), transparent 16%),
+    radial-gradient(circle at 50% 50%, rgba(110, 30, 190, 0.9), transparent 20%);
+  background-size: 140% 140%, 160% 160%, 120% 120%, 150% 150%;
+  background-repeat: no-repeat;
+  filter: blur(calc(var(--w) * 0.35));
+  animation: ring-spin 14s linear infinite reverse, ring-lava 6s ease-in-out infinite alternate; }
+.ring.big { --w: 13px; width: 130px; height: 130px; }
+.ring.glow { --w: 8px; width: 88px; height: 88px; box-shadow: 0 0 40px var(--opal-deep), inset 0 0 22px rgba(90, 30, 160, 0.6); }
+.ring.tiny { --w: 3px; width: 18px; height: 18px; margin-top: 3px; box-shadow: 0 0 8px var(--opal-deep); }
+@keyframes ring-spin { to { transform: rotate(360deg); } }
+@keyframes ring-lava {
+  0%   { background-position: 0% 0%, 100% 100%, 100% 0%, 0% 100%; }
+  50%  { background-position: 100% 30%, 0% 60%, 30% 100%, 80% 0%; }
+  100% { background-position: 40% 100%, 60% 0%, 0% 40%, 100% 70%; }
+}
+@media (prefers-reduced-motion: reduce) { .ring::before, .ring::after { animation: none; } }
 .pulse { animation: pulse 1.8s ease-in-out infinite; }
 @keyframes pulse { 50% { transform: scale(1.06); box-shadow: 0 0 44px var(--opal), inset 0 0 22px var(--opal-deep); } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
