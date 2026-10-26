@@ -1,11 +1,9 @@
-import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 import { instructions } from "./persona.js";
 
-// Safari gives a web page far less memory than a native app, so Opal starts with Qwen3 1.7B.
-// If loading crashes the page, the next launch steps down to 0.6B automatically.
-const MODELS = ["Qwen3-1.7B-q4f16_1-MLC", "Qwen3-0.6B-q4f16_1-MLC"];
-// A shorter context window keeps memory use down (about 3,000 words of conversation).
-const CHAT_OPTS = { context_window_size: 4096 };
+// Safari gives a web page far less memory than a native app, so Opal uses small models.
+// A shorter context window keeps memory use down (about 1,500 words of conversation).
+const CHAT_OPTS = { context_window_size: 2048 };
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -26,53 +24,97 @@ function show(id) {
 }
 
 // ---------- Model ----------
-async function loadModel() {
-  $("setup-retry").hidden = true;
+// Every step is written to storage straight away, so if iOS kills the page
+// we can still see on the next launch how far it got.
+function log(line) {
+  const entries = store.get("log", []);
+  entries.push(`${new Date().toLocaleTimeString()} ${line}`);
+  store.set("log", entries.slice(-40));
+  renderDiag();
+}
+
+let deviceInfo = "";
+function renderDiag() {
+  $("diag-text").textContent = deviceInfo + "\n\n" + store.get("log", []).join("\n");
+}
+
+async function collectDeviceInfo() {
+  const lines = [`Browser: ${navigator.userAgent}`, `Standalone: ${matchMedia("(display-mode: standalone)").matches}`];
+  try {
+    const est = await navigator.storage?.estimate?.();
+    if (est) lines.push(`Storage used: ${(est.usage / 1e9).toFixed(2)} GB of ${(est.quota / 1e9).toFixed(1)} GB`);
+  } catch {}
   if (!navigator.gpu) {
-    $("setup-title").textContent = "This browser can't run Opal";
-    $("setup-detail").textContent = "Opal needs WebGPU. Update your iPhone to the latest iOS and open IMPERIAL in Safari.";
-    return;
-  }
-  const available = new Set(prebuiltAppConfig.model_list.map((m) => m.model_id));
-  const models = MODELS.filter((m) => available.has(m));
-
-  // If the last launch died while loading a model, iOS ran out of memory: skip that one.
-  const crashed = store.get("loading", null);
-  if (crashed) {
-    const skip = new Set([...store.get("tooBig", []), crashed]);
-    store.set("tooBig", [...skip]);
-    store.set("loading", null);
-    deleteModelAllInfoInCache(crashed).catch(() => {});
-  }
-  // The first version tried Qwen3 4B, which is too big for Safari. Free that storage once.
-  if (!store.get("cleaned4B", false)) {
-    deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC").catch(() => {});
-    store.set("cleaned4B", true);
-  }
-  const tooBig = new Set(store.get("tooBig", []));
-
-  for (const id of models.filter((m) => !tooBig.has(m))) {
+    lines.push("WebGPU: not available");
+  } else {
     try {
-      $("setup-title").textContent = "Waking Opal up";
-      store.set("loading", id);
-      engine = await CreateMLCEngine(id, {
-        initProgressCallback: (r) => {
-          $("setup-progress").value = r.progress ?? 0;
-          $("setup-detail").textContent = r.text;
-        },
-      }, CHAT_OPTS);
-      store.set("loading", null);
-      modelName = id.split("-q4")[0].replace("-", " ");
-      openList();
-      return;
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) lines.push("WebGPU: no adapter");
+      else {
+        lines.push(`WebGPU: yes, shader-f16 ${adapter.features.has("shader-f16") ? "yes" : "no"}`);
+        lines.push(`maxBufferSize ${(adapter.limits.maxBufferSize / 1e6).toFixed(0)} MB, maxStorageBuffer ${(adapter.limits.maxStorageBufferBindingSize / 1e6).toFixed(0)} MB`);
+      }
     } catch (err) {
-      console.error(err);
-      store.set("loading", null);
-      $("setup-detail").textContent = `Couldn't load ${id}: ${err.message}`;
+      lines.push(`WebGPU adapter error: ${err.message}`);
     }
   }
-  $("setup-title").textContent = "Opal couldn't start";
-  $("setup-retry").hidden = false;
+  deviceInfo = lines.join("\n");
+  renderDiag();
+}
+
+function setupMessage(title, detail) {
+  $("setup-title").textContent = title;
+  $("setup-detail").textContent = detail;
+}
+
+async function startup() {
+  await collectDeviceInfo();
+  const crashed = store.get("loading", null);
+  if (crashed) {
+    store.set("loading", null);
+    log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
+    setupMessage("Opal crashed last time",
+      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
+    $("diag").open = true;
+    return;
+  }
+  const ready = store.get("readyModel", null);
+  if (ready) loadModel(ready);
+}
+
+async function loadModel(id) {
+  if (!navigator.gpu) {
+    setupMessage("This browser can't run Opal", "Opal needs WebGPU. Update your iPhone to the latest iOS.");
+    return;
+  }
+  $("setup-choices").hidden = true;
+  $("setup-progress").hidden = false;
+  setupMessage("Waking Opal up", "Starting…");
+  store.set("loading", id);
+  log(`Loading ${id}`);
+  let lastLogged = -1;
+  try {
+    engine = await CreateMLCEngine(id, {
+      initProgressCallback: (r) => {
+        $("setup-progress").value = r.progress ?? 0;
+        $("setup-detail").textContent = r.text;
+        const step = Math.floor((r.progress ?? 0) * 10);
+        if (step !== lastLogged) { lastLogged = step; log(r.text); }
+      },
+    }, CHAT_OPTS);
+    store.set("loading", null);
+    store.set("readyModel", id);
+    log(`Loaded ${id}`);
+    modelName = id.split("-q4")[0].replace("-", " ");
+    openList();
+  } catch (err) {
+    store.set("loading", null);
+    log(`Error: ${err.message}`);
+    $("setup-choices").hidden = false;
+    $("setup-progress").hidden = true;
+    setupMessage("Opal couldn't start", err.message);
+    $("diag").open = true;
+  }
 }
 
 // ---------- Chat list ----------
@@ -306,7 +348,9 @@ function autosize() {
 }
 
 // ---------- Wiring ----------
-$("setup-retry").onclick = () => { store.set("tooBig", []); loadModel(); };
+document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = () => loadModel(b.dataset.model));
+$("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
+$("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
 $("close-sheet").onclick = openList;
@@ -335,4 +379,9 @@ if (Recognition) {
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();
-loadModel();
+// The first version tried Qwen3 4B, which is too big for Safari. Free that storage once.
+if (!store.get("cleaned4B", false)) {
+  deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC").catch(() => {});
+  store.set("cleaned4B", true);
+}
+startup();

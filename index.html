@@ -17,10 +17,18 @@
   <section id="setup" class="screen center">
     <div class="ring pulse big"></div>
     <h1 class="wordmark">IMPERIAL</h1>
-    <p id="setup-title">Waking Opal up</p>
-    <progress id="setup-progress" max="1" value="0"></progress>
-    <p id="setup-detail" class="muted">One-time download, about 1 GB. Use Wi-Fi and keep this screen open.</p>
-    <button id="setup-retry" hidden>Try again</button>
+    <p id="setup-title">Ready to wake Opal</p>
+    <progress id="setup-progress" max="1" value="0" hidden></progress>
+    <p id="setup-detail" class="muted">One-time download. Use Wi-Fi and keep this screen open.</p>
+    <div id="setup-choices" class="choices">
+      <button data-model="Qwen3-1.7B-q4f16_1-MLC">Wake Opal <span>Qwen3 1.7B · about 1 GB</span></button>
+      <button data-model="Qwen3-0.6B-q4f16_1-MLC" class="secondary">Lighter brain <span>Qwen3 0.6B · about 400 MB</span></button>
+    </div>
+    <details id="diag">
+      <summary>Details for Claude</summary>
+      <pre id="diag-text"></pre>
+      <button id="diag-copy" class="secondary">Copy details</button>
+    </details>
   </section>
 
   <!-- Chat list -->
@@ -71,6 +79,7 @@
       <label class="toggle"><input type="checkbox" id="speak"> Read replies aloud</label>
       <label class="toggle"><input type="checkbox" id="deep"> Think deeply before answering (slower, better on hard problems)</label>
       <p class="muted" id="model-info"></p>
+      <button id="switch-brain" class="text">Switch brain</button>
     </div>
   </section>
 

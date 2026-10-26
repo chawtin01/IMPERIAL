@@ -19,7 +19,7 @@ input, textarea { font: inherit; color: var(--fg); background: var(--field); bor
 .center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
 .muted { color: var(--muted); font-size: 14px; }
 
-.ring { width: 72px; height: 72px; border-radius: 50%; border: 7px solid var(--opal);
+.ring { flex: none; width: 72px; height: 72px; border-radius: 50%; border: 7px solid var(--opal);
   box-shadow: 0 0 22px var(--opal-deep), inset 0 0 18px var(--opal-deep); }
 .ring.big { width: 130px; height: 130px; border-width: 13px; }
 .ring.tiny { width: 16px; height: 16px; border-width: 2.5px; flex: none; margin-top: 4px; }
@@ -32,7 +32,14 @@ input, textarea { font: inherit; color: var(--fg); background: var(--field); bor
 progress { width: 220px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--field); }
 progress::-webkit-progress-bar { background: var(--field); border-radius: 3px; }
 progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; }
-#setup button { background: var(--opal); padding: 10px 22px; border-radius: 20px; }
+.choices { display: flex; flex-direction: column; gap: 10px; width: min(300px, 100%); }
+.choices button, #diag-copy { background: var(--opal); padding: 12px 20px; border-radius: 22px; font-weight: 600; }
+.choices button span { display: block; font-size: 13px; font-weight: 400; opacity: 0.8; }
+.choices .secondary, #diag-copy { background: var(--field); }
+#diag { width: min(340px, 100%); text-align: left; color: var(--muted); font-size: 13px; }
+#diag summary { text-align: center; cursor: pointer; }
+#diag pre { white-space: pre-wrap; word-break: break-word; background: var(--field); border-radius: 10px; padding: 10px; max-height: 40vh; overflow-y: auto; }
+#setup { overflow-y: auto; justify-content: safe center; }
 
 .bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; min-height: 52px; }
 .bar h2 { font-size: 16px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 65%; }
