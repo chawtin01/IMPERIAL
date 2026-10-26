@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.9.0";
-const BUILD = 42;
+const APP_VERSION = "1.9.1";
+const BUILD = 43;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -576,6 +576,7 @@ async function send(text) {
           store.set("visionModel", seer);
         }
         answeredBy = `${server.model} · server`;
+        if (server.switched) note = `*${server.switched} has used its free allowance for now, so ${server.model} answered.*\n\n`;
         return;
       } catch (err) {
         // Only fall back if the server never started answering (no signal, server down).
@@ -830,7 +831,9 @@ function renderUsage() {
     fraction = u.leftRequests / u.limitRequests;
     text += ` The server allows ${u.limitRequests.toLocaleString()} a day, with ${u.leftRequests.toLocaleString()} left.`;
   }
-  if (u.limitedAt && Date.now() - u.limitedAt < 3600000) text += " You hit the per-minute limit recently, so the phone brain stepped in.";
+  const rest = Object.entries(store.get("resting", {})).filter(([, until]) => until > Date.now());
+  if (rest.length) text += ` Resting until their allowance returns: ${rest.map(([m, until]) =>
+    `${m} (${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`).join(", ")}. Other brains on the server answer meanwhile.`;
   $("usage-text").textContent = text;
   $("usage-meter").hidden = fraction === null;
   if (fraction !== null) $("usage-meter").value = fraction;
@@ -847,7 +850,66 @@ function serverBrain() {
 let controller = null;
 // Free tiers cap how long a reply can be, so ask for a modest length and shrink it if refused.
 let serverMaxTokens = 800;
+
+// Free servers like Groq give each of their brains its own daily allowance. When the chosen brain
+// runs out, it rests until its allowance comes back and the next best brain on the server answers.
+const BACKUP_BRAINS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2", "meta-llama/llama-4-maverick",
+  "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
+let serverModels = null;
+
+function resting(model) {
+  const rest = store.get("resting", {});
+  return rest[model] > Date.now();
+}
+
+// "Please try again in 1h2m3.5s" → milliseconds. Unknown waits count as a minute.
+function restFor(model, message) {
+  const m = message.match(/try again in ((?:[\d.]+h)?(?:[\d.]+m(?!s))?(?:[\d.]+s)?(?:[\d.]+ms)?)/);
+  let ms = /per day/i.test(message) ? 3600000 : 60000;
+  if (m && m[1]) {
+    const part = (unit) => Number(m[1].match(new RegExp(`([\\d.]+)${unit}`))?.[1] ?? 0);
+    ms = part("h") * 3600000 + part("m(?!s)") * 60000 + part("(?<!m)s") * 1000 + part("ms") || ms;
+  }
+  const rest = store.get("resting", {});
+  for (const k in rest) if (rest[k] < Date.now()) delete rest[k];
+  rest[model] = Date.now() + ms;
+  store.set("resting", rest);
+  log(`${model} is resting for ${Math.round(ms / 60000)} minutes`);
+}
+
+async function backupBrain(server) {
+  try {
+    serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
+      .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
+  } catch {
+    serverModels = [];
+  }
+  return BACKUP_BRAINS.filter((id) => id !== server.model && serverModels.includes(id) && !resting(id))[0] ?? null;
+}
+
 async function askServer(server, messages, onText) {
+  const chosen = server.model;
+  for (let hop = 0; ; hop++) {
+    if (resting(server.model)) {
+      const next = await backupBrain(server);
+      if (!next) throw new Error("Server replied 429: every brain on the server has used its free allowance for now");
+      log(`${server.model} is resting, ${next} is answering`);
+      server.model = next;
+    }
+    // Only Qwen brains understand the "/no_think" switch.
+    if (!/qwen/i.test(server.model)) for (const m of messages) if (typeof m.content === "string") m.content = m.content.replace(/ \/no_think$/, "");
+    try {
+      await askServerSized(server, messages, onText);
+      if (server.model !== chosen) server.switched = chosen;
+      return;
+    } catch (err) {
+      if (!/Server replied 429/.test(err.message) || /Request too large/.test(err.message) || hop >= 4) throw err;
+      restFor(server.model, err.message);
+    }
+  }
+}
+
+async function askServerSized(server, messages, onText) {
   try {
     return await askServerOnce(server, messages, onText, serverMaxTokens);
   } catch (err) {
@@ -872,7 +934,7 @@ async function askServerOnce(server, messages, onText, maxTokens) {
   });
   clearTimeout(timer);
   recordUsage(res);
-  if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 600)}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
