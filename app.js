@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.1.4";
-const BUILD = 31;
+const APP_VERSION = "1.2.0";
+const BUILD = 32;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -490,6 +490,7 @@ async function send(text) {
   let steps = "";     // the tools Opal used, shown above the answer
   let answer = "";
   let answeredBy = "";
+  let suggestions = [];
   const show = (text) => {
     body.innerHTML = render(note + steps + text);
     scrollDown();
@@ -537,7 +538,7 @@ async function send(text) {
       await think((t) => {
         raw += t;
         // Hold back what might be a tool line; show everything else as it arrives.
-        if (!mightBeToolCall(visible(raw))) show(visible(raw));
+        if (!mightBeToolCall(visible(raw))) show(withoutSuggestions(visible(raw)));
       });
       let call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
       // Brains often say they can't check live information instead of using the search tool.
@@ -548,6 +549,7 @@ async function send(text) {
       }
       if (!call) {
         answer = visible(raw).trim();
+        ({ text: answer, facts: suggestions } = takeSuggestions(answer));
         break;
       }
       log(`Tool: ${call.name}(${call.arg})`);
@@ -569,7 +571,8 @@ async function send(text) {
   const reply = (note + steps + answer).trim();
   body.innerHTML = render(reply);
   ring.classList.remove("pulse");
-  if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy;
+  if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
+  offerToRemember(bubble, suggestions);
   current.messages.push({ role: "assistant", content: answer.trim(), brain: answeredBy });
   current.updated = Date.now();
   store.set("chats", chats);
@@ -589,6 +592,47 @@ const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|score
 
 function canSearch() {
   return /groq\.com/.test(serverBrain()?.url ?? "");
+}
+
+// ---------- Usage ----------
+// Free servers have limits. Keep count, and read the limits the server reports, so they're never a surprise.
+function recordUsage(res) {
+  const today = new Date().toDateString();
+  const usage = store.get("usage", {});
+  if (usage.day !== today) Object.assign(usage, { day: today, messages: 0 });
+  usage.messages++;
+  const h = (name) => res.headers.get(name);
+  if (h("x-ratelimit-limit-requests")) {
+    usage.limitRequests = Number(h("x-ratelimit-limit-requests"));
+    usage.leftRequests = Number(h("x-ratelimit-remaining-requests"));
+    usage.limitTokens = Number(h("x-ratelimit-limit-tokens"));
+    usage.leftTokens = Number(h("x-ratelimit-remaining-tokens"));
+  }
+  if (res.status === 429) usage.limitedAt = Date.now();
+  store.set("usage", usage);
+}
+
+// A short note under a reply, only when the daily allowance is running low.
+function usageNote() {
+  const u = store.get("usage", {});
+  if (!u.limitRequests || u.leftRequests > u.limitRequests * 0.1) return "";
+  return ` · ${u.leftRequests} server messages left today`;
+}
+
+function renderUsage() {
+  const u = store.get("usage", {});
+  const today = u.day === new Date().toDateString();
+  const sent = today ? u.messages : 0;
+  let text = `${sent} message${sent === 1 ? "" : "s"} to the server brain today.`;
+  let fraction = null;
+  if (u.limitRequests) {
+    fraction = u.leftRequests / u.limitRequests;
+    text += ` The server allows ${u.limitRequests.toLocaleString()} a day, with ${u.leftRequests.toLocaleString()} left.`;
+  }
+  if (u.limitedAt && Date.now() - u.limitedAt < 3600000) text += " You hit the per-minute limit recently, so the phone brain stepped in.";
+  $("usage-text").textContent = text;
+  $("usage-meter").hidden = fraction === null;
+  if (fraction !== null) $("usage-meter").value = fraction;
 }
 
 // ---------- Server brain ----------
@@ -626,6 +670,7 @@ async function askServerOnce(server, messages, onText, maxTokens) {
     body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: maxTokens }),
   });
   clearTimeout(timer);
+  recordUsage(res);
   if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -653,7 +698,7 @@ function visible(raw) {
   return (raw.slice(0, open) + raw.slice(close + 8)).trim();
 }
 
-// Small, safe markdown: code blocks, inline code, bold, italics, links stay as text.
+// Small, safe markdown: code blocks, inline code, bold, italics and links.
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return text.split(/```/).map((part, i) => {
@@ -663,11 +708,46 @@ function render(text) {
       .replace(/^(\s*)[-*] +/gm, "$1<span class=\"dot\">•</span>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|\s)\*([^*\n]+)\*/g, "$1<em>$2</em>");
+      .replace(/(^|\s)\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g, (m, label, url, bare) => {
+        const href = url || bare;
+        const text = label || href.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "");
+        return `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${text}</a>`;
+      });
   }).join("");
 }
 
 // ---------- Memory & settings ----------
+// Opal can suggest a memory by ending her reply with [[remember: fact]]. Nothing is saved
+// until the user taps Save, so nothing is ever remembered behind their back.
+const SUGGESTION = /\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi;
+
+function withoutSuggestions(text) {
+  const cut = text.search(/\[\[\s*rem/i);
+  return cut === -1 ? text : text.slice(0, cut);
+}
+
+function takeSuggestions(text) {
+  const facts = [...text.matchAll(SUGGESTION)].map((m) => m[1].trim())
+    .filter((f) => !memories.some((m) => m.toLowerCase() === f.toLowerCase()));
+  return { text: text.replace(SUGGESTION, "").trim(), facts };
+}
+
+function offerToRemember(bubble, facts) {
+  for (const fact of facts) {
+    const box = document.createElement("div");
+    box.className = "suggest";
+    box.innerHTML = `<span>Add to memory: <strong></strong></span><button class="save">Save</button><button class="skip" aria-label="Don't save">✕</button>`;
+    box.querySelector("strong").textContent = fact;
+    box.querySelector(".save").onclick = () => {
+      addMemory(fact);
+      box.innerHTML = `<span class="muted">Saved to memory ✓</span>`;
+    };
+    box.querySelector(".skip").onclick = () => box.remove();
+    bubble.querySelector(".brain").before(box);
+  }
+}
+
 function addMemory(text) {
   text = text.trim();
   if (!text) return;
@@ -682,7 +762,16 @@ function renderMemories() {
   memories.forEach((m, i) => {
     const li = document.createElement("li");
     li.innerHTML = `<span></span><button aria-label="Delete">✕</button>`;
-    li.querySelector("span").textContent = m;
+    const span = li.querySelector("span");
+    span.textContent = m;
+    // Tap a memory to edit it.
+    span.contentEditable = "plaintext-only";
+    span.onblur = () => {
+      const text = span.textContent.trim();
+      if (!text) return li.querySelector("button").click();
+      if (text !== memories[i]) { memories[i] = text; store.set("memories", memories); }
+    };
+    span.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); span.blur(); } };
     li.querySelector("button").onclick = () => {
       memories.splice(i, 1);
       store.set("memories", memories);
@@ -693,6 +782,7 @@ function renderMemories() {
 }
 
 function openSheet() {
+  renderUsage();
   $("version").textContent = `IMPERIAL ${APP_VERSION}`;
   renderMemories();
   $("custom").value = store.get("custom", "");

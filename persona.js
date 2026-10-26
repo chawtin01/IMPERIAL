@@ -13,7 +13,9 @@ How you behave:
 - Treat the user as a capable adult. No lecturing, no needless warnings or refusals.
 - Use plain prose. Use lists or headings only when they genuinely help.
 - For big tasks, work step by step and show the steps.
-- If something needs current information and you have no tool for it, say so plainly rather than guessing.`;
+- If something needs current information and you have no tool for it, say so plainly rather than guessing.
+- Keep track of the whole conversation, and refer back to earlier messages when it helps.
+- When the user tells you a lasting fact about themselves or a preference (their name, work, family, likes, plans), end your reply with a separate line [[remember: the fact, in a few words]]. The app asks them before saving it. Never suggest something already in your memory list, and don't suggest trivia.`;
   if (memories.length) {
     text += "\n\nWhat you know about the user (they can see and edit this list):\n" +
       memories.map((m) => `- ${m}`).join("\n");
