@@ -199,11 +199,19 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 
 /* Photos */
 .msg.user img { display: block; max-width: 220px; max-height: 260px; border-radius: 14px; margin: 2px 0 8px; }
-#attachment { position: relative; width: 72px; margin: 0 0 8px 6px; }
-#attachment img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); display: block; }
-#attachment button { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%;
-  background: var(--raised); color: var(--fg); display: grid; place-items: center; }
-#attachment button svg { width: 14px; height: 14px; }
+#attachment { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 8px 6px; padding-top: 8px; }
+#attachment.reading::after { content: "Reading…"; align-self: center; color: var(--muted); font-size: 14px; }
+#attachment .att { position: relative; }
+#attachment .photo img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); display: block; }
+#attachment .file-chip { height: 44px; padding: 0 14px; background: var(--raised); }
+#attachment .remove { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--raised); border: 1px solid var(--line); color: var(--fg); display: grid; place-items: center; }
+#attachment .remove svg { width: 14px; height: 14px; }
+.file-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 220px; padding: 8px 12px; border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line); font-size: 14px; }
+.file-chip svg { width: 18px; height: 18px; flex: none; color: var(--opal-bright); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.user .file-chip { display: flex; margin: 2px 0 8px; }
 
 /* Code blocks and document cards */
 .msg .code { background: var(--field); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin: 6px 0; white-space: normal; }

@@ -1,5 +1,6 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
+import { readFile, isPhoto } from "./files.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -7,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.8.3";
-const BUILD = 41;
+const APP_VERSION = "1.9.0";
+const BUILD = 42;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -432,7 +433,7 @@ function openChat(chat) {
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
   chat.messages.forEach((m) => {
-    const div = addBubble(m.role, m.content, m.brain, m.photo);
+    const div = addBubble(m.role, m.content, m.brain, m.photo, m.files);
     attachBlocks(div, m);
     if (m.events) showEvents(div, m.events);
   });
@@ -445,11 +446,12 @@ function updateEmpty() {
   $("empty").hidden = current.messages.length > 0 || busy;
 }
 
-function addBubble(role, text, brain = "", photo = null) {
+function addBubble(role, text, brain = "", photo = null, files = []) {
   const div = document.createElement("div");
   div.className = `msg ${role === "user" ? "user" : "opal"}`;
   if (role === "user") {
     div.textContent = text;
+    for (const name of [...(files ?? [])].reverse()) div.prepend(fileChip(name));
     if (photo) {
       const img = document.createElement("img");
       img.src = photo;
@@ -487,7 +489,13 @@ function systemPrompt(serverModel) {
   // Messages too old to send in full are passed on as a summary, so Opal keeps the thread.
   if (current?.summary) text += `\n\nEarlier in this chat (summary of messages no longer shown to you):\n${current.summary}`;
   const project = projects.find((p) => p.id === current?.project);
-  if (project) text += projectContext(project, serverModel ? 12000 : 1500);
+  let room = serverModel ? 12000 : 1500;
+  if (current?.files?.length) {
+    const shared = chatFilesContext(current.files, room);
+    room = Math.max(0, room - shared.length);
+    text += shared;
+  }
+  if (project) text += projectContext(project, room);
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -495,18 +503,24 @@ function systemPrompt(serverModel) {
 async function send(text) {
   text = text.trim();
   const photo = pendingPhoto;
-  if ((!text && !photo) || busy) return;
-  if (photo && !text) text = "What's in this photo?";
+  const files = pendingFiles;
+  if ((!text && !photo && !files.length) || busy) return;
+  if (!text) text = photo && files.length ? "Have a look at these and tell me what's in them."
+    : photo ? "What's in this photo?"
+    : files.length > 1 ? "Read these files and tell me what's in them." : "Read this file and tell me what's in it.";
   busy = true;
   $("input").value = "";
   autosize();
   clearPhoto();
-  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }) });
+  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }),
+    ...(files.length && { files: files.map((f) => f.name) }) });
+  // Files stay with the chat, so Opal can keep answering questions about them later on.
+  if (files.length) current.files = [...(current.files ?? []).filter((f) => !files.some((n) => n.name === f.name)), ...files];
   if (current.messages.length === 1) {
-    current.title = (photo ? "📷 " : "") + text.slice(0, 40);
+    current.title = (photo ? "📷 " : files.length ? "📄 " : "") + text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
-  addBubble("user", text, "", photo?.thumb);
+  addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
   updateEmpty();
 
   const bubble = addBubble("assistant", "");
@@ -672,9 +686,32 @@ function canSearch() {
   return /groq\.com/.test(serverBrain()?.url ?? "");
 }
 
-// ---------- Photos ----------
+// ---------- Photos and files ----------
 // A photo is shrunk before sending: a 1,280px copy for the brain, and a small thumbnail kept in the chat.
+// Other files are turned into text that Opal reads (see files.js).
 let pendingPhoto = null;
+let pendingFiles = [];
+
+async function pickAttachments(list) {
+  for (const file of list) {
+    try {
+      if (isPhoto(file)) await pickPhoto(file);
+      else {
+        const tray = $("attachment");
+        tray.hidden = false;
+        tray.classList.add("reading");
+        const read = await readFile(file);
+        pendingFiles = [...pendingFiles.filter((f) => f.name !== read.name), read];
+      }
+    } catch (err) {
+      alert(`Couldn't open ${file.name}: ${err.message}`);
+    } finally {
+      $("attachment").classList.remove("reading");
+    }
+  }
+  $("photo-input").value = "";
+  renderAttachments();
+}
 
 async function pickPhoto(file) {
   if (!file) return;
@@ -688,16 +725,64 @@ async function pickPhoto(file) {
     return canvas.toDataURL("image/jpeg", quality);
   };
   pendingPhoto = { full: shrink(1280, 0.85), thumb: shrink(360, 0.7) };
-  $("attachment-img").src = pendingPhoto.thumb;
-  $("attachment").hidden = false;
-  $("input").placeholder = "Ask about this photo";
+}
+
+function fileChip(name) {
+  const chip = document.createElement("span");
+  chip.className = "file-chip";
+  chip.innerHTML = `<svg><use href="#i-file"/></svg><span></span>`;
+  chip.querySelector("span").textContent = name;
+  return chip;
+}
+
+// The tray above the message box, showing what will be sent with the next message.
+function renderAttachments() {
+  const tray = $("attachment");
+  tray.replaceChildren();
+  const remove = (item, onRemove) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "remove";
+    b.setAttribute("aria-label", "Remove");
+    b.innerHTML = `<svg><use href="#i-close"/></svg>`;
+    b.onclick = () => { onRemove(); renderAttachments(); };
+    item.append(b);
+    tray.append(item);
+  };
+  if (pendingPhoto) {
+    const item = document.createElement("div");
+    item.className = "att photo";
+    item.innerHTML = `<img alt="Photo to send">`;
+    item.querySelector("img").src = pendingPhoto.thumb;
+    remove(item, () => (pendingPhoto = null));
+  }
+  for (const f of pendingFiles) {
+    const item = document.createElement("div");
+    item.className = "att";
+    item.append(fileChip(f.name));
+    remove(item, () => (pendingFiles = pendingFiles.filter((x) => x !== f)));
+  }
+  tray.hidden = !pendingPhoto && !pendingFiles.length;
+  $("input").placeholder = pendingPhoto && !pendingFiles.length ? "Ask about this photo"
+    : pendingFiles.length ? `Ask about ${pendingFiles.length > 1 ? "these files" : "this file"}` : "Message Opal";
 }
 
 function clearPhoto() {
   pendingPhoto = null;
-  $("attachment").hidden = true;
+  pendingFiles = [];
   $("photo-input").value = "";
-  $("input").placeholder = "Message Opal";
+  renderAttachments();
+}
+
+// Files shared in this chat, passed to Opal with as much of each as there's room for.
+function chatFilesContext(files, room) {
+  let text = "\n\nFiles the user has shared in this chat (newest last). Answer questions about them from this text:";
+  for (const file of files) {
+    const share = Math.max(400, Math.floor(room / files.length));
+    const part = file.text.slice(0, share);
+    text += `\n\nFile "${file.name}":\n${part}${part.length < file.text.length || file.cut ? "\n[rest of file left out]" : ""}`;
+  }
+  return text;
 }
 
 async function findVisionModel(server) {
@@ -972,12 +1057,12 @@ function renderProjectFiles() {
 
 async function addProjectFiles(files) {
   for (const file of files) {
-    const text = await file.text();
-    if (/[\x00-\x08]/.test(text.slice(0, 2000))) {
-      alert(`${file.name} isn't a text file. Projects can hold text, notes, CSV, code and similar files.`);
-      continue;
+    try {
+      const { name, text } = await readFile(file);
+      editing.files.push({ name, text });
+    } catch (err) {
+      alert(`Couldn't add ${file.name}: ${err.message}`);
     }
-    editing.files.push({ name: file.name, text: text.slice(0, 100000) });
   }
   saveProjects();
   renderProjectFiles();
@@ -1385,8 +1470,7 @@ $("canvas-share").onclick = () => navigator.share?.({ title: $("canvas-title").t
 if (!navigator.share) $("canvas-share").style.visibility = "hidden";
 $("canvas-ask").onsubmit = (e) => { e.preventDefault(); editCanvas($("canvas-input").value); };
 $("attach-btn").onclick = () => $("photo-input").click();
-$("photo-input").onchange = () => pickPhoto($("photo-input").files[0]).catch((err) => alert(`Couldn't open that photo: ${err.message}`));
-$("attachment-remove").onclick = clearPhoto;
+$("photo-input").onchange = () => pickAttachments([...$("photo-input").files]);
 $("mic-btn").hidden = !Recognition;
 $("mic-btn").onclick = openVoice;
 $("voice-end").onclick = closeVoice;
