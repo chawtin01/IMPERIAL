@@ -1,0 +1,93 @@
+# Builds a custom brain for Opal on GitHub's free machines and uploads it to Hugging Face.
+# Run it from the Actions tab: "Build brain" > Run workflow.
+# Needs a repository secret HF_TOKEN (a Hugging Face token with write access).
+name: Build brain
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_model:
+        description: Hugging Face model to start from
+        default: Qwen/Qwen3-4B
+      quantization:
+        description: MLC quantization (q3f16_1 is 3-bit, q4f16_1 is 4-bit)
+        default: q3f16_1
+      name:
+        description: Name for the built brain
+        default: Qwen3-4B-q3f16_1-MLC
+      hf_user:
+        description: Your Hugging Face username
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      OUT: dist/${{ inputs.name }}
+      LIB: dist/${{ inputs.name }}/${{ inputs.name }}-webgpu.wasm
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install MLC LLM and Hugging Face tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+          python -m pip install -U "huggingface_hub[cli]" hf_transfer
+          python -c "import mlc_llm, tvm; print('mlc_llm', mlc_llm.__file__); print('tvm', tvm.__version__)"
+
+      - name: Install Emscripten (for the WebGPU library)
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          cd "$HOME/emsdk"
+          ./emsdk install 3.1.56
+          ./emsdk activate 3.1.56
+
+      - name: Build the web runtime
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/mlc-ai/mlc-llm.git "$HOME/mlc-llm"
+          export MLC_LLM_SOURCE_DIR="$HOME/mlc-llm"
+          export TVM_SOURCE_DIR="$HOME/mlc-llm/3rdparty/tvm"
+          cd "$HOME/mlc-llm"
+          ./web/prep_emcc_deps.sh
+
+      - name: Download the source model
+        env:
+          HF_HUB_ENABLE_HF_TRANSFER: "1"
+        run: huggingface-cli download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" "original/*"
+
+      - name: Quantize the weights
+        run: |
+          mlc_llm convert_weight source-model --quantization "${{ inputs.quantization }}" -o "$OUT"
+          rm -rf source-model/*.safetensors
+          du -sh "$OUT"
+
+      - name: Write the chat config
+        run: |
+          huggingface-cli download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" "*.txt" "*.model"
+          mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
+            --conv-template qwen2 --context-window-size 2048 --prefill-chunk-size 1024 -o "$OUT"
+
+      - name: Compile the WebGPU library
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          export MLC_LLM_SOURCE_DIR="$HOME/mlc-llm"
+          export TVM_SOURCE_DIR="$HOME/mlc-llm/3rdparty/tvm"
+          mlc_llm compile "$OUT/mlc-chat-config.json" --device webgpu -o "$LIB"
+          ls -la "$OUT"
+
+      - name: Upload to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          huggingface-cli repo create "${{ inputs.name }}" --type model -y || true
+          huggingface-cli upload "${{ inputs.hf_user }}/${{ inputs.name }}" "$OUT" . --commit-message "Build from ${{ inputs.source_model }} with ${{ inputs.quantization }}"
+          echo "Brain URL: https://huggingface.co/${{ inputs.hf_user }}/${{ inputs.name }}" >> "$GITHUB_STEP_SUMMARY"

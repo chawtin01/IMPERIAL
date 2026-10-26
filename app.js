@@ -1,10 +1,21 @@
-import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // A shorter context window keeps memory use down (about 1,500 words of conversation).
 const CHAT_OPTS = { context_window_size: 2048 };
-const APP_VERSION = 7;
+const APP_VERSION = 8;
+
+// Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
+const HF_USER = "";
+const CUSTOM_MODELS = HF_USER ? [{
+  model_id: "Qwen3-4B-q3f16_1-MLC",
+  model: `https://huggingface.co/${HF_USER}/Qwen3-4B-q3f16_1-MLC`,
+  model_lib: `https://huggingface.co/${HF_USER}/Qwen3-4B-q3f16_1-MLC/resolve/main/Qwen3-4B-q3f16_1-MLC-webgpu.wasm`,
+  required_features: ["shader-f16"],
+  overrides: { context_window_size: 2048 },
+}] : [];
+const APP_CONFIG = { ...prebuiltAppConfig, model_list: [...prebuiltAppConfig.model_list, ...CUSTOM_MODELS] };
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -87,7 +98,7 @@ async function startup() {
     store.set("loading", null);
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
     // Free the space that brain's download took, since it can't run here.
-    deleteModelAllInfoInCache(crashed).then(() => log(`Deleted ${crashed} download`), () => {});
+    deleteModelAllInfoInCache(crashed, APP_CONFIG).then(() => log(`Deleted ${crashed} download`), () => {});
     setupMessage("Opal crashed last time",
       "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
     $("diag").open = true;
@@ -100,7 +111,7 @@ async function startup() {
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
 // Download them one at a time into the same cache first, so WebLLM finds them all there.
 async function prefetchWeights(id) {
-  const record = prebuiltAppConfig.model_list.find((m) => m.model_id === id);
+  const record = APP_CONFIG.model_list.find((m) => m.model_id === id);
   let base = record.model + (record.model.endsWith("/") ? "" : "/");
   if (!/\/resolve\/.+\//.test(base)) base += "resolve/main/";
   const cache = await caches.open("webllm/model");
@@ -142,6 +153,7 @@ async function loadModel(id) {
     await prefetchWeights(id);
     log("Download complete, loading into the GPU");
     engine = await CreateMLCEngine(id, {
+      appConfig: APP_CONFIG,
       logLevel: "INFO",
       initProgressCallback: (r) => {
         $("setup-progress").value = r.progress ?? 0;
@@ -397,6 +409,7 @@ function autosize() {
 }
 
 // ---------- Wiring ----------
+$("custom-4b").hidden = CUSTOM_MODELS.length === 0;
 document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = () => loadModel(b.dataset.model));
 $("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);

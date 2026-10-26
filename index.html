@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <!-- First launch: model download -->
@@ -22,6 +22,7 @@
     <p id="setup-detail" class="muted">One-time download. Use Wi-Fi and keep this screen open.</p>
     <div id="setup-choices" class="choices">
       <button data-model="Qwen3-1.7B-q4f16_1-MLC">Wake Opal <span>Qwen3 1.7B · about 1 GB</span></button>
+      <button data-model="Qwen3-4B-q3f16_1-MLC" class="secondary" id="custom-4b" hidden>Smarter brain <span>Opal's own build of Qwen3 4B · about 1.9 GB · experimental</span></button>
       <button data-model="Qwen3-0.6B-q4f16_1-MLC" class="secondary">Lighter brain <span>Qwen3 0.6B · about 400 MB</span></button>
     </div>
     <details id="diag">
@@ -83,6 +84,6 @@
     </div>
   </section>
 
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>
