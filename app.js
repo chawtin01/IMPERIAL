@@ -8,7 +8,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
 const APP_VERSION = "1.0.1";
-const BUILD = 21;
+const BUILD = 22;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -151,14 +151,14 @@ async function startup() {
     store.set("loading", null);
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
     setupMessage("Opal crashed last time",
-      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
+      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and send a screenshot to Claude.");
     $("diag").open = true;
     return;
   }
   if (store.get("answering", false)) {
     store.set("answering", false);
     log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
-    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Details for Claude and send me a screenshot.");
+    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Code details and send a screenshot to Claude.");
     $("diag").open = true;
     return;
   }
