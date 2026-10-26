@@ -6,7 +6,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -33,8 +33,57 @@ let current = null;
 let busy = false;
 
 // ---------- Screens ----------
+// Screens slide like iOS: chats push in from the right, settings come in from the left.
+// Each entry is [where the new screen starts, where the old one ends up, which one is on top].
+const SLIDES = {
+  "list>chat": ["100%", "-30%", "in"],
+  "chat>list": ["-30%", "100%", "out"],
+  "list>sheet": ["-100%", "30%", "in"],
+  "sheet>list": ["30%", "-100%", "out"],
+};
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 function show(id) {
-  for (const s of document.querySelectorAll(".screen")) s.hidden = s.id !== id;
+  const from = document.querySelector(".screen:not([hidden])");
+  const to = $(id);
+  const slide = from && SLIDES[`${from.id}>${id}`];
+  for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
+  if (!slide || reduceMotion) {
+    if (from && from !== to) from.hidden = true;
+    to.hidden = false;
+    return;
+  }
+  const [start, end, top] = slide;
+  const timing = { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+  to.hidden = false;
+  to.style.zIndex = top === "in" ? 2 : 1;
+  from.style.zIndex = top === "in" ? 1 : 2;
+  const shade = top === "in" ? [{ filter: "brightness(1)" }, { filter: "brightness(0.5)" }] : null;
+  to.animate([{ transform: `translateX(${start})`, ...(top === "out" && { filter: "brightness(0.5)" }) },
+              { transform: "translateX(0)", ...(top === "out" && { filter: "brightness(1)" }) }], timing);
+  const leaving = from.animate([{ transform: "translateX(0)", ...(shade && shade[0]) },
+                                { transform: `translateX(${end})`, ...(shade && shade[1]) }], timing);
+  leaving.onfinish = () => {
+    if (!to.hidden) from.hidden = true;
+    from.style.zIndex = to.style.zIndex = "";
+  };
+}
+
+// Swipe in from the left edge of a chat to go back, and swipe settings away to the left.
+function edgeSwipe(screen, fromEdge, direction, action) {
+  let x0 = null, y0 = 0;
+  screen.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    x0 = !fromEdge || t.clientX < 28 ? t.clientX : null;
+    y0 = t.clientY;
+  }, { passive: true });
+  screen.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const t = e.changedTouches[0];
+    const dx = (t.clientX - x0) * direction, dy = Math.abs(t.clientY - y0);
+    x0 = null;
+    if (dx > 70 && dx > dy * 1.5) action();
+  });
 }
 
 // ---------- Model ----------
@@ -714,6 +763,8 @@ $("delete-chat").onclick = () => {
   if (deleteChat(current)) openList();
 };
 $("first-chat").onclick = newChat;
+edgeSwipe($("chat"), true, 1, () => $("back-btn").click());
+edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
 document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
 $("search").oninput = renderList;
 $("input").oninput = autosize;
