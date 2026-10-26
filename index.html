@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
   <!-- First launch: model download -->
@@ -84,12 +84,14 @@
       <label class="toggle"><input type="checkbox" id="use-server"> Use the server brain</label>
       <input id="server-url" type="url" placeholder="Server address, e.g. https://opal.example.com" autocapitalize="off">
       <input id="server-model" placeholder="Model name" autocapitalize="off">
+      <button id="list-models" class="text" type="button">Show the server's models</button>
+      <ul id="models"></ul>
       <input id="server-key" type="password" placeholder="Access key (if the server needs one)" autocapitalize="off">
       <p class="muted" id="model-info"></p>
       <button id="switch-brain" class="text">Switch brain</button>
     </div>
   </section>
 
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=15"></script>
 </body>
 </html>

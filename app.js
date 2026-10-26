@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -523,6 +523,32 @@ $("use-server").onchange = () => store.set("useServer", $("use-server").checked)
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
+$("list-models").onclick = async () => {
+  const ul = $("models");
+  ul.replaceChildren();
+  const url = $("server-url").value.trim().replace(/\/+$/, "");
+  const key = $("server-key").value.trim();
+  try {
+    const res = await fetch(`${url}/v1/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    if (!res.ok) throw new Error(`Server replied ${res.status}`);
+    const ids = (await res.json()).data.map((m) => m.id).sort();
+    for (const id of ids) {
+      const li = document.createElement("li");
+      li.textContent = id;
+      if (id === $("server-model").value) li.className = "current";
+      li.onclick = () => {
+        $("server-model").value = id;
+        store.set("serverModel", id);
+        ul.replaceChildren();
+      };
+      ul.append(li);
+    }
+  } catch (err) {
+    const li = document.createElement("li");
+    li.textContent = `Couldn't list models: ${err.message}`;
+    ul.append(li);
+  }
+};
 $("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
