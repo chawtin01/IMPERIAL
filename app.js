@@ -1,4 +1,4 @@
-import { CreateMLCEngine } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine, prebuiltAppConfig } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 import { instructions } from "./persona.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -29,7 +29,7 @@ function show(id) {
 function log(line) {
   const entries = store.get("log", []);
   entries.push(`${new Date().toLocaleTimeString()} ${line}`);
-  store.set("log", entries.slice(-40));
+  store.set("log", entries.slice(-80));
   renderDiag();
 }
 
@@ -82,6 +82,33 @@ async function startup() {
   if (ready) loadModel(ready);
 }
 
+// WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
+// Download them one at a time into the same cache first, so WebLLM finds them all there.
+async function prefetchWeights(id) {
+  const record = prebuiltAppConfig.model_list.find((m) => m.model_id === id);
+  let base = record.model + (record.model.endsWith("/") ? "" : "/");
+  if (!/\/resolve\/.+\//.test(base)) base += "resolve/main/";
+  const cache = await caches.open("webllm/model");
+  const have = new Set((await cache.keys()).map((r) => r.url));
+
+  const listUrl = new URL("ndarray-cache.json", base).href;
+  if (!have.has(listUrl)) await cache.add(listUrl);
+  const records = (await (await cache.match(listUrl)).json()).records;
+  const total = records.reduce((sum, r) => sum + r.nbytes, 0);
+
+  let done = 0;
+  for (const [i, rec] of records.entries()) {
+    const url = new URL(rec.dataPath, base).href;
+    if (!have.has(url)) {
+      await cache.add(url);
+      log(`Downloaded part ${i + 1}/${records.length}`);
+    }
+    done += rec.nbytes;
+    $("setup-progress").value = done / total;
+    $("setup-detail").textContent = `Downloading Opal's brain: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`;
+  }
+}
+
 async function loadModel(id) {
   if (!navigator.gpu) {
     setupMessage("This browser can't run Opal", "Opal needs WebGPU. Update your iPhone to the latest iOS.");
@@ -92,14 +119,17 @@ async function loadModel(id) {
   setupMessage("Waking Opal up", "Starting…");
   store.set("loading", id);
   log(`Loading ${id}`);
-  let lastLogged = -1;
+  let lastText = "";
   try {
+    await prefetchWeights(id);
+    log("Download complete, loading into the GPU");
     engine = await CreateMLCEngine(id, {
       initProgressCallback: (r) => {
         $("setup-progress").value = r.progress ?? 0;
         $("setup-detail").textContent = r.text;
-        const step = Math.floor((r.progress ?? 0) * 10);
-        if (step !== lastLogged) { lastLogged = step; log(r.text); }
+        // Log each step, without the long progress sentence WebLLM appends.
+        const short = r.text.split(". ")[0];
+        if (short !== lastText) { lastText = short; log(short); }
       },
     }, CHAT_OPTS);
     store.set("loading", null);
