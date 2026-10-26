@@ -151,14 +151,14 @@ async function startup() {
     store.set("loading", null);
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
     setupMessage("Opal crashed last time",
-      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and send a screenshot to Claude.");
+      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and take a screenshot.");
     $("diag").open = true;
     return;
   }
   if (store.get("answering", false)) {
     store.set("answering", false);
     log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
-    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Code details and send a screenshot to Claude.");
+    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Code details and take a screenshot.");
     $("diag").open = true;
     return;
   }
