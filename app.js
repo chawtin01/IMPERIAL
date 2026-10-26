@@ -2,9 +2,10 @@ import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "h
 import { instructions } from "./persona.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
-// A shorter context window keeps memory use down (about 1,500 words of conversation).
-const CHAT_OPTS = { context_window_size: 2048 };
-const APP_VERSION = 9;
+// Safari's memory limit is tight, so keep the working memory small:
+// a 1,024-token context (about 750 words of conversation) and small processing chunks.
+const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
+const APP_VERSION = 10;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -99,6 +100,13 @@ async function startup() {
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
     setupMessage("Opal crashed last time",
       "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
+    $("diag").open = true;
+    return;
+  }
+  if (store.get("answering", false)) {
+    store.set("answering", false);
+    log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
+    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Details for Claude and send me a screenshot.");
     $("diag").open = true;
     return;
   }
@@ -283,13 +291,15 @@ async function send(text) {
   const messages = [
     { role: "system", content: instructions(memories, store.get("custom", "")) },
     // Keep the last 20 turns so long chats fit in the model's memory.
-    ...current.messages.slice(-20).map((m, i, arr) =>
+    ...current.messages.slice(-6).map((m, i, arr) =>
       i === arr.length - 1 && !deep ? { ...m, content: m.content + " /no_think" } : m),
   ];
 
   let raw = "";
   try {
-    const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7 });
+    store.set("answering", true);
+    log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
+    const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
     for await (const chunk of stream) {
       raw += chunk.choices[0]?.delta?.content ?? "";
       body.innerHTML = render(visible(raw));
@@ -304,6 +314,8 @@ async function send(text) {
   current.messages.push({ role: "assistant", content: reply });
   current.updated = Date.now();
   store.set("chats", chats);
+  store.set("answering", false);
+  log("Answer finished");
   busy = false;
   setSendMode(false);
   speak(reply);
