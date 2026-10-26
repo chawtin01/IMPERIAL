@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.4.0";
-const BUILD = 34;
+const APP_VERSION = "1.5.0";
+const BUILD = 35;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -42,6 +42,8 @@ const SLIDES = {
   "chat>list": ["-30%", "100%", "out"],
   "list>sheet": ["-100%", "30%", "in"],
   "sheet>list": ["30%", "-100%", "out"],
+  "chat>canvas": ["100%", "-30%", "in"],
+  "canvas>chat": ["-30%", "100%", "out"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -416,7 +418,7 @@ function openChat(chat) {
   $("chat-title").textContent = chat.title;
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
-  chat.messages.forEach((m) => addBubble(m.role, m.content, m.brain, m.photo));
+  chat.messages.forEach((m) => attachBlocks(addBubble(m.role, m.content, m.brain, m.photo), m));
   updateEmpty();
   show("chat");
   scrollDown();
@@ -604,7 +606,9 @@ async function send(text) {
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  current.messages.push({ role: "assistant", content: answer.trim(), brain: answeredBy });
+  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy };
+  current.messages.push(saved);
+  attachBlocks(bubble, saved);
   current.updated = Date.now();
   store.set("chats", chats);
   store.set("answering", false);
@@ -771,8 +775,19 @@ function visible(raw) {
 // Small, safe markdown: code blocks, inline code, bold, italics and links.
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return text.split(/```/).map((part, i) => {
-    if (i % 2) return `<pre><code>${esc(part.replace(/^\w*\n/, ""))}</code></pre>`;
+  const parts = text.split(/```/);
+  return parts.map((part, i) => {
+    // Drop the blank lines next to a block, which the block's own spacing replaces.
+    if (i % 2 === 0) part = part.replace(i > 0 ? /^\n+/ : /^$/, "").replace(i < parts.length - 1 ? /\n+$/ : /^$/, "");
+    if (i % 2) {
+      // Code and documents get a bar to open them full screen (the canvas) or copy them.
+      const k = (i - 1) / 2;
+      const { lang, body } = parseBlock(part);
+      if (lang === "doc") {
+        return `<div class="doc-card" data-block="${k}"><div class="doc-icon"></div><div><strong>${esc(docTitle(body))}</strong><small>Document · tap to open</small></div></div>`;
+      }
+      return `<div class="code" data-block="${k}"><div class="code-bar"><span>${esc(lang || "code")}</span><button class="copy">Copy</button><button class="open">Open</button></div><pre><code>${esc(body)}</code></pre></div>`;
+    }
     return esc(part)
       .replace(/^#{1,4} +(.+)$/gm, "<strong class=\"h\">$1</strong>")
       .replace(/^(\s*)[-*] +/gm, "$1<span class=\"dot\">•</span>")
@@ -785,6 +800,107 @@ function render(text) {
         return `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${text}</a>`;
       });
   }).join("");
+}
+
+// ---------- Canvas: documents and code, full screen ----------
+function parseBlock(part) {
+  const m = part.match(/^([\w+-]*)\n?/);
+  return { lang: m[1].toLowerCase(), body: part.slice(m[0].length).replace(/\n$/, "") };
+}
+
+function docTitle(body) {
+  return (body.split("\n").find((l) => l.trim()) || "Document").replace(/^#+\s*/, "").slice(0, 60);
+}
+
+function getBlock(msg, k) {
+  return parseBlock(msg.content.split("```")[2 * k + 1] ?? "");
+}
+
+function setBlock(msg, k, body) {
+  const parts = msg.content.split("```");
+  const { lang } = parseBlock(parts[2 * k + 1]);
+  parts[2 * k + 1] = `${lang}\n${body}\n`;
+  msg.content = parts.join("```");
+  store.set("chats", chats);
+}
+
+function attachBlocks(div, msg) {
+  div.querySelectorAll("[data-block]").forEach((el) => {
+    const k = Number(el.dataset.block);
+    const open = () => openCanvas(msg, k);
+    if (el.classList.contains("doc-card")) el.onclick = open;
+    el.querySelector(".open")?.addEventListener("click", open);
+    el.querySelector(".copy")?.addEventListener("click", (e) => {
+      navigator.clipboard?.writeText(getBlock(msg, k).body);
+      e.target.textContent = "Copied";
+      setTimeout(() => (e.target.textContent = "Copy"), 1500);
+    });
+  });
+}
+
+let canvas = null; // { msg, k, history }
+
+function openCanvas(msg, k) {
+  const { lang, body } = getBlock(msg, k);
+  canvas = { msg, k, history: [] };
+  $("canvas-title").textContent = lang === "doc" ? docTitle(body) : `${lang || "Code"}`;
+  $("canvas-text").value = body;
+  $("canvas-text").classList.toggle("mono", lang !== "doc");
+  $("canvas-undo").disabled = true;
+  show("canvas");
+}
+
+function closeCanvas() {
+  canvas = null;
+  openChat(current);
+}
+
+// Ask the brain for a one-off answer outside the chat, on the server if there is one.
+async function quickAsk(messages, onText) {
+  const server = serverBrain();
+  if (server) {
+    try {
+      return await askServer(server, messages, onText);
+    } catch (err) {
+      if (/Server replied 4(?!29)/.test(err.message)) throw err;
+    }
+  }
+  if (!engine) await startEngine(store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC", () => {});
+  const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.5, max_tokens: 512 });
+  for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
+}
+
+async function editCanvas(instruction) {
+  instruction = instruction.trim();
+  if (!instruction || !canvas || busy) return;
+  const box = $("canvas-text");
+  const before = box.value;
+  canvas.history.push(before);
+  $("canvas-input").value = "";
+  busy = true;
+  $("canvas").classList.add("working");
+  const server = serverBrain();
+  const noThink = !server || /qwen/i.test(server.model) ? " /no_think" : "";
+  let raw = "";
+  try {
+    await quickAsk([
+      { role: "system", content: "You edit documents and code for the user. Apply their instruction to the text and reply with ONLY the complete updated text: no commentary, no explanations, no ``` fences." },
+      { role: "user", content: `The text:\n${before}\n\nInstruction: ${instruction}${noThink}` },
+    ], (t) => {
+      raw += t;
+      box.value = visible(raw).replace(/^```[\w+-]*\n?|\n?```\s*$/g, "");
+    });
+    const result = box.value.trim();
+    if (!result) throw new Error("no text came back");
+    setBlock(canvas.msg, canvas.k, result);
+  } catch (err) {
+    box.value = before;
+    canvas.history.pop();
+    alert(`Couldn't make that change: ${err.message}`);
+  }
+  busy = false;
+  $("canvas").classList.remove("working");
+  $("canvas-undo").disabled = canvas.history.length === 0;
 }
 
 // ---------- Memory & settings ----------
@@ -1051,6 +1167,18 @@ $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
+$("canvas-back").onclick = closeCanvas;
+$("canvas-text").oninput = () => canvas && setBlock(canvas.msg, canvas.k, $("canvas-text").value);
+$("canvas-undo").onclick = () => {
+  if (!canvas?.history.length) return;
+  $("canvas-text").value = canvas.history.pop();
+  setBlock(canvas.msg, canvas.k, $("canvas-text").value);
+  $("canvas-undo").disabled = canvas.history.length === 0;
+};
+$("canvas-copy").onclick = () => navigator.clipboard?.writeText($("canvas-text").value);
+$("canvas-share").onclick = () => navigator.share?.({ title: $("canvas-title").textContent, text: $("canvas-text").value }).catch(() => {});
+if (!navigator.share) $("canvas-share").style.visibility = "hidden";
+$("canvas-ask").onsubmit = (e) => { e.preventDefault(); editCanvas($("canvas-input").value); };
 $("attach-btn").onclick = () => $("photo-input").click();
 $("photo-input").onchange = () => pickPhoto($("photo-input").files[0]).catch((err) => alert(`Couldn't open that photo: ${err.message}`));
 $("attachment-remove").onclick = clearPhoto;
