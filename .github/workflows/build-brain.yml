@@ -40,7 +40,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
-          python -m pip install -U "huggingface_hub[cli]" hf_transfer
+          python -m pip install -U huggingface_hub psutil
           python -c "import mlc_llm, tvm; print('mlc_llm', mlc_llm.__file__); print('tvm', tvm.__version__)"
 
       - name: Install Emscripten (for the WebGPU library)
@@ -60,9 +60,7 @@ jobs:
           ./web/prep_emcc_deps.sh
 
       - name: Download the source model
-        env:
-          HF_HUB_ENABLE_HF_TRANSFER: "1"
-        run: huggingface-cli download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" "original/*"
+        run: hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" "original/*"
 
       - name: Quantize the weights
         run: |
@@ -72,7 +70,7 @@ jobs:
 
       - name: Write the chat config
         run: |
-          huggingface-cli download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" "*.txt" "*.model"
+          hf download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" "*.txt" "*.model"
           mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
             --conv-template qwen2 --context-window-size 2048 --prefill-chunk-size 1024 -o "$OUT"
 
@@ -88,6 +86,6 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          huggingface-cli repo create "${{ inputs.name }}" --type model -y || true
-          huggingface-cli upload "${{ inputs.hf_user }}/${{ inputs.name }}" "$OUT" . --commit-message "Build from ${{ inputs.source_model }} with ${{ inputs.quantization }}"
+          hf repo create "${{ inputs.hf_user }}/${{ inputs.name }}" --repo-type model --exist-ok
+          hf upload "${{ inputs.hf_user }}/${{ inputs.name }}" "$OUT" . --commit-message "Build from ${{ inputs.source_model }} with ${{ inputs.quantization }}"
           echo "Brain URL: https://huggingface.co/${{ inputs.hf_user }}/${{ inputs.name }}" >> "$GITHUB_STEP_SUMMARY"
