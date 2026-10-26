@@ -4,7 +4,7 @@ import { instructions } from "./persona.js";
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // A shorter context window keeps memory use down (about 1,500 words of conversation).
 const CHAT_OPTS = { context_window_size: 2048 };
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -105,6 +105,7 @@ async function prefetchWeights(id) {
   const have = new Set((await cache.keys()).map((r) => r.url));
 
   const listUrl = new URL("ndarray-cache.json", base).href;
+  log(`${have.size} files already in the cache`);
   if (!have.has(listUrl)) await cache.add(listUrl);
   const records = (await (await cache.match(listUrl)).json()).records;
   const total = records.reduce((sum, r) => sum + r.nbytes, 0);
@@ -113,8 +114,10 @@ async function prefetchWeights(id) {
   for (const [i, rec] of records.entries()) {
     const url = new URL(rec.dataPath, base).href;
     if (!have.has(url)) {
+      log(`Downloading part ${i + 1}/${records.length} (${Math.round(rec.nbytes / 1e6)} MB)`);
       await cache.add(url);
-      log(`Downloaded part ${i + 1}/${records.length}`);
+    } else if (i === 0 || i === records.length - 1) {
+      log(`Part ${i + 1}/${records.length} already downloaded`);
     }
     done += rec.nbytes;
     $("setup-progress").value = done / total;
