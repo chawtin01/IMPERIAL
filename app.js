@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.0.1";
-const BUILD = 22;
+const APP_VERSION = "1.0.2";
+const BUILD = 23;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -164,7 +164,7 @@ async function startup() {
   }
   if (serverBrain()) {
     modelName = "server";
-    openList();
+    home();
     return;
   }
   const ready = store.get("readyModel", null);
@@ -247,7 +247,7 @@ async function loadModel(id) {
       $("setup-progress").value = fraction;
       $("setup-detail").textContent = text;
     });
-    openList();
+    home();
   } catch (err) {
     log(`Error: ${err.message}`);
     $("setup-choices").hidden = false;
@@ -258,6 +258,12 @@ async function loadModel(id) {
 }
 
 // ---------- Chat list ----------
+// On launch, go straight into a new chat if there's nothing to pick from.
+function home() {
+  openList();
+  if (chats.every((c) => c.messages.length === 0)) requestAnimationFrame(newChat);
+}
+
 function openList() {
   renderList();
   show("list");
