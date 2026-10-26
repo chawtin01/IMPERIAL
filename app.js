@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -247,7 +247,7 @@ function openChat(chat) {
   $("chat-title").textContent = chat.title;
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
-  chat.messages.forEach((m) => addBubble(m.role, m.content));
+  chat.messages.forEach((m) => addBubble(m.role, m.content, m.brain));
   updateEmpty();
   show("chat");
   scrollDown();
@@ -257,7 +257,7 @@ function updateEmpty() {
   $("empty").hidden = current.messages.length > 0 || busy;
 }
 
-function addBubble(role, text) {
+function addBubble(role, text, brain = "") {
   const div = document.createElement("div");
   div.className = `msg ${role === "user" ? "user" : "opal"}`;
   if (role === "user") {
@@ -266,8 +266,9 @@ function addBubble(role, text) {
       if (confirm("Remember this?\n\n" + text)) addMemory(text);
     });
   } else {
-    div.innerHTML = `<div class="ring tiny"></div><div class="body"></div>`;
+    div.innerHTML = `<div class="ring tiny"></div><div><div class="body"></div><div class="brain"></div></div>`;
     div.querySelector(".body").innerHTML = render(text);
+    div.querySelector(".brain").textContent = brain;
   }
   $("messages").append(div);
   return div;
@@ -302,14 +303,15 @@ async function send(text) {
   const deep = store.get("deepThinking", false);
   const server = serverBrain();
   const messages = [
-    { role: "system", content: instructions(memories, store.get("custom", "")) },
+    { role: "system", content: instructions(memories, store.get("custom", ""), server?.model) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
-    ...current.messages.slice(server ? -20 : -6).map((m, i, arr) =>
-      i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? { ...m, content: m.content + " /no_think" } : m),
+    ...current.messages.slice(server ? -20 : -6).map(({ role, content }, i, arr) =>
+      ({ role, content: i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content })),
   ];
 
   let raw = "";
+  let answeredBy = "";
   const onText = (t) => {
     raw += t;
     body.innerHTML = render(visible(raw));
@@ -331,6 +333,7 @@ async function send(text) {
         var fallbackNote = `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
       }
     }
+    if (useServer) answeredBy = `${server.model} · server`;
     if (!useServer) {
       if (!engine) {
         const id = store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC";
@@ -339,7 +342,9 @@ async function send(text) {
         });
         body.innerHTML = "";
       }
+      answeredBy = `${modelName} · on this iPhone`;
       if (fallbackNote) raw = fallbackNote;
+      messages[0].content = instructions(memories, store.get("custom", ""));
       // The phone has less room, so keep only the most recent messages.
       messages.splice(1, messages.length - 7);
       store.set("answering", true);
@@ -354,7 +359,8 @@ async function send(text) {
   const reply = visible(raw).trim();
   body.innerHTML = render(reply);
   ring.classList.remove("pulse");
-  current.messages.push({ role: "assistant", content: reply });
+  if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy;
+  current.messages.push({ role: "assistant", content: reply, brain: answeredBy });
   current.updated = Date.now();
   store.set("chats", chats);
   store.set("answering", false);

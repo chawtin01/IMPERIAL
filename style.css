@@ -58,6 +58,8 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .msg { max-width: 100%; white-space: pre-wrap; word-wrap: break-word; -webkit-user-select: text; user-select: text; }
 .msg.user { align-self: flex-end; max-width: 82%; background: rgba(90, 30, 160, 0.55); padding: 10px 14px; border-radius: 18px; }
 .msg.opal { display: flex; gap: 10px; }
+.msg .brain { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.msg .brain:empty { display: none; }
 .msg code { background: var(--field); border-radius: 6px; padding: 1px 5px; font-size: 15px; }
 .msg pre { background: var(--field); border-radius: 10px; padding: 10px; overflow-x: auto; white-space: pre; }
 
