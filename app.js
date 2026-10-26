@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.0.4";
-const BUILD = 25;
+const APP_VERSION = "1.0.5";
+const BUILD = 26;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -48,11 +48,20 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
-  const slide = from && SLIDES[`${from.id}>${id}`];
+  const slide = from && (from.id === "splash" ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
   if (!slide || reduceMotion) {
     if (from && from !== to) from.hidden = true;
     to.hidden = false;
+    return;
+  }
+  if (slide === "fade") {
+    to.hidden = false;
+    from.style.zIndex = 2;
+    from.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 350, easing: "ease-out" }).onfinish = () => {
+      from.hidden = true;
+      from.style.zIndex = "";
+    };
     return;
   }
   const [start, end, top] = slide;
@@ -140,6 +149,7 @@ async function collectDeviceInfo() {
 }
 
 function setupMessage(title, detail) {
+  show("setup");
   $("setup-title").textContent = title;
   $("setup-detail").textContent = detail;
 }
@@ -169,6 +179,7 @@ async function startup() {
   }
   const ready = store.get("readyModel", null);
   if (ready) loadModel(ready);
+  else show("setup");
 }
 
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
@@ -239,6 +250,7 @@ async function loadModel(id) {
     setupMessage("This browser can't run Opal", "Opal needs WebGPU. Update your iPhone to the latest iOS.");
     return;
   }
+  show("setup");
   $("setup-choices").hidden = true;
   $("setup-progress").hidden = false;
   setupMessage("Waking Opal up", "Starting…");
