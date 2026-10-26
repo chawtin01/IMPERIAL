@@ -218,3 +218,17 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #canvas-ask input { background: none; border: 0; padding: 7px 10px; }
 #canvas.working #canvas-text { opacity: 0.75; }
 .msg pre code { background: none; padding: 0; border-radius: 0; font-size: 14px; }
+
+/* Projects */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 16px 6px; scrollbar-width: none; flex: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; padding: 6px 14px; border-radius: 16px; font-size: 14px; background: var(--field); border: 1px solid var(--line); color: var(--muted); }
+.chip.on { background: var(--opal-deep); border-color: var(--opal); color: #fff; }
+.chip.add { color: var(--opal-bright); }
+.hint-small { margin: 0 20px 4px; font-size: 12px; }
+#project-files { list-style: none; padding: 0; margin: 0; }
+#project-files:empty { display: none; }
+#project-files li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+#project-files li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#project-files li small { color: var(--muted); }
+#project-files li button { color: var(--muted); }

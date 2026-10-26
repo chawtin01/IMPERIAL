@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.5.0";
-const BUILD = 35;
+const APP_VERSION = "1.6.0";
+const BUILD = 36;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -31,6 +31,8 @@ let engine = null;
 let modelName = "";
 let chats = store.get("chats", []); // [{id, title, updated, messages: [{role, content}]}]
 let memories = store.get("memories", []);
+let projects = store.get("projects", []); // [{id, name, instructions, files: [{name, text}]}]
+let activeProject = null; // the project the chats list is showing, or null for all chats
 let current = null;
 let busy = false;
 
@@ -43,6 +45,8 @@ const SLIDES = {
   "list>sheet": ["-100%", "30%", "in"],
   "sheet>list": ["30%", "-100%", "out"],
   "chat>canvas": ["100%", "-30%", "in"],
+  "list>project": ["100%", "-30%", "in"],
+  "project>list": ["-30%", "100%", "out"],
   "canvas>chat": ["-30%", "100%", "out"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -289,8 +293,10 @@ function renderList() {
   const list = $("chats");
   list.replaceChildren();
   openRow = null;
+  renderProjects();
   const shown = chats
     .filter((c) => c.messages.length > 0)
+    .filter((c) => !activeProject || c.project === activeProject)
     .filter((c) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q)))
     .sort((a, b) => b.updated - a.updated);
   let lastGroup = "";
@@ -398,7 +404,7 @@ function swipeToDelete(li, onTap) {
 }
 
 function newChat() {
-  const chat = { id: crypto.randomUUID(), title: "New chat", updated: Date.now(), messages: [] };
+  const chat = { id: crypto.randomUUID(), title: "New chat", updated: Date.now(), messages: [], ...(activeProject && { project: activeProject }) };
   chats.push(chat);
   openChat(chat);
 }
@@ -461,6 +467,8 @@ function systemPrompt(serverModel) {
   let text = instructions(memories, store.get("custom", ""), serverModel);
   text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
+  const project = projects.find((p) => p.id === current?.project);
+  if (project) text += projectContext(project, serverModel ? 12000 : 1500);
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -800,6 +808,109 @@ function render(text) {
         return `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${text}</a>`;
       });
   }).join("");
+}
+
+// ---------- Projects: chats, files and instructions grouped by topic ----------
+function saveProjects() {
+  store.set("projects", projects);
+}
+
+function projectContext(project, room) {
+  let text = `\n\nThis chat belongs to the user's project "${project.name}".`;
+  if (project.instructions.trim()) text += `\nInstructions for this project:\n${project.instructions.trim()}`;
+  for (const file of project.files) {
+    if (room <= 0) break;
+    const part = file.text.slice(0, room);
+    room -= part.length;
+    text += `\n\nProject file "${file.name}":\n${part}${part.length < file.text.length ? "\n[rest of file left out]" : ""}`;
+  }
+  return text;
+}
+
+function renderProjects() {
+  const bar = $("projects");
+  bar.replaceChildren();
+  const chip = (label, id, extra = "") => {
+    const b = document.createElement("button");
+    b.className = `chip ${extra}${activeProject === id ? " on" : ""}`;
+    b.textContent = label;
+    bar.append(b);
+    return b;
+  };
+  chip("All chats", null).onclick = () => { activeProject = null; renderList(); };
+  for (const p of projects) {
+    chip(p.name, p.id).onclick = () => {
+      // Tap a project to show its chats; tap it again to edit it.
+      if (activeProject === p.id) openProject(p);
+      else { activeProject = p.id; renderList(); }
+    };
+  }
+  chip("+ Project", undefined, "add").onclick = () => {
+    const name = prompt("Name your project, e.g. House move or Uni");
+    if (!name?.trim()) return;
+    const p = { id: crypto.randomUUID(), name: name.trim(), instructions: "", files: [] };
+    projects.push(p);
+    saveProjects();
+    activeProject = p.id;
+    openProject(p);
+  };
+  const p = projects.find((x) => x.id === activeProject);
+  $("project-hint").hidden = !p;
+}
+
+let editing = null;
+
+function openProject(p) {
+  editing = p;
+  $("project-name").value = p.name;
+  $("project-instructions").value = p.instructions;
+  renderProjectFiles();
+  show("project");
+}
+
+function renderProjectFiles() {
+  const ul = $("project-files");
+  ul.replaceChildren();
+  editing.files.forEach((f, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><small></small><button aria-label="Remove file">✕</button>`;
+    li.querySelector("span").textContent = f.name;
+    li.querySelector("small").textContent = `${Math.ceil(f.text.length / 1000)}k characters`;
+    li.querySelector("button").onclick = () => { editing.files.splice(i, 1); saveProjects(); renderProjectFiles(); };
+    ul.append(li);
+  });
+}
+
+async function addProjectFiles(files) {
+  for (const file of files) {
+    const text = await file.text();
+    if (/[\x00-\x08]/.test(text.slice(0, 2000))) {
+      alert(`${file.name} isn't a text file. Projects can hold text, notes, CSV, code and similar files.`);
+      continue;
+    }
+    editing.files.push({ name: file.name, text: text.slice(0, 100000) });
+  }
+  saveProjects();
+  renderProjectFiles();
+}
+
+function closeProject() {
+  editing.name = $("project-name").value.trim() || editing.name;
+  editing.instructions = $("project-instructions").value;
+  saveProjects();
+  editing = null;
+  openList();
+}
+
+function deleteProject() {
+  if (!confirm(`Delete the project "${editing.name}"? Its chats move to All chats.`)) return;
+  for (const c of chats) if (c.project === editing.id) delete c.project;
+  store.set("chats", chats);
+  projects = projects.filter((p) => p !== editing);
+  saveProjects();
+  activeProject = null;
+  editing = null;
+  openList();
 }
 
 // ---------- Canvas: documents and code, full screen ----------
@@ -1150,8 +1261,9 @@ edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
 // A left swipe that starts on a chat shows its Delete button instead, unless it starts at the screen's right edge.
 const RIGHT_EDGE = 28;
 const onRow = (e) => e.target.closest?.("#chats .row") && e.touches[0].clientX < innerWidth - RIGHT_EDGE;
-edgeSwipe($("list"), false, 1, openSheet, () => openRow !== null);
-edgeSwipe($("list"), false, -1, newChat, (e) => openRow !== null || onRow(e));
+const onChips = (e) => e.target.closest?.(".chips");
+edgeSwipe($("list"), false, 1, openSheet, (e) => openRow !== null || onChips(e));
+edgeSwipe($("list"), false, -1, newChat, (e) => openRow !== null || onRow(e) || onChips(e));
 document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
 $("search").oninput = renderList;
 $("input").oninput = autosize;
@@ -1167,6 +1279,10 @@ $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
+$("project-back").onclick = closeProject;
+$("project-delete").onclick = deleteProject;
+$("project-add-file").onclick = () => $("project-file-input").click();
+$("project-file-input").onchange = () => addProjectFiles([...$("project-file-input").files]).finally(() => ($("project-file-input").value = ""));
 $("canvas-back").onclick = closeCanvas;
 $("canvas-text").oninput = () => canvas && setBlock(canvas.msg, canvas.k, $("canvas-text").value);
 $("canvas-undo").onclick = () => {
