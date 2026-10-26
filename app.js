@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.1.0";
-const BUILD = 27;
+const APP_VERSION = "1.1.1";
+const BUILD = 28;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -537,7 +537,13 @@ async function send(text) {
         // Hold back what might be a tool line; show everything else as it arrives.
         if (!mightBeToolCall(visible(raw))) show(visible(raw));
       });
-      const call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
+      let call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
+      // Brains often say they can't check live information instead of using the search tool.
+      // If that happens and search is available, search for the question anyway.
+      if (!call && step === 0 && store.get("tools", true) && canSearch() && SAYS_NO_LIVE_INFO.test(visible(raw))) {
+        log("Brain said it couldn't check live information, so searching anyway");
+        call = { name: "search", arg: text };
+      }
       if (!call) {
         answer = visible(raw).trim();
         break;
@@ -575,6 +581,12 @@ async function send(text) {
 function setSendMode(generating) {
   $("send-btn").innerHTML = `<svg><use href="#i-${generating ? "stop" : "send"}"/></svg>`;
   $("send-btn").setAttribute("aria-label", generating ? "Stop" : "Send");
+}
+
+const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|scores?)|knowledge cut-?off|(don't|do not|can't|cannot|unable to) (have )?(access|browse|check|look up|search)|up-to-date information|latest (news|results|information)|as of my (last|latest) (update|training)/i;
+
+function canSearch() {
+  return /groq\.com/.test(serverBrain()?.url ?? "");
 }
 
 // ---------- Server brain ----------

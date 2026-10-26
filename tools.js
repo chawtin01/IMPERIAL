@@ -7,6 +7,7 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[weather: place]] for the current weather and the next 3 days.
 [[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
 [[read: https://example.com/page]] to read a web page, such as a link the user sends.
+You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead.
 After a tool result arrives, answer the user normally and mention where the information came from. Use at most 3 tools per answer.`;
 
 const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather|search|read)\s*:\s*([\s\S]+?)\s*\]\]/i;
