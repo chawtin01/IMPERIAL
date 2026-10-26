@@ -4,7 +4,7 @@ IMPERIAL is a personal assistant app for iPhone. Its assistant, Opal, runs entir
 
 ## Install on iPhone
 
-1. Open **https://chawtin01.github.io/imperial/** in Safari.
+1. Open **https://chawtin01.github.io/IMPERIAL/** in Safari.
 2. Tap the Share button, then **Add to Home Screen**.
 3. Open IMPERIAL from your home screen. The first launch downloads Opal's brain once (about 2.5 GB, so use Wi-Fi). After that she works offline.
 
