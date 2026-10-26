@@ -4,6 +4,7 @@ import { instructions } from "./persona.js";
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // A shorter context window keeps memory use down (about 1,500 words of conversation).
 const CHAT_OPTS = { context_window_size: 2048 };
+const APP_VERSION = 5;
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -33,13 +34,25 @@ function log(line) {
   renderDiag();
 }
 
+// WebLLM reports its internal steps and errors through the console. Keep those too.
+for (const level of ["log", "info", "warn", "error"]) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => {
+    original(...args);
+    const text = args.map((a) => (a instanceof Error ? a.message : typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+    if (text) log(`[${level}] ${text.slice(0, 200)}`);
+  };
+}
+addEventListener("error", (e) => log(`[page error] ${e.message}`));
+addEventListener("unhandledrejection", (e) => log(`[unhandled] ${e.reason?.message ?? e.reason}`));
+
 let deviceInfo = "";
 function renderDiag() {
   $("diag-text").textContent = deviceInfo + "\n\n" + store.get("log", []).join("\n");
 }
 
 async function collectDeviceInfo() {
-  const lines = [`Browser: ${navigator.userAgent}`, `Standalone: ${matchMedia("(display-mode: standalone)").matches}`];
+  const lines = [`App version: ${APP_VERSION}`, `Browser: ${navigator.userAgent}`, `Standalone: ${matchMedia("(display-mode: standalone)").matches}`];
   try {
     const est = await navigator.storage?.estimate?.();
     if (est) lines.push(`Storage used: ${(est.usage / 1e9).toFixed(2)} GB of ${(est.quota / 1e9).toFixed(1)} GB`);
@@ -124,6 +137,7 @@ async function loadModel(id) {
     await prefetchWeights(id);
     log("Download complete, loading into the GPU");
     engine = await CreateMLCEngine(id, {
+      logLevel: "INFO",
       initProgressCallback: (r) => {
         $("setup-progress").value = r.progress ?? 0;
         $("setup-detail").textContent = r.text;
