@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -121,7 +121,7 @@ async function startup() {
 
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
 // Download them one at a time into the same cache first, so WebLLM finds them all there.
-async function prefetchWeights(id) {
+async function prefetchWeights(id, onProgress) {
   const record = APP_CONFIG.model_list.find((m) => m.model_id === id);
   let base = record.model + (record.model.endsWith("/") ? "" : "/");
   if (!/\/resolve\/.+\//.test(base)) base += "resolve/main/";
@@ -144,19 +144,12 @@ async function prefetchWeights(id) {
       log(`Part ${i + 1}/${records.length} already downloaded`);
     }
     done += rec.nbytes;
-    $("setup-progress").value = done / total;
-    $("setup-detail").textContent = `Downloading Opal's brain: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`;
+    onProgress(done / total, `Downloading Opal's brain: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`);
   }
 }
 
-async function loadModel(id) {
-  if (!navigator.gpu) {
-    setupMessage("This browser can't run Opal", "Opal needs WebGPU. Update your iPhone to the latest iOS.");
-    return;
-  }
-  $("setup-choices").hidden = true;
-  $("setup-progress").hidden = false;
-  setupMessage("Waking Opal up", "Starting…");
+// Downloads (if needed) and loads an on-phone brain, reporting progress as (fraction, text).
+async function startEngine(id, onProgress) {
   store.set("loading", id);
   log(`Loading ${id}`);
   let lastText = "";
@@ -168,28 +161,42 @@ async function loadModel(id) {
     return originalMatch.apply(this, args);
   };
   try {
-    await prefetchWeights(id);
+    await prefetchWeights(id, onProgress);
     log("Download complete, loading into the GPU");
     engine = await CreateMLCEngine(id, {
       appConfig: APP_CONFIG,
       logLevel: "INFO",
       initProgressCallback: (r) => {
-        $("setup-progress").value = r.progress ?? 0;
-        $("setup-detail").textContent = r.text;
+        onProgress(r.progress ?? 0, r.text);
         // Log each step, without the long progress sentence WebLLM appends.
         const short = r.text.split(". ")[0];
         if (short !== lastText) { lastText = short; log(short); }
       },
     }, CHAT_OPTS);
-    Cache.prototype.match = originalMatch;
-    store.set("loading", null);
     store.set("readyModel", id);
     log(`Loaded ${id}`);
     modelName = id.split("-q4")[0].replace("-", " ");
-    openList();
-  } catch (err) {
+  } finally {
     Cache.prototype.match = originalMatch;
     store.set("loading", null);
+  }
+}
+
+async function loadModel(id) {
+  if (!navigator.gpu) {
+    setupMessage("This browser can't run Opal", "Opal needs WebGPU. Update your iPhone to the latest iOS.");
+    return;
+  }
+  $("setup-choices").hidden = true;
+  $("setup-progress").hidden = false;
+  setupMessage("Waking Opal up", "Starting…");
+  try {
+    await startEngine(id, (fraction, text) => {
+      $("setup-progress").value = fraction;
+      $("setup-detail").textContent = text;
+    });
+    openList();
+  } catch (err) {
     log(`Error: ${err.message}`);
     $("setup-choices").hidden = false;
     $("setup-progress").hidden = true;
@@ -308,15 +315,34 @@ async function send(text) {
     scrollDown();
   };
   try {
+    let useServer = !!server;
     if (server) {
       log(`Answering on the server (${server.model})`);
-      await askServer(server, messages, onText);
-    } else {
-      if (!engine) throw new Error("The on-phone brain isn't loaded. Open Settings and tap Switch brain.");
+      try {
+        await askServer(server, messages, onText);
+      } catch (err) {
+        // Only fall back if the server never started answering (no signal, server down).
+        if (raw || err.name === "AbortError") throw err;
+        log(`Server unreachable: ${err.message}`);
+        useServer = false;
+        body.innerHTML = render("*Server unreachable, switching to my on-phone brain…*");
+      }
+    }
+    if (!useServer) {
+      if (!engine) {
+        const id = store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC";
+        await startEngine(id, (fraction, text) => {
+          body.innerHTML = render(`*Waking my on-phone brain: ${Math.round(fraction * 100)}%*`);
+        });
+        body.innerHTML = "";
+      }
+      // The phone has less room, so keep only the most recent messages.
+      messages.splice(1, messages.length - 7);
       store.set("answering", true);
       log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
       const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
       for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
+      store.set("answering", false);
     }
   } catch (err) {
     raw += `\n\n(Something went wrong: ${err.message})`;
@@ -350,12 +376,16 @@ function serverBrain() {
 let controller = null;
 async function askServer(server, messages, onText) {
   controller = new AbortController();
+  // Give up on the server if it hasn't started replying within 20 seconds.
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), 20000);
   const res = await fetch(`${server.url}/v1/chat/completions`, {
     method: "POST",
-    signal: controller.signal,
+    signal: AbortSignal.any([controller.signal, timeout.signal]),
     headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
     body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: 2048 }),
   });
+  clearTimeout(timer);
   if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

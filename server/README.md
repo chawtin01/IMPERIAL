@@ -2,6 +2,8 @@
 
 This runs a bigger brain for Opal (Qwen3 8B) on an Oracle Cloud "Always Free" server. Everything can be done from an iPhone.
 
+The server installs security updates by itself, keeps itself active so Oracle doesn't treat it as idle, and only answers requests that carry your secret key. If it can't be reached, the app falls back to the on-phone brain automatically.
+
 ## 1. Sign up
 
 1. Go to **oracle.com/cloud/free** and tap **Start for free**.
