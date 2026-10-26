@@ -6,7 +6,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -216,30 +216,126 @@ function renderList() {
   const q = $("search").value.toLowerCase();
   const list = $("chats");
   list.replaceChildren();
-  chats
+  openRow = null;
+  const shown = chats
+    .filter((c) => c.messages.length > 0)
     .filter((c) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q)))
-    .sort((a, b) => b.updated - a.updated)
-    .forEach((c) => {
-      const li = document.createElement("li");
-      li.innerHTML = `<span class="title"></span><span class="when"></span>`;
-      li.querySelector(".title").textContent = c.title;
-      li.querySelector(".when").textContent = new Date(c.updated).toLocaleDateString();
-      li.onclick = () => openChat(c);
-      longPress(li, () => {
-        if (confirm(`Delete "${c.title}"?`)) {
-          chats = chats.filter((x) => x !== c);
-          store.set("chats", chats);
-          renderList();
-        }
-      });
-      list.append(li);
-    });
+    .sort((a, b) => b.updated - a.updated);
+  let lastGroup = "";
+  for (const c of shown) {
+    const group = dayGroup(c.updated);
+    if (group !== lastGroup) {
+      const h = document.createElement("li");
+      h.className = "group";
+      h.textContent = lastGroup = group;
+      list.append(h);
+    }
+    const li = document.createElement("li");
+    li.className = "row";
+    li.innerHTML = `<button class="del">Delete</button><div class="item"><div class="top"><span class="title"></span><span class="when"></span></div><div class="preview"></div></div>`;
+    li.querySelector(".title").textContent = c.title;
+    li.querySelector(".when").textContent = timeLabel(c.updated);
+    li.querySelector(".preview").textContent = c.messages.at(-1).content.replace(/[*`#]/g, "").slice(0, 120);
+    li.chat = c;
+    li.querySelector(".del").onclick = () => { if (deleteChat(c)) renderList(); else li.close(); };
+    swipeToDelete(li, () => openChat(c));
+    list.append(li);
+  }
+  const none = chats.every((c) => c.messages.length === 0);
+  $("no-chats").hidden = !none;
+  $("search").parentElement.hidden = none;
+  $("list-hint").hidden = none || store.get("swipedOnce", false);
+}
+
+function dayGroup(time) {
+  const days = Math.floor((startOfDay(Date.now()) - startOfDay(time)) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return "This week";
+  if (days < 30) return "This month";
+  return "Earlier";
+}
+
+function startOfDay(time) {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function timeLabel(time) {
+  const d = new Date(time);
+  if (dayGroup(time) === "Today") return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (dayGroup(time) === "This week" || dayGroup(time) === "Yesterday") return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+function deleteChat(chat) {
+  if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return false;
+  chats = chats.filter((x) => x !== chat);
+  store.set("chats", chats);
+  return true;
+}
+
+// Swipe a row left to show its Delete button, like iOS Mail. A tap opens the chat.
+let openRow = null;
+function swipeToDelete(li, onTap) {
+  const item = li.querySelector(".item");
+  const width = 88;
+  let x0 = 0, y0 = 0, dx = 0, base = 0, dragging = false, decided = false;
+  const set = (x) => {
+    item.style.transform = x ? `translateX(${x}px)` : "";
+    if (x) li.classList.add("swiped");
+    else setTimeout(() => { if (!item.style.transform) li.classList.remove("swiped"); }, 220);
+  };
+  const close = () => { set(0); if (openRow === li) openRow = null; };
+  li.close = close;
+  item.addEventListener("touchstart", (e) => {
+    if (openRow && openRow !== li) openRow.close();
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    base = openRow === li ? -width : 0;
+    dx = 0; dragging = false; decided = false;
+  }, { passive: true });
+  item.addEventListener("touchmove", (e) => {
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!decided && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { decided = true; dragging = Math.abs(mx) > Math.abs(my); }
+    if (!dragging) return;
+    e.preventDefault();
+    li.classList.add("dragging");
+    dx = mx;
+    set(Math.min(0, Math.max(-width * 1.6, base + dx)));
+  }, { passive: false });
+  item.addEventListener("touchend", () => {
+    li.classList.remove("dragging");
+    if (!dragging) return;
+    if (base + dx < -width / 2) {
+      set(-width);
+      openRow = li;
+      store.set("swipedOnce", true);
+      $("list-hint").hidden = true;
+    } else close();
+  });
+  item.addEventListener("click", () => {
+    if (openRow === li) close();
+    else if (openRow) openRow.close();
+    else onTap();
+  });
+  // On a computer, right-click deletes.
+  item.addEventListener("contextmenu", (e) => { e.preventDefault(); if (deleteChat(li.chat ?? null)) renderList(); });
 }
 
 function newChat() {
   const chat = { id: crypto.randomUUID(), title: "New chat", updated: Date.now(), messages: [] };
   chats.push(chat);
   openChat(chat);
+}
+
+// A chat with nothing in it isn't worth keeping.
+function leaveChat() {
+  if (current && current.messages.length === 0) {
+    chats = chats.filter((x) => x !== current);
+    store.set("chats", chats);
+  }
+  openList();
 }
 
 // ---------- Chat ----------
@@ -405,7 +501,7 @@ async function send(text) {
 }
 
 function setSendMode(generating) {
-  $("send-btn").textContent = generating ? "■" : "↑";
+  $("send-btn").innerHTML = `<svg><use href="#i-${generating ? "stop" : "send"}"/></svg>`;
   $("send-btn").setAttribute("aria-label", generating ? "Stop" : "Send");
 }
 
@@ -477,6 +573,8 @@ function render(text) {
   return text.split(/```/).map((part, i) => {
     if (i % 2) return `<pre><code>${esc(part.replace(/^\w*\n/, ""))}</code></pre>`;
     return esc(part)
+      .replace(/^#{1,4} +(.+)$/gm, "<strong class=\"h\">$1</strong>")
+      .replace(/^(\s*)[-*] +/gm, "$1<span class=\"dot\">•</span>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|\s)\*([^*\n]+)\*/g, "$1<em>$2</em>");
@@ -609,7 +707,14 @@ $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").tex
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
 $("close-sheet").onclick = openList;
-$("back-btn").onclick = () => { speechSynthesis?.cancel(); openList(); };
+$("back-btn").onclick = () => { speechSynthesis?.cancel(); leaveChat(); };
+$("delete-chat").onclick = () => {
+  if (current.messages.length === 0) return leaveChat();
+  if (busy) { controller?.abort(); engine?.interruptGenerate(); }
+  if (deleteChat(current)) openList();
+};
+$("first-chat").onclick = newChat;
+document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
 $("search").oninput = renderList;
 $("input").oninput = autosize;
 $("input").addEventListener("keydown", (e) => {
