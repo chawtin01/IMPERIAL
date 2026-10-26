@@ -7,10 +7,11 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[weather: place]] for the current weather and the next 3 days.
 [[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
 [[read: https://example.com/page]] to read a web page, such as a link the user sends.
+[[event: title | YYYY-MM-DD HH:MM | duration like 1h or 30m | place]] when the user asks for a calendar event or a reminder. Place is optional. The app gives them an Add to Calendar button, with an alert at the start time.
 You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead.
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
-const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather|search|read)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather|search|read|event)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -182,4 +183,31 @@ async function read(url) {
   if (!res.ok) throw new Error(`the page couldn't be read (${res.status})`);
   const text = (await res.text()).replace(/\n{3,}/g, "\n\n").trim();
   return `Contents of ${url}:\n${text.slice(0, 6000)}${text.length > 6000 ? "\n[cut short]" : ""}`;
+}
+
+// ---------- Calendar ----------
+// "Dentist | 2026-10-30 14:00 | 45m | High Street" becomes an event the phone's Calendar can add.
+export function parseEvent(arg) {
+  const [title, when, length = "1h", place = ""] = arg.split("|").map((x) => x.trim());
+  const m = (when || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?$/);
+  if (!title || !m) throw new Error(`couldn't understand the date "${when}"`);
+  const start = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 9), +(m[5] ?? 0));
+  const d = length.match(/(\d+(?:\.\d+)?)\s*(h|m)/i);
+  const minutes = d ? Math.round(+d[1] * (d[2].toLowerCase() === "h" ? 60 : 1)) : 60;
+  return { title, start: start.toISOString(), minutes, place };
+}
+
+export function eventFile(ev) {
+  const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const start = new Date(ev.start);
+  const end = new Date(start.getTime() + ev.minutes * 60000);
+  const esc = (t) => t.replace(/([,;\\])/g, "\\$1").replace(/\n/g, "\\n");
+  return [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IMPERIAL//Opal//EN", "BEGIN:VEVENT",
+    `UID:${crypto.randomUUID()}@imperial`, `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${esc(ev.title)}`,
+    ...(ev.place ? [`LOCATION:${esc(ev.place)}`] : []),
+    "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${esc(ev.title)}`, "TRIGGER:PT0M", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
 }

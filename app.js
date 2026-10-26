@@ -1,14 +1,14 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
-import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.6.0";
-const BUILD = 36;
+const APP_VERSION = "1.7.0";
+const BUILD = 37;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -280,6 +280,13 @@ async function loadModel(id) {
 // On launch, go straight into a new chat if there's nothing to pick from.
 function home() {
   openList();
+  // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
+  const q = new URLSearchParams(location.search).get("q");
+  if (q) {
+    history.replaceState(null, "", location.pathname);
+    requestAnimationFrame(() => { newChat(); send(q); });
+    return;
+  }
   if (chats.every((c) => c.messages.length === 0)) requestAnimationFrame(newChat);
 }
 
@@ -424,7 +431,11 @@ function openChat(chat) {
   $("chat-title").textContent = chat.title;
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
-  chat.messages.forEach((m) => attachBlocks(addBubble(m.role, m.content, m.brain, m.photo), m));
+  chat.messages.forEach((m) => {
+    const div = addBubble(m.role, m.content, m.brain, m.photo);
+    attachBlocks(div, m);
+    if (m.events) showEvents(div, m.events);
+  });
   updateEmpty();
   show("chat");
   scrollDown();
@@ -450,6 +461,12 @@ function addBubble(role, text, brain = "", photo = null) {
     });
   } else {
     div.innerHTML = `<div class="ring tiny"></div><div><div class="body"></div><div class="brain"></div></div>`;
+    // Long-press a reply to share it, e.g. into Messages or Notes.
+    longPress(div.querySelector(".body"), () => {
+      const text = div.querySelector(".body").innerText;
+      if (navigator.share) navigator.share({ text }).catch(() => {});
+      else navigator.clipboard?.writeText(text);
+    });
     div.querySelector(".body").innerHTML = render(text);
     div.querySelector(".brain").textContent = brain;
   }
@@ -519,6 +536,7 @@ async function send(text) {
   let answer = "";
   let answeredBy = "";
   let suggestions = [];
+  const events = [];
   const show = (text) => {
     body.innerHTML = render(note + steps + text);
     scrollDown();
@@ -595,12 +613,24 @@ async function send(text) {
       }
       log(`Tool: ${call.name}(${call.arg})`);
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
-        search: "Searching the web for", read: "Reading" }[call.name];
-      show(`*${label} ${call.arg}…*`);
-      let result = await runTool(call, serverBrain());
+        search: "Searching the web for", read: "Reading", event: "Making a calendar event:" }[call.name];
+      const shown = call.name === "event" ? call.arg.split("|")[0].trim() : call.arg;
+      show(`*${label} ${shown}…*`);
+      let result;
+      if (call.name === "event") {
+        try {
+          const ev = parseEvent(call.arg);
+          events.push(ev);
+          result = `Done. The user now sees an Add to Calendar button for "${ev.title}" on ${eventWhen(ev)}. Confirm it in one short sentence.`;
+        } catch (err) {
+          result = `The event tool failed: ${err.message}. Use the format [[event: title | YYYY-MM-DD HH:MM | 1h | place]].`;
+        }
+      } else {
+        result = await runTool(call, serverBrain());
+      }
       // The phone brain has little room, so give it only the start of long results.
       if (!server && result.length > 1200) result = result.slice(0, 1200) + "\n[cut short]";
-      steps += `*${label} ${call.arg}* ✓\n\n`;
+      steps += `*${label} ${shown}* ✓\n\n`;
       messages.push(
         { role: "assistant", content: visible(raw).trim() },
         { role: "user", content: `Tool result:\n${result}\n\nNow answer my original question.` },
@@ -614,8 +644,9 @@ async function send(text) {
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy };
+  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }) };
   current.messages.push(saved);
+  showEvents(bubble, events);
   attachBlocks(bubble, saved);
   current.updated = Date.now();
   store.set("chats", chats);
@@ -808,6 +839,34 @@ function render(text) {
         return `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${text}</a>`;
       });
   }).join("");
+}
+
+// ---------- Calendar ----------
+function eventWhen(ev) {
+  const d = new Date(ev.start);
+  return d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function showEvents(bubble, events) {
+  for (const ev of events) {
+    const card = document.createElement("div");
+    card.className = "event-card";
+    card.innerHTML = `<div class="cal"><small></small><strong></strong></div><div class="what"><strong></strong><small></small></div><button>Add</button>`;
+    const d = new Date(ev.start);
+    card.querySelector(".cal small").textContent = d.toLocaleDateString([], { month: "short" });
+    card.querySelector(".cal strong").textContent = d.getDate();
+    card.querySelector(".what strong").textContent = ev.title;
+    const length = ev.minutes >= 60 ? `${+(ev.minutes / 60).toFixed(1)} h` : `${ev.minutes} min`;
+    card.querySelector(".what small").textContent = [eventWhen(ev), length, ev.place].filter(Boolean).join(" · ");
+    // iOS opens a calendar file with an "Add to Calendar" sheet.
+    card.querySelector("button").onclick = () => {
+      const a = document.createElement("a");
+      a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(eventFile(ev));
+      a.download = `${ev.title}.ics`;
+      a.click();
+    };
+    bubble.querySelector(".brain").before(card);
+  }
 }
 
 // ---------- Projects: chats, files and instructions grouped by topic ----------

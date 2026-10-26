@@ -232,3 +232,14 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #project-files li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #project-files li small { color: var(--muted); }
 #project-files li button { color: var(--muted); }
+
+/* Calendar events */
+.event-card { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; white-space: normal;
+  background: var(--field); border: 1px solid var(--line); border-radius: 14px; }
+.event-card .cal { flex: none; width: 44px; border-radius: 10px; overflow: hidden; text-align: center; background: var(--raised); }
+.event-card .cal small { display: block; background: var(--opal-deep); color: #fff; font-size: 11px; font-weight: 600; text-transform: uppercase; padding: 2px 0; }
+.event-card .cal strong { display: block; font-size: 18px; padding: 2px 0 4px; }
+.event-card .what { flex: 1; min-width: 0; }
+.event-card .what strong { display: block; }
+.event-card .what small { color: var(--muted); font-size: 13px; }
+.event-card button { color: var(--opal-bright); font-weight: 600; }
