@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.2.0";
-const BUILD = 32;
+const APP_VERSION = "1.3.0";
+const BUILD = 33;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -48,7 +48,8 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
-  const slide = from && (from.id === "splash" ? "fade" : SLIDES[`${from.id}>${id}`]);
+  const fades = from && (from.id === "splash" || from.id === "voice" || id === "voice");
+  const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
   if (!slide || reduceMotion) {
     if (from && from !== to) from.hidden = true;
@@ -452,6 +453,7 @@ function systemPrompt(serverModel) {
   let text = instructions(memories, store.get("custom", ""), serverModel);
   text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
+  if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
 
@@ -581,6 +583,7 @@ async function send(text) {
   busy = false;
   setSendMode(false);
   speak(answer);
+  return answer;
 }
 
 function setSendMode(generating) {
@@ -801,35 +804,101 @@ function openSheet() {
 }
 
 // ---------- Voice ----------
+// Voice mode is a hands-free conversation: Opal listens, answers out loud, then listens again.
+// Tap the ring to interrupt her, and End to go back to the chat.
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognizer = null;
+let voiceOn = false;
+let quietTurns = 0;
 
-function startListening() {
-  if (!Recognition || recognizer || busy) return;
+function openVoice() {
+  if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
+  voiceOn = true;
+  quietTurns = 0;
+  // iOS only lets a page talk after a tap, so say nothing now to unlock speech for later.
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
+  show("voice");
+  listen();
+}
+
+function closeVoice() {
+  voiceOn = false;
+  recognizer?.abort();
+  recognizer = null;
+  speechSynthesis?.cancel();
+  if (busy) { controller?.abort(); engine?.interruptGenerate(); }
+  show("chat");
+}
+
+function voiceState(state, text) {
+  $("voice").dataset.state = state;
+  $("voice-status").textContent = text;
+}
+
+function listen() {
+  if (!voiceOn || recognizer) return;
+  speechSynthesis?.cancel();
+  let heard = "";
+  $("voice-heard").textContent = "";
+  voiceState("listening", "Listening…");
   recognizer = new Recognition();
   recognizer.interimResults = true;
   recognizer.lang = navigator.language || "en-GB";
   recognizer.onresult = (e) => {
-    $("input").value = Array.from(e.results).map((r) => r[0].transcript).join("");
-    autosize();
+    heard = Array.from(e.results).map((r) => r[0].transcript).join("");
+    $("voice-heard").textContent = heard;
   };
-  recognizer.onend = () => {
-    $("mic-btn").classList.remove("listening");
+  recognizer.onerror = (e) => log(`Voice: ${e.error}`);
+  recognizer.onend = async () => {
     recognizer = null;
-    send($("input").value);
+    if (!voiceOn) return;
+    if (!heard.trim()) {
+      // After a couple of silent turns, wait for a tap rather than listening forever.
+      if (++quietTurns >= 2) return voiceState("idle", "Tap the ring to talk");
+      return listen();
+    }
+    quietTurns = 0;
+    voiceState("thinking", "Thinking…");
+    const answer = await send(heard);
+    if (!voiceOn) return;
+    if (!answer) return listen();
+    voiceState("speaking", "Speaking… tap to interrupt");
+    $("voice-heard").textContent = "";
+    say(answer, listen);
   };
-  $("mic-btn").classList.add("listening");
   recognizer.start();
 }
 
-function stopListening() {
-  recognizer?.stop();
+// Pick the most natural voice the phone has for the user's language.
+function bestVoice() {
+  const lang = (navigator.language || "en-GB").toLowerCase();
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
+  const score = (v) => (/premium/i.test(v.name) ? 4 : /enhanced/i.test(v.name) ? 3 : 0) + (v.lang.toLowerCase() === lang ? 1 : 0);
+  return voices.sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+// Speak a reply without the markdown, links and source lists that read badly aloud.
+function say(text, then = () => {}) {
+  if (!window.speechSynthesis) return then();
+  speechSynthesis.cancel();
+  const plain = text
+    .replace(/```[\s\S]*?```/g, " I've put the code in the chat. ")
+    .replace(/\bSources?:[\s\S]*$/i, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[*`#_>]/g, "")
+    .trim();
+  const utterance = new SpeechSynthesisUtterance(plain);
+  const voice = bestVoice();
+  if (voice) utterance.voice = voice;
+  utterance.onend = then;
+  utterance.onerror = then;
+  speechSynthesis.speak(utterance);
 }
 
 function speak(text) {
-  if (!store.get("speak", false) || !window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[*`#]/g, "")));
+  if (voiceOn || !store.get("speak", false)) return;
+  say(text);
 }
 
 // ---------- Helpers ----------
@@ -915,14 +984,15 @@ $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
-if (Recognition) {
-  $("mic-btn").addEventListener("touchstart", (e) => { e.preventDefault(); startListening(); });
-  $("mic-btn").addEventListener("touchend", stopListening);
-  $("mic-btn").addEventListener("mousedown", startListening);
-  $("mic-btn").addEventListener("mouseup", stopListening);
-} else {
-  $("mic-btn").hidden = true;
-}
+$("mic-btn").hidden = !Recognition;
+$("mic-btn").onclick = openVoice;
+$("voice-end").onclick = closeVoice;
+$("voice-ring").onclick = () => {
+  if (busy) return;
+  quietTurns = 0;
+  recognizer?.stop();
+  listen();
+};
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();

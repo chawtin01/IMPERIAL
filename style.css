@@ -176,3 +176,15 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .suggest .skip { color: var(--muted); }
 #memories li span[contenteditable]:focus { outline: none; border-bottom: 1px solid var(--opal-deep); }
 #usage-meter { width: 100%; }
+
+/* Voice mode */
+#voice { gap: 28px; }
+#voice-ring { padding: 0; cursor: pointer; }
+#voice[data-state="listening"] #voice-ring { animation: pulse 1.6s ease-in-out infinite; }
+#voice[data-state="thinking"] #voice-ring::before { animation-duration: 2.5s; }
+#voice[data-state="speaking"] #voice-ring { animation: speak 0.9s ease-in-out infinite; }
+#voice[data-state="idle"] #voice-ring { opacity: 0.6; }
+@keyframes speak { 50% { transform: scale(1.1); box-shadow: 0 0 60px var(--opal), inset 0 0 26px var(--opal-deep); } }
+.voice-status { font-size: 20px; font-weight: 600; margin: 0; }
+.voice-heard { min-height: 3em; max-width: 320px; margin: 0; font-size: 16px; }
+.pill.end { background: var(--raised); padding: 12px 36px; margin-top: 12px; }
