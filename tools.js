@@ -11,7 +11,8 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead.
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
-const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather|search|read|event)\s*:\s*([\s\S]+?)\s*\]\]/i;
+// A tool line usually starts the reply, but brains sometimes write a sentence first.
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);

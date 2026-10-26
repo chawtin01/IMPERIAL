@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.10.1";
-const BUILD = 45;
+const APP_VERSION = "1.10.2";
+const BUILD = 46;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -545,7 +545,8 @@ async function send(text) {
   let room = server ? 12000 : 400;
   const reader = filesLength(current) > room && longReader();
   if (reader) {
-    server = { ...reader, model: await longReaderModel(reader), fallback: server };
+    const models = await longReaderModels(reader);
+    server = { ...reader, model: models[0], models, fallback: server };
     room = LONG_ROOM;
   }
   const messages = [
@@ -578,14 +579,25 @@ async function send(text) {
   async function think(onText) {
     if (server?.long) {
       let started = false;
-      try {
-        await askServer(server, messages, (t) => { started = true; onText(t); });
-        answeredBy = `${server.model} · long reading`;
-        return;
-      } catch (err) {
-        if (started || err.name === "AbortError") throw err;
-        log(`Long-reading brain failed: ${err.message}`);
-        note = `*The long-reading brain couldn't answer (${/429/.test(err.message) ? "it's used its free allowance for now" : err.message.slice(0, 160)}), so I've read the most relevant parts instead.*\n\n`;
+      let failure = "";
+      // Busy (503) or out of allowance (429): try Gemini's other models, then once more after a pause.
+      const tries = [...server.models, server.models[0]];
+      for (const [i, model] of tries.entries()) {
+        if (i === tries.length - 1) await new Promise((r) => setTimeout(r, 5000));
+        try {
+          await askServer({ ...server, model }, messages, (t) => { started = true; onText(t); });
+          answeredBy = `${model} · long reading`;
+          return;
+        } catch (err) {
+          if (started || err.name === "AbortError") throw err;
+          log(`Long-reading brain ${model} failed: ${err.message}`);
+          failure = err.message;
+          if (!/Server replied (429|5\d\d)/.test(err.message)) break;
+        }
+      }
+      {
+        note = `*The long-reading brain couldn't answer (${/429/.test(failure) ? "it's used its free allowance for now"
+          : /503/.test(failure) ? "Google's servers are busy right now" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
         room = server ? 12000 : 400;
         messages[0].content = systemPrompt(server?.model, room, text);
@@ -688,6 +700,13 @@ async function send(text) {
         } catch (err) {
           result = `The event tool failed: ${err.message}. Use the format [[event: title | YYYY-MM-DD HH:MM | 1h | place]].`;
         }
+      } else if (call.name === "read" && !/^https?:\/\//i.test(call.arg)) {
+        // Brains sometimes try to "open" a shared file with the web reader. Hand them the file instead.
+        const name = call.arg.replace(/^file:\s*/i, "").trim().toLowerCase();
+        const file = (current.files ?? []).find((f) => f.name.toLowerCase() === name || f.name.toLowerCase().includes(name) || name.includes(f.name.toLowerCase()));
+        result = file
+          ? `Text of "${file.name}":\n${excerpts(fileText(file), server?.long ? LONG_ROOM : 8000, text)}`
+          : "That isn't a web address. The text of the user's shared files is already in your instructions, so answer from it.";
       } else {
         result = await runTool(call, serverBrain());
       }
@@ -836,7 +855,7 @@ async function loadChatFiles(chat) {
 // Files shared in this chat. Short files are passed whole. For long ones, Opal gets the opening plus
 // the passages that best match the question, and is told plainly how much she's seeing.
 function chatFilesContext(files, room, query = "") {
-  let text = "\n\nFiles the user has shared in this chat (oldest first). Answer questions about them from this text:";
+  let text = "\n\nFiles the user has shared in this chat (oldest first). Their text is right here, so answer from it directly; never use a tool to open them:";
   const total = files.reduce((n, f) => n + fileText(f).length, 0);
   for (const file of files) {
     const full = fileText(file);
@@ -892,19 +911,27 @@ function longReader() {
   return key ? { url: "https://generativelanguage.googleapis.com/v1beta/openai", key, long: true } : null;
 }
 
-let longModel = null;
-async function longReaderModel(reader) {
-  if (longModel) return longModel;
+// Gemini's models, best first: the newest plain "flash" models (quick, and generous on the free tier),
+// then the "lite" ones. If one is busy, the next is tried.
+let longModels = null;
+async function longReaderModels(reader) {
+  if (longModels) return longModels;
+  const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
   try {
     const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
     const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
-    // The newest plain "flash" model: quick, and generous on the free tier.
-    const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
-    longModel = ids.filter((id) => /^gemini-[\d.]+-flash$/.test(id)).sort((a, b) => version(b) - version(a))[0];
+    const pick = (re) => ids.filter((id) => re.test(id)).sort((a, b) => version(b) - version(a));
+    longModels = [...pick(/^gemini-[\d.]+-flash$/), ...pick(/^gemini-[\d.]+-flash-lite$/)];
   } catch (err) {
     log(`Couldn't list the long-reading models: ${err.message}`);
   }
-  return (longModel ??= "gemini-2.5-flash");
+  if (!longModels?.length) longModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+  return longModels;
+}
+
+// Pulls the readable message out of a server's error reply.
+function plainError(message) {
+  return (message.match(/"message":\s*"([^"]+)/)?.[1] ?? message).slice(0, 140);
 }
 
 // Most servers put their API under /v1. Google's OpenAI-style API has its own path.
@@ -1004,6 +1031,7 @@ function restFor(model, message) {
 }
 
 async function backupBrain(server) {
+  if (server.long) return null;
   try {
     serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
       .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
@@ -1581,7 +1609,7 @@ document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = ()
 $("use-server").onchange = () => store.set("useServer", $("use-server").checked);
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
-$("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModel = null; };
+$("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModels = null; };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("list-models").onclick = async () => {
   const ul = $("models");
