@@ -6,7 +6,9 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 20;
+// The version you see. BUILD goes up with every change so phones fetch fresh files.
+const APP_VERSION = "1.0.1";
+const BUILD = 21;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -114,7 +116,7 @@ function renderDiag() {
 }
 
 async function collectDeviceInfo() {
-  const lines = [`App version: ${APP_VERSION}`, `Browser: ${navigator.userAgent}`, `Standalone: ${matchMedia("(display-mode: standalone)").matches}`];
+  const lines = [`App version: ${APP_VERSION} (build ${BUILD})`, `Browser: ${navigator.userAgent}`, `Standalone: ${matchMedia("(display-mode: standalone)").matches}`];
   try {
     const est = await navigator.storage?.estimate?.();
     if (est) lines.push(`Storage used: ${(est.usage / 1e9).toFixed(2)} GB of ${(est.quota / 1e9).toFixed(1)} GB`);
@@ -656,6 +658,7 @@ function renderMemories() {
 }
 
 function openSheet() {
+  $("version").textContent = `IMPERIAL ${APP_VERSION}`;
   renderMemories();
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);

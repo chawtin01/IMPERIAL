@@ -143,3 +143,4 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
   background: #fff; transition: transform 0.2s; }
 .toggle input:checked { background: var(--opal); }
 .toggle input:checked::after { transform: translateX(20px); }
+.version { text-align: center; margin: 28px 0 0; font-size: 13px; letter-spacing: 0.08em; }
