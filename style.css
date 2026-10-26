@@ -263,3 +263,26 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 /* Shown when the iPhone closed IMPERIAL before Opal finished answering */
 .pill.finish { align-self: flex-start; margin: 4px 0 8px 36px; padding: 10px 18px; background: var(--raised);
   border: 1px solid var(--opal-deep); color: var(--opal-bright); font-size: 15px; }
+
+/* Pictures Opal drew */
+.made-image { margin: 8px 0; max-width: 300px; }
+.made-image img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; border: 1px solid var(--line); background: var(--field); }
+.made-image figcaption { display: none; font-size: 14px; color: var(--muted); margin-top: 6px; }
+.made-image.loading img { animation: shimmer 1.4s ease-in-out infinite; }
+.made-image.loading figcaption, .made-image.failed figcaption { display: block; }
+.made-image.failed img { display: none; }
+@keyframes shimmer { 50% { background: var(--raised); } }
+
+/* Live camera */
+.bar-end { display: flex; align-items: center; }
+#camera { background: #000; }
+#cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam-close { position: absolute; top: calc(env(safe-area-inset-top) + 8px); left: 12px; z-index: 2; background: rgba(0, 0, 0, 0.45); color: #fff; }
+.cam-answer { position: absolute; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 76px); z-index: 2; max-height: 40%; overflow: auto;
+  padding: 12px 16px; border-radius: 18px; background: rgba(10, 6, 16, 0.78); border: 1px solid var(--opal-deep); backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px); font-size: 16px; line-height: 1.45; }
+.cam-answer p { margin: 0 0 6px; }
+.cam-bar { position: absolute; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 2; align-items: center;
+  background: rgba(20, 17, 24, 0.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+#cam-input { flex: 1; background: none; border: 0; padding: 8px 10px; }
+#cam-mic.listening { background: var(--opal); color: #fff; animation: pulse 1.2s infinite; }

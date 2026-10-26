@@ -7,12 +7,14 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[weather: place]] for the current weather and the next 3 days.
 [[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
 [[read: https://example.com/page]] to read a web page, such as a link the user sends.
-[[event: title | YYYY-MM-DD HH:MM | duration like 1h or 30m | place]] when the user asks for a calendar event or a reminder. Place is optional. The app gives them an Add to Calendar button, with an alert at the start time.
+[[event: title | YYYY-MM-DD HH:MM | duration like 1h or 30m | place]] when the user asks for a calendar event. Place is optional. The app gives them an Add to Calendar button, with an alert at the start time.
+[[remind: what to remember | YYYY-MM-DD HH:MM]] when the user asks to be reminded of something. Their phone alerts them at that time.
+[[image: a detailed description of the picture]] when the user asks you to draw, make or generate an image. Describe the subject, style, colours and setting in English.
 You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead.
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -187,6 +189,12 @@ async function read(url) {
 }
 
 // ---------- Calendar ----------
+// Free image generation with no key or account: Pollinations draws the picture from the description in the URL.
+export function imageUrl(description) {
+  const seed = Math.floor(Math.random() * 1e9);
+  return `https://image.pollinations.ai/prompt/${encodeURIComponent(description.slice(0, 900))}?width=1024&height=1024&nologo=true&seed=${seed}`;
+}
+
 // "Dentist | 2026-10-30 14:00 | 45m | High Street" becomes an event the phone's Calendar can add.
 export function parseEvent(arg) {
   const [title, when, length = "1h", place = ""] = arg.split("|").map((x) => x.trim());
@@ -206,7 +214,7 @@ export function eventFile(ev) {
   return [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IMPERIAL//Opal//EN", "BEGIN:VEVENT",
     `UID:${crypto.randomUUID()}@imperial`, `DTSTAMP:${stamp(new Date())}`,
-    `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${esc(ev.title)}`,
+    `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${esc(ev.reminder ? `Reminder: ${ev.title}` : ev.title)}`,
     ...(ev.place ? [`LOCATION:${esc(ev.place)}`] : []),
     "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${esc(ev.title)}`, "TRIGGER:PT0M", "END:VALARM",
     "END:VEVENT", "END:VCALENDAR",

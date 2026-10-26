@@ -1,15 +1,15 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText } from "./files.js";
-import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile } from "./tools.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.11.0";
-const BUILD = 47;
+const APP_VERSION = "1.12.0";
+const BUILD = 48;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -55,7 +55,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
-  const fades = from && (from.id === "splash" || from.id === "voice" || id === "voice");
+  const fades = from && ["splash", "voice", "camera"].some((s) => from.id === s || id === s);
   const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
   if (!slide || reduceMotion) {
@@ -437,6 +437,7 @@ function openChat(chat) {
     const div = addBubble(m.role, m.content, m.brain, m.photo, m.files);
     attachBlocks(div, m);
     if (m.events) showEvents(div, m.events);
+    if (m.images) showImages(div, m.images);
   });
   updateEmpty();
   offerToFinish(chat);
@@ -498,6 +499,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
     text += shared;
   }
   if (project) text += projectContext(project, room);
+  if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -575,6 +577,7 @@ async function send(text) {
   let answeredBy = "";
   let suggestions = [];
   const events = [];
+  const images = [];
   const show = (text) => {
     body.innerHTML = render(note + steps + text);
     scrollDown();
@@ -710,8 +713,9 @@ async function send(text) {
       }
       log(`Tool: ${call.name}(${call.arg})`);
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
-        search: "Searching the web for", read: "Reading", event: "Making a calendar event:" }[call.name];
-      const shown = call.name === "event" ? call.arg.split("|")[0].trim() : call.arg;
+        search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:",
+        image: "Drawing" }[call.name];
+      const shown = ["event", "remind"].includes(call.name) ? call.arg.split("|")[0].trim() : call.arg.slice(0, 80);
       show(`*${label} ${shown}…*`);
       let result;
       if (call.name === "event") {
@@ -722,6 +726,18 @@ async function send(text) {
         } catch (err) {
           result = `The event tool failed: ${err.message}. Use the format [[event: title | YYYY-MM-DD HH:MM | 1h | place]].`;
         }
+      } else if (call.name === "remind") {
+        try {
+          const [what, when] = call.arg.split("|").map((x) => x.trim());
+          const ev = { ...parseEvent(`${what} | ${when} | 0m`), minutes: 0, reminder: true };
+          events.push(ev);
+          result = `Done. The user now sees an Add Reminder button for "${ev.title}" at ${eventWhen(ev)}. Confirm it in one short sentence.`;
+        } catch (err) {
+          result = `The remind tool failed: ${err.message}. Use the format [[remind: what | YYYY-MM-DD HH:MM]].`;
+        }
+      } else if (call.name === "image") {
+        images.push({ prompt: call.arg, url: imageUrl(call.arg) });
+        result = "Done. The picture appears under your reply. Say in one short sentence what you made, and offer to change it. Don't include any link.";
       } else if (call.name === "read" && !/^https?:\/\//i.test(call.arg)) {
         // Brains sometimes try to "open" a shared file with the web reader. Hand them the file instead.
         const name = call.arg.replace(/^file:\s*/i, "").trim().toLowerCase();
@@ -748,7 +764,8 @@ async function send(text) {
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }) };
+  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }) };
+  showImages(bubble, images);
   current.messages.push(saved);
   showEvents(bubble, events);
   attachBlocks(bubble, saved);
@@ -1238,7 +1255,8 @@ function showEvents(bubble, events) {
     card.querySelector(".cal small").textContent = d.toLocaleDateString([], { month: "short" });
     card.querySelector(".cal strong").textContent = d.getDate();
     card.querySelector(".what strong").textContent = ev.title;
-    const length = ev.minutes >= 60 ? `${+(ev.minutes / 60).toFixed(1)} h` : `${ev.minutes} min`;
+    const length = ev.reminder ? "Reminder" : ev.minutes >= 60 ? `${+(ev.minutes / 60).toFixed(1)} h` : `${ev.minutes} min`;
+    if (ev.reminder) card.querySelector("button").textContent = "Remind me";
     card.querySelector(".what small").textContent = [eventWhen(ev), length, ev.place].filter(Boolean).join(" · ");
     // iOS opens a calendar file with an "Add to Calendar" sheet.
     card.querySelector("button").onclick = () => {
@@ -1248,6 +1266,29 @@ function showEvents(bubble, events) {
       a.click();
     };
     bubble.querySelector(".brain").before(card);
+  }
+}
+
+// Pictures Opal drew. Tap one to save or share it.
+function showImages(bubble, images) {
+  for (const im of images) {
+    const fig = document.createElement("figure");
+    fig.className = "made-image loading";
+    fig.innerHTML = `<img alt=""><figcaption>Drawing…</figcaption>`;
+    const img = fig.querySelector("img");
+    img.alt = im.prompt;
+    img.onload = () => fig.classList.remove("loading");
+    img.onerror = () => { fig.classList.remove("loading"); fig.classList.add("failed"); fig.querySelector("figcaption").textContent = "Couldn't draw that right now. Ask me to try again."; };
+    img.src = im.url;
+    img.onclick = async () => {
+      try {
+        const blob = await (await fetch(im.url)).blob();
+        const file = new File([blob], "opal-image.jpg", { type: blob.type || "image/jpeg" });
+        if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] });
+      } catch {}
+      open(im.url, "_blank");
+    };
+    bubble.querySelector(".brain").before(fig);
   }
 }
 
@@ -1544,6 +1585,81 @@ function openSheet() {
 // Tap the ring to interrupt her, and End to go back to the chat.
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognizer = null;
+// ---------- Live camera ----------
+// The camera shows full screen. Each question sends what it sees at that moment, so Opal answers about the live view.
+let cameraOn = false;
+let cameraStream = null;
+
+async function openCamera() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
+  } catch (err) {
+    return alert(`Couldn't open the camera: ${err.message}. Check that IMPERIAL is allowed to use it in Settings.`);
+  }
+  cameraOn = true;
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
+  $("cam-video").srcObject = cameraStream;
+  $("cam-answer").hidden = true;
+  show("camera");
+}
+
+function closeCamera() {
+  cameraOn = false;
+  cameraStream?.getTracks().forEach((t) => t.stop());
+  cameraStream = null;
+  recognizer?.abort();
+  speechSynthesis?.cancel();
+  if (busy) { controller?.abort(); engine?.interruptGenerate(); }
+  openChat(current);
+}
+
+function cameraFrame() {
+  const video = $("cam-video");
+  const shot = (max, quality) => {
+    const scale = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", quality);
+  };
+  return { full: shot(1280, 0.85), thumb: shot(360, 0.7) };
+}
+
+async function askCamera(question, spoken = false) {
+  if (busy || !cameraOn) return;
+  $("cam-input").value = "";
+  $("cam-input").blur();
+  const box = $("cam-answer");
+  box.hidden = false;
+  box.innerHTML = render("*Looking…*");
+  pendingPhoto = cameraFrame();
+  const answer = await send(question.trim() || "What am I looking at?");
+  if (!cameraOn) return;
+  box.innerHTML = render(answer || "*I couldn't answer that. Try again.*");
+  if (spoken && answer) say(answer);
+}
+
+function cameraListen() {
+  if (busy || recognizer) return;
+  speechSynthesis?.cancel();
+  let heard = "";
+  $("cam-mic").classList.add("listening");
+  $("cam-input").placeholder = "Listening…";
+  recognizer = new Recognition();
+  recognizer.interimResults = true;
+  recognizer.lang = navigator.language || "en-GB";
+  recognizer.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); $("cam-input").value = heard; };
+  recognizer.onerror = (e) => log(`Camera voice: ${e.error}`);
+  recognizer.onend = () => {
+    recognizer = null;
+    $("cam-mic").classList.remove("listening");
+    $("cam-input").placeholder = "Ask about what you see";
+    if (heard.trim()) askCamera(heard, true);
+  };
+  recognizer.start();
+}
+
 let voiceOn = false;
 let quietTurns = 0;
 
@@ -1742,6 +1858,11 @@ $("attach-btn").onclick = () => $("photo-input").click();
 $("photo-input").onchange = () => pickAttachments([...$("photo-input").files]);
 $("mic-btn").hidden = !Recognition;
 $("mic-btn").onclick = openVoice;
+$("camera-btn").onclick = openCamera;
+$("cam-close").onclick = closeCamera;
+$("cam-ask").onsubmit = (e) => { e.preventDefault(); askCamera($("cam-input").value); };
+$("cam-mic").hidden = !Recognition;
+$("cam-mic").onclick = cameraListen;
 $("voice-end").onclick = closeVoice;
 $("voice-ring").onclick = () => {
   if (busy) return;
