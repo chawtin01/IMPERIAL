@@ -60,16 +60,16 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 @keyframes pulse { 50% { transform: scale(1.06); box-shadow: 0 0 44px var(--opal), inset 0 0 22px var(--opal-deep); } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 
-/* The IMPERIAL logo: a high-contrast serif in white fading to silver, between two fine rules.
+/* The IMPERIAL logo: ultra-thin geometric capitals, widely spaced, in white fading to silver.
    The font is cut down to just these letters, so it's tiny. */
-@font-face { font-family: "Imperial Logo"; src: url("fonts/BodoniModa.woff2") format("woff2"); font-display: block; }
-.wordmark { display: flex; align-items: center; justify-content: center; gap: 0.7em; margin: 0; font-size: 32px; font-weight: 500; }
-.wordmark .word { font-family: "Imperial Logo", Didot, "Bodoni 72", serif; letter-spacing: 0.3em; padding-left: 0.3em;
+@font-face { font-family: "Imperial Logo"; src: url("fonts/JosefinSans.woff2") format("woff2"); font-display: block; }
+.wordmark { display: flex; align-items: center; justify-content: center; margin: 0; font-size: 36px; font-weight: 200; }
+.wordmark .word { font-family: "Imperial Logo", "Josefin Sans", "Helvetica Neue", sans-serif; font-weight: 200;
+  letter-spacing: 0.45em; padding-left: 0.45em;
   background: linear-gradient(180deg, #ffffff 0%, #e6e3ec 45%, #a9a4b3 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent; }
-.wordmark .rule { width: 1.1em; height: 1px; background: linear-gradient(90deg, transparent, #a9a4b3); }
-.wordmark .rule.r { transform: scaleX(-1); }
-.wordmark.small { font-size: 16px; gap: 0.6em; }
+.wordmark .rule { display: none; }
+.wordmark.small { font-size: 18px; }
 
 /* Setup */
 progress { width: 220px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--field); }
