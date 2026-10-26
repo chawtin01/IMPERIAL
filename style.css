@@ -259,3 +259,7 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .event-card .what strong { display: block; }
 .event-card .what small { color: var(--muted); font-size: 13px; }
 .event-card button { color: var(--opal-bright); font-weight: 600; }
+
+/* Shown when the iPhone closed IMPERIAL before Opal finished answering */
+.pill.finish { align-self: flex-start; margin: 4px 0 8px 36px; padding: 10px 18px; background: var(--raised);
+  border: 1px solid var(--opal-deep); color: var(--opal-bright); font-size: 15px; }

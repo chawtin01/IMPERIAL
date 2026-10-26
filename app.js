@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.10.2";
-const BUILD = 46;
+const APP_VERSION = "1.11.0";
+const BUILD = 47;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -439,6 +439,7 @@ function openChat(chat) {
     if (m.events) showEvents(div, m.events);
   });
   updateEmpty();
+  offerToFinish(chat);
   show("chat");
   scrollDown();
 }
@@ -510,6 +511,7 @@ async function send(text) {
     : photo ? "What's in this photo?"
     : files.length > 1 ? "Read these files and tell me what's in them." : "Read this file and tell me what's in it.";
   busy = true;
+  const awayAtStart = timesAway;
   $("input").value = "";
   autosize();
   clearPhoto();
@@ -531,6 +533,9 @@ async function send(text) {
   }
   addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
   updateEmpty();
+  // Save the question straight away, so it survives if the iPhone closes the app mid-answer.
+  current.updated = Date.now();
+  store.set("chats", chats);
 
   const bubble = addBubble("assistant", "");
   const ring = bubble.querySelector(".ring");
@@ -640,6 +645,8 @@ async function send(text) {
         // A 4xx reply means a settings problem (wrong key, model or address), so show it instead.
         // 429 is the exception: the free usage limit, so the phone brain takes over.
         if (started || err.name === "AbortError" || /Server replied 4(?!29)\d\d/.test(err.message)) throw err;
+        // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
+        if (document.hidden || timesAway > awayAtStart) throw err;
         const limited = /Server replied 429/.test(err.message);
         log(`Server ${limited ? "limit reached" : "unreachable"}: ${err.message}`);
         note = limited
@@ -669,11 +676,26 @@ async function send(text) {
   try {
     for (let step = 0; ; step++) {
       let raw = "";
-      await think((t) => {
-        raw += t;
-        // Hold back what might be a tool line; show everything else as it arrives.
-        if (!mightBeToolCall(visible(raw))) show(withoutSuggestions(visible(raw)));
-      });
+      // The iPhone pauses web apps soon after you leave them, which cuts the answer off.
+      // If that happens, wait until IMPERIAL is open again and start this step over.
+      for (let attempt = 0; ; attempt++) {
+        const awayBefore = timesAway;
+        raw = "";
+        try {
+          await think((t) => {
+            raw += t;
+            // Hold back what might be a tool line; show everything else as it arrives.
+            if (!mightBeToolCall(visible(raw))) show(withoutSuggestions(visible(raw)));
+          });
+          break;
+        } catch (err) {
+          if (attempt > 0 || timesAway === awayBefore || err.name === "AbortError") throw err;
+          log(`Answer cut off while the app was closed: ${err.message}`);
+          await whenOpen();
+          note += "*You left while I was answering, so I picked it back up.*\n\n";
+          show("");
+        }
+      }
       let call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
       // Brains often say they can't check live information instead of using the search tool.
       // If that happens and search is available, search for the question anyway.
@@ -739,6 +761,32 @@ async function send(text) {
   speak(answer);
   summarise(current);
   return answer;
+}
+
+let timesAway = 0;
+document.addEventListener("visibilitychange", () => { if (document.hidden) timesAway++; });
+const whenOpen = () => new Promise((resolve) => {
+  if (!document.hidden) return resolve();
+  const back = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", back); resolve(); };
+  document.addEventListener("visibilitychange", back);
+});
+
+// If the iPhone closed IMPERIAL completely mid-answer, the chat ends on an unanswered question. Offer to answer it.
+function offerToFinish(chat) {
+  $("finish")?.remove();
+  const last = chat.messages.at(-1);
+  if (busy || last?.role !== "user") return;
+  const b = document.createElement("button");
+  b.id = "finish";
+  b.className = "pill finish";
+  b.textContent = "Opal didn't finish. Answer now";
+  b.onclick = () => {
+    b.remove();
+    chat.messages.pop();
+    $("messages").lastElementChild?.remove();
+    send(last.content);
+  };
+  $("messages").append(b);
 }
 
 function setSendMode(generating) {
