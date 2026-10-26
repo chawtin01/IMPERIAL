@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>IMPERIAL</title>
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="IMPERIAL">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- First launch: model download -->
+  <section id="setup" class="screen center">
+    <div class="ring pulse big"></div>
+    <h1 class="wordmark">IMPERIAL</h1>
+    <p id="setup-title">Waking Opal up</p>
+    <progress id="setup-progress" max="1" value="0"></progress>
+    <p id="setup-detail" class="muted">One-time download, about 2.5 GB. Use Wi-Fi and keep this screen open.</p>
+    <button id="setup-retry" hidden>Try again</button>
+  </section>
+
+  <!-- Chat list -->
+  <section id="list" class="screen" hidden>
+    <header class="bar">
+      <button id="menu-btn" class="icon" aria-label="Menu">☰</button>
+      <h1 class="wordmark small">IMPERIAL</h1>
+      <button id="new-btn" class="icon" aria-label="New chat">＋</button>
+    </header>
+    <input id="search" type="search" placeholder="Search chats">
+    <ul id="chats"></ul>
+  </section>
+
+  <!-- Chat -->
+  <section id="chat" class="screen" hidden>
+    <header class="bar">
+      <button id="back-btn" class="icon" aria-label="Back">‹</button>
+      <h2 id="chat-title">New chat</h2>
+      <span class="icon"></span>
+    </header>
+    <div id="messages">
+      <div id="empty" class="center"><div class="ring"></div><p>Hi, I'm Opal.</p></div>
+    </div>
+    <form id="composer">
+      <textarea id="input" rows="1" placeholder="Message Opal"></textarea>
+      <button id="mic-btn" type="button" class="round" aria-label="Hold to talk">🎙</button>
+      <button id="send-btn" type="submit" class="round" aria-label="Send">↑</button>
+    </form>
+  </section>
+
+  <!-- Memory & settings sheet -->
+  <section id="sheet" class="screen" hidden>
+    <header class="bar">
+      <span class="icon"></span>
+      <h2>Opal</h2>
+      <button id="close-sheet" class="text">Done</button>
+    </header>
+    <div class="sheet-body">
+      <h3>Memory</h3>
+      <p class="muted">Everything Opal remembers. Long-press your own message to add it here.</p>
+      <form id="memory-form"><input id="memory-input" placeholder="Add something Opal should know"><button>Add</button></form>
+      <ul id="memories"></ul>
+
+      <h3>Instructions for Opal</h3>
+      <textarea id="custom" rows="4" placeholder="e.g. Call me Conah. Keep answers short. I'm in the UK."></textarea>
+
+      <h3>Settings</h3>
+      <label class="toggle"><input type="checkbox" id="speak"> Read replies aloud</label>
+      <label class="toggle"><input type="checkbox" id="deep"> Think deeply before answering (slower, better on hard problems)</label>
+      <p class="muted" id="model-info"></p>
+    </div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
