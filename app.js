@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.10.0";
-const BUILD = 44;
+const APP_VERSION = "1.10.1";
+const BUILD = 45;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -585,7 +585,7 @@ async function send(text) {
       } catch (err) {
         if (started || err.name === "AbortError") throw err;
         log(`Long-reading brain failed: ${err.message}`);
-        note = `*The long-reading brain couldn't answer (${/429/.test(err.message) ? "it's used its free allowance for now" : "it couldn't be reached"}), so I've read the most relevant parts instead.*\n\n`;
+        note = `*The long-reading brain couldn't answer (${/429/.test(err.message) ? "it's used its free allowance for now" : err.message.slice(0, 160)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
         room = server ? 12000 : 400;
         messages[0].content = systemPrompt(server?.model, room, text);
@@ -909,7 +909,7 @@ async function longReaderModel(reader) {
 
 // Most servers put their API under /v1. Google's OpenAI-style API has its own path.
 function apiBase(server) {
-  return /\/openai$/.test(server.url) ? server.url : `${server.url}/v1`;
+  return /generativelanguage\.googleapis\.com/.test(server.url) ? server.url : `${server.url}/v1`;
 }
 
 async function findVisionModel(server) {
@@ -1052,8 +1052,9 @@ async function askServerSized(server, messages, onText) {
 async function askServerOnce(server, messages, onText, maxTokens) {
   controller = new AbortController();
   // Give up on the server if it hasn't started replying within 20 seconds.
+  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes.
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), 20000);
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : 20000);
   const res = await fetch(`${apiBase(server)}/chat/completions`, {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),

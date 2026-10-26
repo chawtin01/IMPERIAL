@@ -70,6 +70,8 @@ jobs:
           ninja -j"$(nproc)"
           ccache -s | head -5
           python -m pip install ../3rdparty/tvm-ffi
+          # LLVM (CPU) code runs through a separately packaged JIT; installed without its dependencies so it uses the tvm-ffi built above.
+          python -m pip install --no-deps apache-tvm-ffi-orcjit==0.1.2
           python -m pip install numpy ml_dtypes psutil cloudpickle packaging typing_extensions scipy
           # Use TVM's Python code straight from the source, with the libraries just built.
           echo "TVM_LIBRARY_PATH=$PWD/lib" >> "$GITHUB_ENV"
