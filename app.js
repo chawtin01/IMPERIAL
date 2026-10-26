@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.14.1";
-const BUILD = 51;
+const APP_VERSION = "1.14.2";
+const BUILD = 52;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2096,12 +2096,13 @@ function renderBanners() {
     b.querySelector("button").onclick = () => { p.done = true; savePromises(); };
     box.append(b);
   }
-  const today = store.get("briefToday", null);
-  if (today?.day === new Date().toDateString()) {
+  // Today's brief is always one tap away; if it hasn't been made yet today, tapping makes it.
+  if (store.get("brief", true) && serverBrain()) {
+    const made = store.get("briefToday", null)?.day === new Date().toDateString();
     const b = document.createElement("div");
     b.className = "banner";
     b.innerHTML = `<span>☀️ Today's brief</span><button>Open</button>`;
-    b.querySelector("button").onclick = openBriefScreen;
+    b.querySelector("button").onclick = made ? openBriefScreen : runBrief;
     box.append(b);
   }
   for (const done of store.get("laterDone", [])) {
