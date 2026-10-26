@@ -6,7 +6,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -339,9 +339,13 @@ async function send(text) {
       } catch (err) {
         // Only fall back if the server never started answering (no signal, server down).
         // A 4xx reply means a settings problem (wrong key, model or address), so show it instead.
-        if (started || err.name === "AbortError" || /Server replied 4\d\d/.test(err.message)) throw err;
-        log(`Server unreachable: ${err.message}`);
-        note = `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
+        // 429 is the exception: the free usage limit, so the phone brain takes over.
+        if (started || err.name === "AbortError" || /Server replied 4(?!29)\d\d/.test(err.message)) throw err;
+        const limited = /Server replied 429/.test(err.message);
+        log(`Server ${limited ? "limit reached" : "unreachable"}: ${err.message}`);
+        note = limited
+          ? "*Hit the server's free usage limit for now, so my on-phone brain answered.*\n\n"
+          : `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
         server = null;
         messages[0].content = systemPrompt(null);
         // The phone has less room, so keep only the most recent messages.
@@ -414,7 +418,21 @@ function serverBrain() {
 }
 
 let controller = null;
+// Free tiers cap how long a reply can be, so ask for a modest length and shrink it if refused.
+let serverMaxTokens = 800;
 async function askServer(server, messages, onText) {
+  try {
+    return await askServerOnce(server, messages, onText, serverMaxTokens);
+  } catch (err) {
+    const limit = err.message.match(/Request too large[\s\S]*?Limit (\d+)/);
+    if (!limit) throw err;
+    serverMaxTokens = Math.floor(Number(limit[1]) * 0.8);
+    log(`Server reply limit is ${limit[1]} tokens, retrying with ${serverMaxTokens}`);
+    return await askServerOnce(server, messages, onText, serverMaxTokens);
+  }
+}
+
+async function askServerOnce(server, messages, onText, maxTokens) {
   controller = new AbortController();
   // Give up on the server if it hasn't started replying within 20 seconds.
   const timeout = new AbortController();
@@ -423,7 +441,7 @@ async function askServer(server, messages, onText) {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
     headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
-    body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: 2048 }),
+    body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: maxTokens }),
   });
   clearTimeout(timer);
   if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
