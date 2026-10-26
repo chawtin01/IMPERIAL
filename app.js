@@ -4,7 +4,7 @@ import { instructions } from "./persona.js";
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // A shorter context window keeps memory use down (about 1,500 words of conversation).
 const CHAT_OPTS = { context_window_size: 2048 };
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -97,8 +97,6 @@ async function startup() {
   if (crashed) {
     store.set("loading", null);
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
-    // Free the space that brain's download took, since it can't run here.
-    deleteModelAllInfoInCache(crashed, APP_CONFIG).then(() => log(`Deleted ${crashed} download`), () => {});
     setupMessage("Opal crashed last time",
       "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
     $("diag").open = true;
@@ -149,6 +147,13 @@ async function loadModel(id) {
   store.set("loading", id);
   log(`Loading ${id}`);
   let lastText = "";
+  // WebLLM loads the parts back-to-back, and Safari doesn't free the old ones fast enough.
+  // Pausing briefly before each part is read gives it time to clean up memory.
+  const originalMatch = Cache.prototype.match;
+  Cache.prototype.match = async function (...args) {
+    await new Promise((r) => setTimeout(r, 300));
+    return originalMatch.apply(this, args);
+  };
   try {
     await prefetchWeights(id);
     log("Download complete, loading into the GPU");
@@ -163,12 +168,14 @@ async function loadModel(id) {
         if (short !== lastText) { lastText = short; log(short); }
       },
     }, CHAT_OPTS);
+    Cache.prototype.match = originalMatch;
     store.set("loading", null);
     store.set("readyModel", id);
     log(`Loaded ${id}`);
     modelName = id.split("-q4")[0].replace("-", " ");
     openList();
   } catch (err) {
+    Cache.prototype.match = originalMatch;
     store.set("loading", null);
     log(`Error: ${err.message}`);
     $("setup-choices").hidden = false;
@@ -441,4 +448,8 @@ if (Recognition) {
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();
+// Qwen3 4B (4-bit) can't run in Safari. Free the 2.3 GB it took, once.
+if (!store.get("removed4B", false)) {
+  deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC", APP_CONFIG).then(() => store.set("removed4B", true), () => {});
+}
 startup();
