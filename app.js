@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.7.0";
-const BUILD = 37;
+const APP_VERSION = "1.8.0";
+const BUILD = 38;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -484,6 +484,8 @@ function systemPrompt(serverModel) {
   let text = instructions(memories, store.get("custom", ""), serverModel);
   text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
+  // Messages too old to send in full are passed on as a summary, so Opal keeps the thread.
+  if (current?.summary) text += `\n\nEarlier in this chat (summary of messages no longer shown to you):\n${current.summary}`;
   const project = projects.find((p) => p.id === current?.project);
   if (project) text += projectContext(project, serverModel ? 12000 : 1500);
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
@@ -520,7 +522,7 @@ async function send(text) {
     { role: "system", content: systemPrompt(server?.model) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
-    ...current.messages.slice(server ? -20 : -6).map(({ role, content, photo: had }, i, arr) =>
+    ...current.messages.slice(server ? -20 : -PHONE_WINDOW).map(({ role, content, photo: had }, i, arr) =>
       ({ role, content: (had && i < arr.length - 1 ? "[I shared a photo here] " : "") +
         (i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content) })),
   ];
@@ -655,6 +657,7 @@ async function send(text) {
   busy = false;
   setSendMode(false);
   speak(answer);
+  summarise(current);
   return answer;
 }
 
@@ -839,6 +842,33 @@ function render(text) {
         return `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${text}</a>`;
       });
   }).join("");
+}
+
+// ---------- Conversation summary ----------
+// The server sees the last 20 messages and the phone the last 6. Whatever is older gets
+// folded into a short running summary, done quietly on the server after an answer.
+const PHONE_WINDOW = 6;
+async function summarise(chat) {
+  const server = serverBrain();
+  const older = chat.messages.length - PHONE_WINDOW;
+  if (!server || older < 2 || older - (chat.summarised ?? 0) < 4) return;
+  const fresh = chat.messages.slice(chat.summarised ?? 0, older)
+    .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 1500)}`).join("\n\n");
+  let out = "";
+  try {
+    await askServer(server, [
+      { role: "system", content: "You keep a running summary of a chat between a user and their assistant, Opal. Keep every fact, decision, name, number and open question. Write at most 150 words of plain notes. Reply with only the summary." },
+      { role: "user", content: `Summary so far:\n${chat.summary || "(none)"}\n\nNew messages to fold in:\n${fresh}${/qwen/i.test(server.model) ? " /no_think" : ""}` },
+    ], (t) => (out += t));
+    out = visible(out).trim();
+    if (!out) return;
+    chat.summary = out;
+    chat.summarised = older;
+    store.set("chats", chats);
+    log(`Summarised ${older} earlier messages`);
+  } catch (err) {
+    log(`Summary skipped: ${err.message}`);
+  }
 }
 
 // ---------- Calendar ----------
