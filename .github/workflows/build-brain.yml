@@ -43,9 +43,16 @@ jobs:
 
       # The prebuilt MLC nightlies are out of step with each other (the mlc-llm wheel lags the
       # TVM wheel) and crash while quantizing, so build both from the same source instead.
+      # Keep compiled pieces between runs, so a rebuild takes minutes instead of most of an hour.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
       - name: Build TVM from source
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q ninja-build llvm-18-dev libpolly-18-dev libzstd-dev
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build ccache llvm-18-dev libpolly-18-dev libzstd-dev
           python -m pip install --upgrade pip
           cd "$HOME/mlc-llm/3rdparty/tvm"
           mkdir -p build && cd build
@@ -59,11 +66,15 @@ jobs:
             echo 'set(USE_METAL OFF)'
             echo 'set(USE_OPENCL OFF)'
           } >> config.cmake
-          cmake .. -G Ninja
+          cmake .. -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ninja -j"$(nproc)"
+          ccache -s | head -5
           python -m pip install ../3rdparty/tvm-ffi
-          python -m pip install -e ../python
-          python -c "import tvm; print('tvm', tvm.__version__, tvm.__file__)"
+          python -m pip install numpy ml_dtypes psutil cloudpickle packaging typing_extensions scipy
+          # Use TVM's Python code straight from the source, with the libraries just built.
+          echo "TVM_LIBRARY_PATH=$PWD/lib" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$HOME/mlc-llm/python:$HOME/mlc-llm/3rdparty/tvm/python" >> "$GITHUB_ENV"
+          TVM_LIBRARY_PATH="$PWD/lib" PYTHONPATH="$HOME/mlc-llm/3rdparty/tvm/python" python -c "import tvm; print('tvm', tvm.__version__, tvm.__file__)"
 
       - name: Build MLC LLM from source
         run: |
@@ -81,13 +92,19 @@ jobs:
             echo 'set(USE_OPENCL OFF)'
             echo 'set(USE_FLASHINFER OFF)'
           } > config.cmake
-          cmake .. -G Ninja
+          cmake .. -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ninja -j"$(nproc)"
+          echo "MLC_LIBRARY_PATH=$PWD" >> "$GITHUB_ENV"
           # Newer NumPy rejects TVM dtype objects in astype; hand it the plain name.
           grep -rl --include="*.py" "\.astype(dtype)" ../python | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
-          python -m pip install -e ../python
-          python -m pip install -U huggingface_hub psutil
-          python -c "import mlc_llm; print('mlc_llm', mlc_llm.__file__)"
+          python -m pip install -U huggingface_hub safetensors tqdm requests shortuuid fastapi uvicorn pydantic openai tiktoken prompt_toolkit sentencepiece transformers torch --extra-index-url https://download.pytorch.org/whl/cpu
+          MLC_LIBRARY_PATH="$PWD" python -c "import mlc_llm; print('mlc_llm', mlc_llm.__file__)"
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.run_id }}
 
       - name: Install Emscripten (for the WebGPU library)
         run: |
