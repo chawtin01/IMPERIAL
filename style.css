@@ -297,3 +297,41 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #canvas.previewing #canvas-preview { display: block; }
 #canvas.previewing #canvas-text, #canvas.previewing #canvas-undo, #canvas.previewing #canvas-copy { display: none; }
 .canvas-tools #canvas-mode { margin-right: auto; }
+
+/* Under each answer */
+.actions { display: flex; gap: 18px; margin-top: 6px; }
+.actions button { color: var(--muted); font-size: 13px; font-weight: 600; padding: 4px 0; }
+.actions button:active { color: var(--opal-bright); }
+.check { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); font-size: 14px; }
+.check-head { display: block; color: var(--opal-bright); font-size: 13px; margin-bottom: 4px; }
+
+/* Promises and other notices at the top of the chat list */
+#banners { display: flex; flex-direction: column; gap: 8px; padding: 0 16px; }
+#banners:empty { display: none; }
+.banner { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: var(--raised);
+  border: 1px solid var(--opal-deep); font-size: 14px; }
+.banner span { flex: 1; }
+.banner button { color: var(--opal-bright); font-weight: 600; }
+#promises { list-style: none; margin: 0; padding: 0; }
+#promises li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+#promises li:first-child { border-top: 0; }
+#promises li span { flex: 1; }
+#promises li small { color: var(--muted); }
+#promises li button { color: var(--muted); }
+#promises input { width: 20px; height: 20px; accent-color: var(--opal); }
+
+/* Writing studio shortcuts above the message box */
+.studio { padding: 0 2px 8px; }
+
+/* Face ID lock */
+#lock { position: fixed; inset: 0; z-index: 50; background: var(--bg, #000); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 22px; }
+#lock[hidden] { display: none; }
+#lock p { font-size: 18px; font-weight: 600; margin: 0; }
+
+/* Siri steps */
+.steps summary { color: var(--opal-bright); font-weight: 600; padding: 6px 0; }
+.steps ol { padding-left: 20px; margin: 8px 0; font-size: 14px; line-height: 1.5; }
+.steps li { margin-bottom: 8px; }
+.steps code { font-size: 12px; word-break: break-all; }
+.steps-buttons { display: flex; gap: 20px; }

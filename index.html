@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=49">
+  <link rel="stylesheet" href="style.css?v=50">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -68,6 +68,7 @@
     <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search chats"></label>
     <div id="projects" class="chips"></div>
     <p id="project-hint" class="muted hint-small" hidden>Tap the project again to edit its instructions and files.</p>
+    <div id="banners"></div>
     <ul id="chats"></ul>
     <div id="no-chats" class="center" hidden>
       <div class="ring"></div>
@@ -99,6 +100,7 @@
       </div>
     </div>
     <form id="composer">
+      <div id="studio" class="chips studio" hidden></div>
       <div id="attachment" hidden></div>
       <div class="field">
         <button id="attach-btn" type="button" class="round ghost" aria-label="Add a photo or file"><svg><use href="#i-attach"/></svg></button>
@@ -192,6 +194,42 @@
         <ul id="memories"></ul>
       </div>
 
+      <h3>Promises</h3>
+      <div class="card">
+        <p class="muted" id="promises-empty">When you tell Opal you need to do something, she adds it here and reminds you when it's due.</p>
+        <ul id="promises"></ul>
+      </div>
+
+      <h3>Morning brief</h3>
+      <div class="card rows">
+        <label class="toggle"><span>Morning brief<small>The first time you open IMPERIAL each day: weather, what you said you'd do, and news.</small></span><input type="checkbox" id="brief-on"></label>
+        <input id="brief-place" placeholder="Your town, for the weather" autocomplete="off">
+        <input id="brief-topics" placeholder="News topics, e.g. football, tech, UK politics" autocomplete="off">
+      </div>
+
+      <h3>Privacy</h3>
+      <div class="card rows">
+        <label class="toggle"><span>Lock with Face ID<small>Asks for Face ID when you open IMPERIAL. To lock a single chat instead, press and hold it in your chats list.</small></span><input type="checkbox" id="lock-app"></label>
+      </div>
+
+      <h3>Siri and share sheet</h3>
+      <div class="card">
+        <p class="muted">Ask Opal with "Hey Siri, Ask Opal", or share text and web pages to her from other apps. You build a free Shortcut once. Answers appear in Siri, not in your chats.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>Open the <strong>Shortcuts</strong> app, tap <strong>+</strong>, and name the shortcut <strong>Ask Opal</strong>.</li>
+            <li>Add <strong>Dictate Text</strong>. (For the share sheet, skip this and use <strong>Shortcut Input</strong> instead.)</li>
+            <li>Add a <strong>Text</strong> action. Tap <strong>Copy the request</strong> below and paste it in. Then select the word QUESTION and replace it with the <strong>Dictated Text</strong> variable.</li>
+            <li>Add <strong>Get Contents of URL</strong> with the address <code>https://api.groq.com/openai/v1/chat/completions</code>. Set Method to POST. Add two headers: <code>Authorization</code> set to <code>Bearer</code>, a space, then your key (<strong>Copy your key</strong> below), and <code>Content-Type</code> set to <code>application/json</code>. Set Request Body to <strong>File</strong> and choose the <strong>Text</strong> from step 3.</li>
+            <li>Add <strong>Get Dictionary Value</strong>, set the key to <code>choices.1.message.content</code>.</li>
+            <li>Add <strong>Speak Text</strong> (or <strong>Show Result</strong>).</li>
+            <li>For the share sheet: open the shortcut's settings (the <strong>i</strong> button) and turn on <strong>Show in Share Sheet</strong>.</li>
+          </ol>
+          <div class="steps-buttons"><button id="copy-shortcut" class="text" type="button">Copy the request</button><button id="copy-key" class="text" type="button">Copy your key</button></div>
+        </details>
+      </div>
+
       <h3>Instructions</h3>
       <div class="card">
         <textarea id="custom" rows="4" placeholder="e.g. Call me Conah. Keep answers short. I'm in the UK."></textarea>
@@ -235,6 +273,13 @@
     </div>
   </section>
 
-  <script type="module" src="app.js?v=49"></script>
+  <!-- Face ID lock -->
+  <div id="lock" hidden>
+    <div class="ring big"></div>
+    <p>IMPERIAL is locked</p>
+    <button id="unlock" class="pill">Unlock with Face ID</button>
+  </div>
+
+  <script type="module" src="app.js?v=50"></script>
 </body>
 </html>

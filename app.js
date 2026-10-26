@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.13.0";
-const BUILD = 49;
+const APP_VERSION = "1.14.0";
+const BUILD = 50;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -280,7 +280,9 @@ async function loadModel(id) {
 // ---------- Chat list ----------
 // On launch, go straight into a new chat if there's nothing to pick from.
 function home() {
+  if (lockOn()) showLock();
   openList();
+  processQueue();
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
   const q = new URLSearchParams(location.search).get("q");
   if (q) {
@@ -288,6 +290,7 @@ function home() {
     requestAnimationFrame(() => { newChat(); send(q); });
     return;
   }
+  if (briefDue()) return requestAnimationFrame(runBrief);
   if (chats.every((c) => c.messages.length === 0)) requestAnimationFrame(newChat);
 }
 
@@ -324,9 +327,16 @@ function renderList() {
     li.querySelector(".preview").textContent = c.messages.at(-1).content.replace(/[*`#]/g, "").slice(0, 120);
     li.chat = c;
     li.querySelector(".del").onclick = () => { if (deleteChat(c)) renderList(); else li.close(); };
-    swipeToDelete(li, () => openChat(c));
+    if (c.locked) li.querySelector(".preview").textContent = "🔒 Locked";
+    // Press and hold a chat to lock or unlock it. The tap that ends a long press shouldn't open the chat.
+    swipeToDelete(li, async () => {
+      if (Date.now() - (li.pressedAt ?? 0) < 1500) return;
+      if (!c.locked || await unlock()) openChat(c);
+    });
+    longPress(li.querySelector(".item"), () => { li.pressedAt = Date.now(); toggleChatLock(c); });
     list.append(li);
   }
+  renderBanners();
   const none = chats.every((c) => c.messages.length === 0);
   $("no-chats").hidden = !none;
   $("search").parentElement.hidden = none;
@@ -408,8 +418,6 @@ function swipeToDelete(li, onTap) {
     else if (openRow) openRow.close();
     else onTap();
   });
-  // On a computer, right-click deletes.
-  item.addEventListener("contextmenu", (e) => { e.preventDefault(); if (deleteChat(li.chat ?? null)) renderList(); });
 }
 
 function newChat() {
@@ -434,12 +442,15 @@ function openChat(chat) {
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
   chat.messages.forEach((m) => {
+    if (m.hidden) return;
     const div = addBubble(m.role, m.content, m.brain, m.photo, m.files);
     attachBlocks(div, m);
+    if (m.role === "assistant") addActions(div, m);
     if (m.events) showEvents(div, m.events);
     if (m.images) showImages(div, m.images);
   });
   updateEmpty();
+  renderStudio();
   offerToFinish(chat);
   show("chat");
   scrollDown();
@@ -504,7 +515,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   return text;
 }
 
-async function send(text) {
+async function send(text, { hidden = false } = {}) {
   text = text.trim();
   const photo = pendingPhoto;
   const files = pendingFiles;
@@ -517,7 +528,7 @@ async function send(text) {
   $("input").value = "";
   autosize();
   clearPhoto();
-  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }),
+  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }), ...(hidden && { hidden: true }),
     ...(files.length && { files: files.map((f) => f.name) }) });
   // Files stay with the chat, so Opal can keep answering questions about them later on.
   if (files.length) {
@@ -529,12 +540,13 @@ async function send(text) {
       ...files.map(({ id, name, text }) => ({ id, name, length: text.length }))];
   }
   await loadChatFiles(current);
-  if (current.messages.length === 1) {
+  if (current.messages.length === 1 && !hidden) {
     current.title = (photo ? "📷 " : files.length ? "📄 " : "") + text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
-  addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
+  if (!hidden) addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
   updateEmpty();
+  renderStudio();
   // Save the question straight away, so it survives if the iPhone closes the app mid-answer.
   current.updated = Date.now();
   store.set("chats", chats);
@@ -581,6 +593,7 @@ async function send(text) {
   let suggestions = [];
   const events = [];
   const images = [];
+  let wasLimited = false; // the free allowance ran out and the phone brain answered
   const show = (text) => {
     body.innerHTML = render(note + steps + text);
     scrollDown();
@@ -654,6 +667,7 @@ async function send(text) {
         // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
         if (document.hidden || timesAway > awayAtStart) throw err;
         const limited = /Server replied 429/.test(err.message);
+        wasLimited = limited;
         log(`Server ${limited ? "limit reached" : "unreachable"}: ${err.message}`);
         note = limited
           ? "*Hit the server's free usage limit for now, so my on-phone brain answered.*\n\n"
@@ -716,7 +730,7 @@ async function send(text) {
       }
       log(`Tool: ${call.name}(${call.arg})`);
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
-        search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:",
+        search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing" }[call.name];
       const shown = ["event", "remind"].includes(call.name) ? call.arg.split("|")[0].trim() : call.arg.slice(0, 80);
       show(`*${label} ${shown}…*`);
@@ -738,6 +752,8 @@ async function send(text) {
         } catch (err) {
           result = `The remind tool failed: ${err.message}. Use the format [[remind: what | YYYY-MM-DD HH:MM]].`;
         }
+      } else if (call.name === "recall") {
+        result = recallChats(call.arg, current);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
         result = "Done. The picture appears under your reply. Say in one short sentence what you made, and offer to change it. Don't include any link.";
@@ -776,6 +792,10 @@ async function send(text) {
   current.messages.push(saved);
   showEvents(bubble, events);
   attachBlocks(bubble, saved);
+  addActions(bubble, saved);
+  if (wasLimited && answer) offerLater(bubble, text, current);
+  if (!hidden) notePromises(text, current, bubble);
+  renderStudio();
   current.updated = Date.now();
   store.set("chats", chats);
   store.set("answering", false);
@@ -788,7 +808,19 @@ async function send(text) {
 }
 
 let timesAway = 0;
-document.addEventListener("visibilitychange", () => { if (document.hidden) timesAway++; });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    timesAway++;
+    hiddenAt = Date.now();
+    // Cover the screen straight away, so the app switcher doesn't show your chats.
+    if (lockOn()) $("lock").hidden = false;
+  } else {
+    if (lockOn() && Date.now() - hiddenAt < 60000 && !lockNeeded) $("lock").hidden = true;
+    else if (lockOn()) lockNeeded = true;
+    processQueue();
+  }
+});
+let hiddenAt = 0;
 const whenOpen = () => new Promise((resolve) => {
   if (!document.hidden) return resolve();
   const back = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", back); resolve(); };
@@ -1663,6 +1695,11 @@ function openSheet() {
   renderUsage();
   $("version").textContent = `IMPERIAL ${APP_VERSION}`;
   renderMemories();
+  renderPromises();
+  $("lock-app").checked = lockOn();
+  $("brief-on").checked = store.get("brief", true);
+  $("brief-place").value = store.get("briefPlace", "");
+  $("brief-topics").value = store.get("briefTopics", "");
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("deep").checked = store.get("deepThinking", false);
@@ -1852,6 +1889,418 @@ function speak(text) {
   say(text);
 }
 
+// ---------- Quiet answers ----------
+// One-off answers for features like fact-checking and second opinions: no chat bubbles, just the text.
+// Tries the usual server brain first, or Gemini first when prefer is "gemini".
+async function askQuietly(messages, { prefer } = {}) {
+  const order = [];
+  const big = await builder();
+  const server = serverBrain();
+  if (prefer === "gemini" && big) order.push(...big.models.map((model) => ({ ...big, model })));
+  if (server) order.push(server);
+  if (prefer !== "gemini" && big) order.push({ ...big, model: big.models[0] });
+  let failure = new Error("there's no server brain set up");
+  for (const brain of order) {
+    let out = "";
+    const asked = messages.map((m) => ({ ...m }));
+    if (/qwen/i.test(brain.model)) asked.at(-1).content += " /no_think";
+    try {
+      await askServer({ ...brain }, asked, (t) => (out += t));
+      if (visible(out).trim()) return visible(out).trim();
+    } catch (err) {
+      failure = err;
+      log(`Quiet answer from ${brain.model} failed: ${err.message}`);
+    }
+  }
+  throw failure;
+}
+
+const shortModel = (id) => id.replace(/^.*\//, "").replace(/-(instruct|versatile|preview)$/i, "");
+const opalSystem = (model) => ({ role: "system", content: instructions(memories, store.get("custom", ""), model) +
+  `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.` });
+const chatHistory = (chat, upTo = chat.messages.length, count = 8) =>
+  chat.messages.slice(0, upTo).slice(-count).map(({ role, content }) => ({ role, content }));
+
+// ---------- Under each answer: fact-check and second opinion ----------
+function addActions(bubble, msg) {
+  bubble.querySelector(".actions")?.remove();
+  if (!msg.content || msg.content.startsWith("(Something went wrong")) return;
+  const bar = document.createElement("div");
+  bar.className = "actions";
+  bar.innerHTML = `<button class="check-btn">Fact-check</button><button class="second-btn">Second opinion</button>`;
+  bar.querySelector(".check-btn").onclick = () => factCheck(bubble, msg);
+  bar.querySelector(".second-btn").onclick = () => secondOpinion(bubble, msg);
+  bubble.querySelector(".brain").after(bar);
+  if (msg.check) renderCheck(bubble, msg.check);
+}
+
+function renderCheck(bubble, text) {
+  bubble.querySelector(".check")?.remove();
+  const box = document.createElement("div");
+  box.className = "check";
+  box.innerHTML = `<strong class="check-head">Fact-check</strong><div class="check-body"></div>`;
+  box.querySelector(".check-body").innerHTML = render(text);
+  bubble.querySelector(".actions").after(box);
+  return box;
+}
+
+async function factCheck(bubble, msg) {
+  if (busy) return;
+  if (!canSearch()) return alert("Fact-checking needs web search, which works when the server brain is Groq.");
+  const chat = current;
+  const question = chat.messages[chat.messages.indexOf(msg) - 1]?.content ?? "";
+  const box = renderCheck(bubble, "*Searching the web to check this…*");
+  try {
+    const results = await runTool({ name: "search", arg: `${question}\n\nClaims to check: ${msg.content.slice(0, 600)}` }, serverBrain());
+    const verdict = await askQuietly([
+      { role: "system", content: "You fact-check an assistant's answer against web search results. List each key factual claim on its own line, starting with ✓ if the results support it, ✗ if they contradict it (give the correction), or ? if they don't settle it. Then one line: Overall: reliable, partly reliable or unreliable. End with a Sources: line of [site](url) links you used. Be brief." },
+      { role: "user", content: `Question: ${question}\n\nAnswer to check:\n${msg.content}\n\nWeb search results:\n${results}` },
+    ]);
+    msg.check = verdict;
+    store.set("chats", chats);
+    renderCheck(bubble, verdict);
+  } catch (err) {
+    box.querySelector(".check-body").innerHTML = render(`*Couldn't check this: ${plainError(err.message)}*`);
+  }
+}
+
+async function secondOpinion(bubble, msg) {
+  if (busy) return;
+  const server = serverBrain();
+  if (!server) return alert("Second opinions need the server brain.");
+  const chat = current;
+  const history = chatHistory(chat, chat.messages.indexOf(msg), 6);
+  const brains = [{ ...server }];
+  const other = await backupBrain(server);
+  if (other) brains.push({ ...server, model: other });
+  const big = await builder();
+  if (big) brains.push({ ...big, model: big.models[0] });
+  if (brains.length < 2) return alert("Second opinions need at least two brains. Add a Gemini key in Settings › Long reading.");
+  const status = document.createElement("div");
+  status.className = "check";
+  status.innerHTML = render(`*Asking ${brains.length} brains: ${brains.map((b) => shortModel(b.model)).join(", ")}…*`);
+  bubble.querySelector(".actions").after(status);
+  busy = true;
+  try {
+    const answers = await Promise.allSettled(brains.map(async (b) => {
+      let out = "";
+      const asked = [opalSystem(b.model), ...history.map((m) => ({ ...m }))];
+      if (/qwen/i.test(b.model)) asked.at(-1).content += " /no_think";
+      await askServer({ ...b }, asked, (t) => (out += t));
+      return { model: shortModel(b.model), text: visible(out).trim() };
+    }));
+    const got = answers.filter((a) => a.status === "fulfilled" && a.value.text).map((a) => a.value);
+    if (got.length < 2) throw new Error("not enough brains answered (the free limits may be used up)");
+    const merged = await askQuietly([
+      { role: "system", content: "You are Opal. Several AI assistants answered the same question. Write the single best answer, combining their strongest points and dropping mistakes. Then add a short section headed **Where they disagreed**, naming which assistant said what, for real differences in facts or advice. If they agreed, say so in one line." },
+      { role: "user", content: `Question: ${history.at(-1)?.content}\n\n${got.map((g) => `Answer from ${g.model}:\n${g.text}`).join("\n\n")}` },
+    ], { prefer: "gemini" });
+    const saved = { role: "assistant", content: merged, brain: `second opinion · ${got.map((g) => g.model).join(", ")}` };
+    chat.messages.push(saved);
+    chat.updated = Date.now();
+    store.set("chats", chats);
+    status.remove();
+    if (current === chat) {
+      const div = addBubble("assistant", merged, saved.brain);
+      attachBlocks(div, saved);
+      addActions(div, saved);
+      scrollDown();
+    }
+  } catch (err) {
+    status.innerHTML = render(`*Couldn't get a second opinion: ${plainError(err.message)}*`);
+  }
+  busy = false;
+}
+
+// ---------- Ask your past ----------
+// Searches every other chat for the words asked about, and returns the best-matching passages.
+function recallChats(query, except) {
+  const words = [...new Set(query.toLowerCase().match(/[a-z0-9']{3,}/g) ?? [])];
+  if (!words.length) return "Give some words to look for.";
+  const hits = [];
+  for (const chat of chats) {
+    if (chat === except || chat.locked) continue;
+    chat.messages.forEach((m, i) => {
+      if (m.hidden) return;
+      const t = m.content.toLowerCase();
+      const score = words.reduce((n, w) => n + (t.includes(w) ? 1 : 0), 0);
+      if (score) hits.push({ chat, m, i, score });
+    });
+  }
+  if (!hits.length) return `No earlier chats mention "${query}".`;
+  hits.sort((a, b) => b.score - a.score || b.chat.updated - a.chat.updated);
+  return hits.slice(0, 6).map(({ chat, m }) => {
+    const t = m.content;
+    const at = Math.max(0, t.toLowerCase().indexOf(words.find((w) => t.toLowerCase().includes(w))) - 150);
+    const when = new Date(chat.updated).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return `From the chat "${chat.title}" (${when}), ${m.role === "user" ? "the user said" : "you said"}: …${t.slice(at, at + 450)}…`;
+  }).join("\n\n");
+}
+
+// ---------- Promise keeper ----------
+// When the user says they need or plan to do something, Opal adds it to a list and reminds them when it's due.
+let promises = store.get("promises", []);
+const PROMISE_HINT = /\b(i need to|i have to|i've got to|i got to|i gotta|i must|i should|i'll|i will|i'm going to|i am going to|remind me|don't let me forget|i promised|i plan to)\b/i;
+
+function savePromises() {
+  store.set("promises", promises);
+  if (!$("list").hidden) renderBanners();
+}
+
+async function notePromises(text, chat, bubble) {
+  if (!PROMISE_HINT.test(text) || !serverBrain() || /\[\[\s*remind/i.test(chat.messages.at(-1)?.content ?? "")) return;
+  try {
+    const out = await askQuietly([
+      { role: "system", content: `You find commitments in the user's message: things they say they need, plan or promise to do themselves. Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. Reply with ONLY a JSON array like [{"task":"Call the dentist","due":"2026-10-30 09:00"}], with due as null when no day is given. Ignore wishes, opinions, past events and things for other people. If there are none, reply [].` },
+      { role: "user", content: text },
+    ]);
+    const found = JSON.parse(out.match(/\[[\s\S]*\]/)?.[0] ?? "[]");
+    for (const p of found) {
+      if (!p?.task || typeof p.task !== "string") continue;
+      const m = String(p.due ?? "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+      const due = m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 9), +(m[5] ?? 0)).getTime() : null;
+      const item = { id: crypto.randomUUID(), task: p.task.slice(0, 120), due, chatId: chat.id, made: Date.now(), done: false };
+      promises.push(item);
+      savePromises();
+      const box = document.createElement("div");
+      box.className = "suggest";
+      box.innerHTML = `<span>Added to your promises: <strong></strong></span><button class="skip">Undo</button>`;
+      box.querySelector("strong").textContent = item.task + (due ? ` · ${dueLabel(due)}` : "");
+      box.querySelector(".skip").onclick = () => { promises = promises.filter((x) => x !== item); savePromises(); box.remove(); };
+      bubble.querySelector(".brain").before(box);
+    }
+  } catch (err) {
+    log(`Promise check skipped: ${err.message}`);
+  }
+}
+
+function dueLabel(time) {
+  const days = Math.round((startOfDay(time) - startOfDay(Date.now())) / 86400000);
+  const hm = new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days < 0) return "overdue";
+  if (days === 0) return `today ${hm}`;
+  if (days === 1) return `tomorrow ${hm}`;
+  return new Date(time).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+// Promises due today or overdue, and answers to saved questions, shown at the top of the chat list.
+function renderBanners() {
+  const box = $("banners");
+  box.replaceChildren();
+  const endOfToday = startOfDay(Date.now()) + 86400000;
+  for (const p of promises.filter((p) => !p.done && p.due && p.due < endOfToday).slice(0, 3)) {
+    const b = document.createElement("div");
+    b.className = "banner";
+    b.innerHTML = `<span>You said you'd <strong></strong> · ${dueLabel(p.due)}</span><button>Done</button>`;
+    b.querySelector("strong").textContent = p.task.charAt(0).toLowerCase() + p.task.slice(1);
+    b.querySelector("button").onclick = () => { p.done = true; savePromises(); };
+    box.append(b);
+  }
+  for (const done of store.get("laterDone", [])) {
+    const b = document.createElement("div");
+    b.className = "banner";
+    b.innerHTML = `<span>Opal answered your saved question in <strong></strong></span><button>Open</button>`;
+    b.querySelector("strong").textContent = done.title;
+    b.querySelector("button").onclick = () => {
+      store.set("laterDone", store.get("laterDone", []).filter((d) => d.chatId !== done.chatId));
+      const chat = chats.find((c) => c.id === done.chatId);
+      if (chat) openChat(chat); else renderBanners();
+    };
+    box.append(b);
+  }
+}
+
+function renderPromises() {
+  const ul = $("promises");
+  ul.replaceChildren();
+  const open = promises.filter((p) => !p.done).sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity));
+  $("promises-empty").hidden = open.length > 0;
+  for (const p of open) {
+    const li = document.createElement("li");
+    li.innerHTML = `<input type="checkbox" aria-label="Done"><span></span><small></small><button aria-label="Remove">✕</button>`;
+    li.querySelector("span").textContent = p.task;
+    li.querySelector("small").textContent = p.due ? dueLabel(p.due) : "";
+    li.querySelector("input").onchange = () => { p.done = true; savePromises(); renderPromises(); };
+    li.querySelector("button").onclick = () => { promises = promises.filter((x) => x !== p); savePromises(); renderPromises(); };
+    ul.append(li);
+  }
+}
+
+// ---------- Writing studio ----------
+// Shortcuts for chats with a shared file, such as a manuscript. Long files go to the long-reading brain.
+const STUDIO = {
+  "Character bible": "Using my shared file, build a character bible: every named character, with their appearance, personality, relationships, what happens to them, and the chapters they appear in. Put it in a ```doc block titled Character bible.",
+  "Timeline": "Using my shared file, make a timeline of the story's events in the order they happen, with chapter references and any days, dates or times given. Point out anything that doesn't add up. Put it in a ```doc block titled Timeline.",
+  "Continuity check": "Check my shared file for continuity errors: contradictions in names, appearance, ages, places, dates, days of the week, the order of events, objects, and who knows what when. List each one with chapter references and a suggested fix. Put it in a ```doc block titled Continuity check.",
+  "Chapter notes": "Using my shared file, write chapter-by-chapter notes: what each chapter does for the plot and the characters, and how the pacing feels. Put it in a ```doc block titled Chapter notes.",
+};
+
+function renderStudio() {
+  const box = $("studio");
+  if (!box.childElementCount) {
+    for (const [label, prompt] of Object.entries(STUDIO)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = label;
+      b.onclick = () => send(prompt);
+      box.append(b);
+    }
+  }
+  box.hidden = !current?.files?.length || busy;
+}
+
+// ---------- Morning brief ----------
+// The first time IMPERIAL opens each morning, Opal writes a short brief: weather, what you said you'd do, and news.
+function briefDue() {
+  return store.get("brief", true) && serverBrain() && new Date().getHours() >= 4 &&
+    store.get("briefDay", "") !== new Date().toDateString() && chats.some((c) => c.messages.length);
+}
+
+async function runBrief() {
+  store.set("briefDay", new Date().toDateString());
+  const parts = [];
+  const place = store.get("briefPlace", "");
+  const topics = store.get("briefTopics", "");
+  const server = serverBrain();
+  if (place) parts.push(`Weather for ${place}:\n${await runTool({ name: "weather", arg: place }, server)}`);
+  const soon = Date.now() + 2 * 86400000;
+  const open = promises.filter((p) => !p.done && (!p.due || p.due < soon)).slice(0, 8);
+  if (open.length) parts.push(`Things I said I'd do:\n${open.map((p) => `- ${p.task}${p.due ? ` (${dueLabel(p.due)})` : ""}`).join("\n")}`);
+  const events = chats.flatMap((c) => c.messages.flatMap((m) => m.events ?? []))
+    .filter((e) => new Date(e.start) > Date.now() && new Date(e.start) < soon);
+  if (events.length) parts.push(`Events and reminders coming up:\n${events.map((e) => `- ${e.title}, ${eventWhen(e)}`).join("\n")}`);
+  if (topics && canSearch()) parts.push(`News:\n${await runTool({ name: "search", arg: `latest news today about ${topics}` }, server)}`);
+  const chat = { id: crypto.randomUUID(), title: `☀️ Morning brief · ${new Date().toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`,
+    updated: Date.now(), messages: [] };
+  chats.push(chat);
+  openChat(chat);
+  send(`Write my morning brief. Start with a short greeting, using my name if you know it. Then short parts for only what's below: weather, my day (what I said I'd do, and events), and 2 to 4 news headlines with links. Under 150 words. ${parts.length ? "" : "There's nothing below, so just wish me a good day and suggest setting a place and topics in Settings › Morning brief."}\n\n${parts.join("\n\n")}`, { hidden: true });
+}
+
+// ---------- Ask later ----------
+// When the free allowance runs out, the phone brain answers. Opal can answer properly once the allowance is back.
+function offerLater(bubble, question, chat) {
+  const box = document.createElement("div");
+  box.className = "suggest";
+  box.innerHTML = `<span>My server allowance ran out, so my phone brain answered. Get a full answer when it's back?</span><button class="save">Yes</button><button class="skip" aria-label="No">✕</button>`;
+  box.querySelector(".save").onclick = () => {
+    const rest = Object.values(store.get("resting", {})).filter((t) => t > Date.now());
+    const after = rest.length ? Math.min(...rest) : Date.now() + 30 * 60000;
+    store.set("queue", [...store.get("queue", []), { id: crypto.randomUUID(), chatId: chat.id, question, after, tries: 0 }]);
+    box.innerHTML = `<span class="muted">I'll answer this properly around ${new Date(after).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ✓</span>`;
+  };
+  box.querySelector(".skip").onclick = () => box.remove();
+  bubble.querySelector(".brain").before(box);
+}
+
+let queueRunning = false;
+async function processQueue() {
+  const queue = store.get("queue", []);
+  if (queueRunning || busy || !serverBrain() || !queue.some((q) => q.after <= Date.now())) return;
+  queueRunning = true;
+  for (const q of queue.filter((q) => q.after <= Date.now())) {
+    const chat = chats.find((c) => c.id === q.chatId);
+    if (!chat) { q.drop = true; continue; }
+    try {
+      const text = await askQuietly([opalSystem(serverBrain().model), ...chatHistory(chat),
+        { role: "user", content: `Earlier my server allowance had run out, so you couldn't answer this properly: "${q.question}". Answer it fully now.` }]);
+      const saved = { role: "assistant", content: text, brain: "answered later" };
+      chat.messages.push(saved);
+      chat.updated = Date.now();
+      store.set("chats", chats);
+      q.drop = true;
+      store.set("laterDone", [...store.get("laterDone", []).filter((d) => d.chatId !== chat.id), { chatId: chat.id, title: chat.title }]);
+      if (current === chat && !$("chat").hidden) {
+        const div = addBubble("assistant", text, saved.brain);
+        attachBlocks(div, saved);
+        addActions(div, saved);
+        scrollDown();
+      }
+    } catch (err) {
+      log(`Saved question not answered yet: ${err.message}`);
+      q.after = Date.now() + 30 * 60000;
+      if (++q.tries >= 6) q.drop = true;
+    }
+  }
+  store.set("queue", queue.filter((q) => !q.drop));
+  queueRunning = false;
+  if (!$("list").hidden) renderList();
+}
+
+// ---------- Face ID lock ----------
+// Uses a passkey on this iPhone, so unlocking needs Face ID. Nothing leaves the phone.
+let lockNeeded = true;
+const lockOn = () => Boolean(store.get("lockId", null));
+const toBase64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function setLock(on) {
+  if (!on) {
+    if (await unlock()) store.set("lockId", null);
+    $("lock-app").checked = lockOn();
+    return;
+  }
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: "IMPERIAL" },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "IMPERIAL lock", displayName: "IMPERIAL lock" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+      timeout: 60000,
+    } });
+    store.set("lockId", toBase64(cred.rawId));
+    lockNeeded = false;
+  } catch (err) {
+    alert(`Couldn't set up Face ID: ${err.message}`);
+  }
+  $("lock-app").checked = lockOn();
+}
+
+async function unlock() {
+  const id = store.get("lockId", null);
+  if (!id) {
+    alert("Turn on Face ID in Settings first, so IMPERIAL has a passkey to check.");
+    return false;
+  }
+  try {
+    await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: "public-key", id: fromBase64(id) }],
+      userVerification: "required",
+      timeout: 60000,
+    } });
+    return true;
+  } catch (err) {
+    log(`Unlock failed: ${err.message}`);
+    return false;
+  }
+}
+
+function showLock() {
+  lockNeeded = true;
+  $("lock").hidden = false;
+}
+
+async function toggleChatLock(chat) {
+  if (!lockOn()) return alert("To lock chats, turn on Face ID in Settings first.");
+  if (!confirm(chat.locked ? `Unlock "${chat.title}"?` : `Lock "${chat.title}" behind Face ID?`)) return;
+  if (chat.locked && !(await unlock())) return;
+  chat.locked = !chat.locked;
+  store.set("chats", chats);
+  renderList();
+}
+
+// ---------- Siri and the share sheet ----------
+// The request a Shortcut sends to the server brain. QUESTION is swapped for what you said or shared.
+function shortcutRequest() {
+  const model = store.get("serverModel", "") || "llama-3.3-70b-versatile";
+  const system = instructions(memories, store.get("custom", ""), model).split("\n- When the user asks for something they'll keep")[0] +
+    "\n\nYour reply is read aloud or shown in a small window, so answer in two to four short sentences, with no lists or links.";
+  return JSON.stringify({ model, max_tokens: 400, messages: [{ role: "system", content: system }, { role: "user", content: "QUESTION" }] });
+}
+
 // ---------- Helpers ----------
 function longPress(el, fn) {
   let t;
@@ -1904,6 +2353,14 @@ $("switch-brain").onclick = () => { store.set("readyModel", null); location.relo
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
+$("unlock").onclick = async () => { if (await unlock()) { lockNeeded = false; $("lock").hidden = true; } };
+$("lock-app").onchange = (e) => setLock(e.target.checked);
+$("brief-on").onchange = (e) => store.set("brief", e.target.checked);
+$("brief-place").onchange = (e) => store.set("briefPlace", e.target.value.trim());
+$("brief-topics").onchange = (e) => store.set("briefTopics", e.target.value.trim());
+$("copy-shortcut").onclick = (e) => { navigator.clipboard?.writeText(shortcutRequest()); e.target.textContent = "Copied"; };
+$("copy-key").onclick = (e) => { navigator.clipboard?.writeText(store.get("serverKey", "")); e.target.textContent = "Copied"; };
+setInterval(processQueue, 5 * 60000);
 $("close-sheet").onclick = openList;
 $("back-btn").onclick = () => { speechSynthesis?.cancel(); leaveChat(); };
 $("delete-chat").onclick = () => {
@@ -1913,7 +2370,7 @@ $("delete-chat").onclick = () => {
 };
 $("first-chat").onclick = newChat;
 // Anywhere on a chat, except code blocks that scroll sideways.
-edgeSwipe($("chat"), false, 1, () => $("back-btn").click(), (e) => e.target.closest?.("pre"));
+edgeSwipe($("chat"), false, 1, () => $("back-btn").click(), (e) => e.target.closest?.("pre, .chips"));
 edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
 // On the chats list, swipe right for settings and left for a new chat.
 // A left swipe that starts on a chat shows its Delete button instead, unless it starts at the screen's right edge.
