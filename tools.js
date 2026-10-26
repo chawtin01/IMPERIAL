@@ -5,9 +5,11 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[calc: 17.5% of 2340]] or [[calc: (3.2^2 + 4) / 7]] for any arithmetic. Always use it rather than doing maths in your head.
 [[lookup: topic]] to read Wikipedia's summary of a person, place, thing or event.
 [[weather: place]] for the current weather and the next 3 days.
+[[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
+[[read: https://example.com/page]] to read a web page, such as a link the user sends.
 After a tool result arrives, answer the user normally and mention where the information came from. Use at most 3 tools per answer.`;
 
-const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /^\s*\[\[\s*(calc|lookup|weather|search|read)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -20,11 +22,14 @@ export function mightBeToolCall(text) {
   return t === "" || "[[".startsWith(t) || t.startsWith("[[");
 }
 
-export async function runTool({ name, arg }) {
+// `server` is the server brain's settings, if any: web search goes through it.
+export async function runTool({ name, arg }, server = null) {
   try {
     if (name === "calc") return `${arg} = ${calculate(arg)}`;
     if (name === "lookup") return await lookup(arg);
     if (name === "weather") return await weather(arg);
+    if (name === "search") return await search(arg, server);
+    if (name === "read") return await read(arg);
   } catch (err) {
     return `The ${name} tool failed: ${err.message}`;
   }
@@ -130,4 +135,50 @@ async function weather(place) {
     lines.push(`${day}: ${WEATHER_CODES[w.daily.weather_code[d]] ?? "unknown"}, ${w.daily.temperature_2m_min[d]}–${w.daily.temperature_2m_max[d]}°C, ${w.daily.precipitation_probability_max[d]}% chance of rain.`);
   });
   return lines.join("\n");
+}
+
+// ---------- Web ----------
+// Groq's gpt-oss models can search the web themselves, so a search is a short side question
+// to one of them. It uses the same free Groq key as the server brain.
+const SEARCH_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
+
+async function search(query, server) {
+  if (!server || !/groq\.com/.test(server.url)) {
+    return "Web search needs the Groq server brain switched on in settings, so it isn't available right now.";
+  }
+  const today = new Date().toLocaleDateString("en-GB", { dateStyle: "full" });
+  let lastError = null;
+  for (const model of SEARCH_MODELS) {
+    try {
+      const res = await fetch(`${server.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(server.key && { Authorization: `Bearer ${server.key}` }) },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: `Today is ${today}. Search the web and give a short factual summary that answers: ${query}\nInclude dates and numbers where relevant, and end with the source links.` }],
+          tools: [{ type: "browser_search" }],
+          tool_choice: "required",
+          max_tokens: 700,
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!res.ok) throw new Error(`${model} replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const text = (await res.json()).choices?.[0]?.message?.content?.trim();
+      if (text) return `Web search results for "${query}":\n${text}`;
+      throw new Error(`${model} returned nothing`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+// Jina's free reader turns any web page into plain text, and allows requests from web apps.
+async function read(url) {
+  url = url.trim().replace(/^<|>$/g, "");
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  const res = await fetch(`https://r.jina.ai/${url}`, { headers: { Accept: "text/plain" }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`the page couldn't be read (${res.status})`);
+  const text = (await res.text()).replace(/\n{3,}/g, "\n\n").trim();
+  return `Contents of ${url}:\n${text.slice(0, 6000)}${text.length > 6000 ? "\n[cut short]" : ""}`;
 }

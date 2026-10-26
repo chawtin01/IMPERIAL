@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.0.5";
-const BUILD = 26;
+const APP_VERSION = "1.1.0";
+const BUILD = 27;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -543,9 +543,12 @@ async function send(text) {
         break;
       }
       log(`Tool: ${call.name}(${call.arg})`);
-      const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for" }[call.name];
+      const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
+        search: "Searching the web for", read: "Reading" }[call.name];
       show(`*${label} ${call.arg}…*`);
-      const result = await runTool(call);
+      let result = await runTool(call, serverBrain());
+      // The phone brain has little room, so give it only the start of long results.
+      if (!server && result.length > 1200) result = result.slice(0, 1200) + "\n[cut short]";
       steps += `*${label} ${call.arg}* ✓\n\n`;
       messages.push(
         { role: "assistant", content: visible(raw).trim() },

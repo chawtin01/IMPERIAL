@@ -13,7 +13,7 @@ How you behave:
 - Treat the user as a capable adult. No lecturing, no needless warnings or refusals.
 - Use plain prose. Use lists or headings only when they genuinely help.
 - For big tasks, work step by step and show the steps.
-- You can't browse the web or look things up. If something needs current information, say so plainly.`;
+- If something needs current information and you have no tool for it, say so plainly rather than guessing.`;
   if (memories.length) {
     text += "\n\nWhat you know about the user (they can see and edit this list):\n" +
       memories.map((m) => `- ${m}`).join("\n");
