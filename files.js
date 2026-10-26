@@ -5,7 +5,8 @@ const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build";
 const MAMMOTH = "https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js";
 const SHEETJS = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs";
 
-export const MAX_FILE_TEXT = 100000;
+// Up to about two million characters: room for a long novel.
+export const MAX_FILE_TEXT = 2000000;
 
 const ext = (name) => (name.match(/\.(\w+)$/)?.[1] ?? "").toLowerCase();
 
@@ -30,6 +31,26 @@ export async function readFile(file) {
   if (!text) throw new Error("there's no readable text in it (it may be a scan or a picture)");
   return { name: file.name, text: text.slice(0, MAX_FILE_TEXT), cut: text.length > MAX_FILE_TEXT };
 }
+
+// File text is kept in IndexedDB, which has room for whole books. Chats only keep each file's id and name.
+const db = new Promise((resolve, reject) => {
+  const open = indexedDB.open("imperial-files", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("texts");
+  open.onsuccess = () => resolve(open.result);
+  open.onerror = () => reject(open.error);
+});
+
+function texts(mode, fn) {
+  return db.then((d) => new Promise((resolve, reject) => {
+    const req = fn(d.transaction("texts", mode).objectStore("texts"));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+
+export const saveFileText = (id, text) => texts("readwrite", (s) => s.put(text, id));
+export const loadFileText = (id) => texts("readonly", (s) => s.get(id));
+export const deleteFileText = (id) => texts("readwrite", (s) => s.delete(id));
 
 async function readPdf(file) {
   const pdfjs = await import(`${PDFJS}/pdf.min.mjs`);

@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=43">
+  <link rel="stylesheet" href="style.css?v=44">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -196,6 +196,12 @@
         <input id="server-key" type="password" placeholder="Access key (if the server needs one)" autocapitalize="off">
       </div>
 
+      <h3>Long reading</h3>
+      <div class="card">
+        <p class="muted">For books and other long files. Paste a free Gemini key from aistudio.google.com (no card needed), and Opal reads whole files at once. Files are sent to Google, which may use free-tier content to improve its products.</p>
+        <input id="long-key" type="password" placeholder="Gemini key" autocapitalize="off">
+      </div>
+
       <h3>Usage</h3>
       <div class="card">
         <p class="muted" id="usage-text"></p>
@@ -211,6 +217,6 @@
     </div>
   </section>
 
-  <script type="module" src="app.js?v=43"></script>
+  <script type="module" src="app.js?v=44"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
-import { readFile, isPhoto } from "./files.js";
+import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText } from "./files.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.9.1";
-const BUILD = 43;
+const APP_VERSION = "1.10.0";
+const BUILD = 44;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -359,6 +359,7 @@ function deleteChat(chat) {
   if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return false;
   chats = chats.filter((x) => x !== chat);
   store.set("chats", chats);
+  for (const f of chat.files ?? []) if (f.id) deleteFileText(f.id).catch(() => {});
   return true;
 }
 
@@ -482,16 +483,16 @@ function scrollDown() {
 }
 
 // Opal's instructions for this answer, including today's date and her tools.
-function systemPrompt(serverModel) {
+// room is how many characters of shared files Opal is given; query picks which parts of a long file.
+function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
   let text = instructions(memories, store.get("custom", ""), serverModel);
   text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   // Messages too old to send in full are passed on as a summary, so Opal keeps the thread.
   if (current?.summary) text += `\n\nEarlier in this chat (summary of messages no longer shown to you):\n${current.summary}`;
   const project = projects.find((p) => p.id === current?.project);
-  let room = serverModel ? 12000 : 1500;
   if (current?.files?.length) {
-    const shared = chatFilesContext(current.files, room);
+    const shared = chatFilesContext(current.files, room, query);
     room = Math.max(0, room - shared.length);
     text += shared;
   }
@@ -515,7 +516,15 @@ async function send(text) {
   current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }),
     ...(files.length && { files: files.map((f) => f.name) }) });
   // Files stay with the chat, so Opal can keep answering questions about them later on.
-  if (files.length) current.files = [...(current.files ?? []).filter((f) => !files.some((n) => n.name === f.name)), ...files];
+  if (files.length) {
+    for (const f of files) {
+      fileTexts.set(f.id, f.text);
+      await saveFileText(f.id, f.text).catch((err) => log(`Couldn't store ${f.name}: ${err.message}`));
+    }
+    current.files = [...(current.files ?? []).filter((f) => !files.some((n) => n.name === f.name)),
+      ...files.map(({ id, name, text }) => ({ id, name, length: text.length }))];
+  }
+  await loadChatFiles(current);
   if (current.messages.length === 1) {
     current.title = (photo ? "📷 " : files.length ? "📄 " : "") + text.slice(0, 40);
     $("chat-title").textContent = current.title;
@@ -532,8 +541,15 @@ async function send(text) {
 
   const deep = store.get("deepThinking", false);
   let server = serverBrain();
+  // Files too long for the usual brain go to the long-reading brain, which can take a whole book at once.
+  let room = server ? 12000 : 400;
+  const reader = filesLength(current) > room && longReader();
+  if (reader) {
+    server = { ...reader, model: await longReaderModel(reader), fallback: server };
+    room = LONG_ROOM;
+  }
   const messages = [
-    { role: "system", content: systemPrompt(server?.model) },
+    { role: "system", content: systemPrompt(server?.model, room, text) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
     ...current.messages.slice(server ? -20 : -PHONE_WINDOW).map(({ role, content, photo: had }, i, arr) =>
@@ -544,7 +560,7 @@ async function send(text) {
   const asked = messages.at(-1);
   if (photo) {
     asked.content = [{ type: "text", text: asked.content }, { type: "image_url", image_url: { url: photo.full } }];
-    if (server) server = { ...server, model: store.get("visionModel", null) || server.model };
+    if (server && !server.long) server = { ...server, model: store.get("visionModel", null) || server.model };
   }
 
   let note = "";      // shown above the answer, e.g. when the server couldn't be reached
@@ -560,11 +576,40 @@ async function send(text) {
 
   // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
   async function think(onText) {
+    if (server?.long) {
+      let started = false;
+      try {
+        await askServer(server, messages, (t) => { started = true; onText(t); });
+        answeredBy = `${server.model} · long reading`;
+        return;
+      } catch (err) {
+        if (started || err.name === "AbortError") throw err;
+        log(`Long-reading brain failed: ${err.message}`);
+        note = `*The long-reading brain couldn't answer (${/429/.test(err.message) ? "it's used its free allowance for now" : "it couldn't be reached"}), so I've read the most relevant parts instead.*\n\n`;
+        server = server.fallback;
+        room = server ? 12000 : 400;
+        messages[0].content = systemPrompt(server?.model, room, text);
+      }
+    }
+    // If the server says the request is too big for its per-minute allowance, send less of the files and chat.
+    const askFitted = async (onT) => {
+      try {
+        return await askServer(server, messages, onT);
+      } catch (err) {
+        const m = err.message.match(/Request too large[\s\S]*?\(TPM\): Limit (\d+), Requested (\d+)/);
+        if (!m) throw err;
+        room = Math.max(1000, Math.floor(room * ((Number(m[1]) - serverMaxTokens - 400) / Number(m[2])) * 0.8));
+        log(`Too big for the server's per-minute allowance, retrying with ${room} characters of files`);
+        messages[0].content = systemPrompt(server.model, room, text);
+        messages.splice(1, Math.max(0, messages.length - 7));
+        return await askServer(server, messages, onT);
+      }
+    };
     if (server) {
       try {
         var started = false;
         try {
-          await askServer(server, messages, (t) => { started = true; onText(t); });
+          await askFitted((t) => { started = true; onText(t); });
         } catch (err) {
           // This brain may not see photos. Find one of the server's models that can, and remember it.
           if (!photo || started || !/Server replied 4(?!29)\d\d/.test(err.message)) throw err;
@@ -589,7 +634,7 @@ async function send(text) {
           ? "*Hit the server's free usage limit for now, so my on-phone brain answered.*\n\n"
           : `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
         server = null;
-        messages[0].content = systemPrompt(null);
+        messages[0].content = systemPrompt(null, 400, text);
         if (photo) asked.content = `[I shared a photo, but you can't see photos on the phone. Say so briefly.] ${text}`;
         // The phone has less room, so keep only the most recent messages.
         messages.splice(1, messages.length - 7);
@@ -602,6 +647,7 @@ async function send(text) {
     }
     answeredBy = `${modelName} · on this iPhone`;
     store.set("answering", true);
+    fitPhone(messages);
     log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
     const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
     for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
@@ -701,7 +747,7 @@ async function pickAttachments(list) {
         const tray = $("attachment");
         tray.hidden = false;
         tray.classList.add("reading");
-        const read = await readFile(file);
+        const read = { ...(await readFile(file)), id: crypto.randomUUID() };
         pendingFiles = [...pendingFiles.filter((f) => f.name !== read.name), read];
       }
     } catch (err) {
@@ -775,15 +821,95 @@ function clearPhoto() {
   renderAttachments();
 }
 
-// Files shared in this chat, passed to Opal with as much of each as there's room for.
-function chatFilesContext(files, room) {
-  let text = "\n\nFiles the user has shared in this chat (newest last). Answer questions about them from this text:";
+// The text of files shared in chats, loaded from storage when a chat needs it.
+const fileTexts = new Map();
+const fileText = (f) => f.text ?? fileTexts.get(f.id) ?? "";
+const filesLength = (chat) => (chat?.files ?? []).reduce((n, f) => n + fileText(f).length, 0);
+
+async function loadChatFiles(chat) {
+  for (const f of chat.files ?? []) {
+    if (f.text || fileTexts.has(f.id)) continue;
+    fileTexts.set(f.id, (await loadFileText(f.id).catch(() => "")) ?? "");
+  }
+}
+
+// Files shared in this chat. Short files are passed whole. For long ones, Opal gets the opening plus
+// the passages that best match the question, and is told plainly how much she's seeing.
+function chatFilesContext(files, room, query = "") {
+  let text = "\n\nFiles the user has shared in this chat (oldest first). Answer questions about them from this text:";
+  const total = files.reduce((n, f) => n + fileText(f).length, 0);
   for (const file of files) {
-    const share = Math.max(400, Math.floor(room / files.length));
-    const part = file.text.slice(0, share);
-    text += `\n\nFile "${file.name}":\n${part}${part.length < file.text.length || file.cut ? "\n[rest of file left out]" : ""}`;
+    const full = fileText(file);
+    const share = Math.max(400, Math.floor(room * (full.length / Math.max(1, total))));
+    if (full.length <= share) {
+      text += `\n\nFile "${file.name}" (complete):\n${full}`;
+      continue;
+    }
+    const seen = Math.round((share / full.length) * 100) || "under 1";
+    text += `\n\nFile "${file.name}" is long (about ${Math.round(full.length / 5.5).toLocaleString()} words), so you're only shown about ${seen}% of it: ` +
+      `its opening and the passages that best match the question. If asked about the whole thing, say honestly that you can only see parts of it.\n` +
+      excerpts(full, share, query);
   }
   return text;
+}
+
+// Picks the opening of a long text, then the passages sharing the most words with the query, in document order.
+function excerpts(full, room, query) {
+  const size = 1500;
+  const chunks = [];
+  for (let i = 0; i < full.length; i += size) chunks.push({ at: i, text: full.slice(i, i + size) });
+  const words = [...new Set(query.toLowerCase().match(/[a-z0-9']{4,}/g) ?? [])];
+  const score = (c) => { const t = c.text.toLowerCase(); return words.reduce((n, w) => n + (t.split(w).length - 1), 0); };
+  const picked = new Set([0]);
+  const ranked = chunks.map((c, i) => ({ i, s: score(c) })).filter((c) => c.s > 0).sort((a, b) => b.s - a.s);
+  for (const { i } of ranked) {
+    if ((picked.size + 1) * size > room) break;
+    picked.add(i);
+  }
+  return [...picked].sort((a, b) => a - b).map((i) => {
+    const c = chunks[i];
+    return `[From about ${Math.round((c.at / full.length) * 100)}% of the way through]\n${c.text}`;
+  }).join("\n[…]\n").slice(0, room + 400);
+}
+
+// The phone brain only has room for about 1,000 tokens, so trim what it's sent to fit.
+function fitPhone(messages, budget = 3400) {
+  const size = () => messages.reduce((n, m) => n + m.content.length, 0);
+  while (messages.length > 2 && size() > budget) messages.splice(1, 1);
+  for (const m of messages.slice(1)) {
+    if (size() <= budget || m.content.length <= 700) continue;
+    m.content = m === messages.at(-1) ? "…" + m.content.slice(-700) : m.content.slice(0, 700) + "…";
+  }
+  const over = size() - budget;
+  if (over > 0) messages[0].content = messages[0].content.slice(0, Math.max(1200, messages[0].content.length - over));
+}
+
+// ---------- Long reading ----------
+// Google's Gemini can read about a million tokens at once (several books), free with a key from Google AI Studio.
+const LONG_ROOM = 1500000;
+function longReader() {
+  const key = store.get("longKey", "").trim();
+  return key ? { url: "https://generativelanguage.googleapis.com/v1beta/openai", key, long: true } : null;
+}
+
+let longModel = null;
+async function longReaderModel(reader) {
+  if (longModel) return longModel;
+  try {
+    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
+    const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
+    // The newest plain "flash" model: quick, and generous on the free tier.
+    const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
+    longModel = ids.filter((id) => /^gemini-[\d.]+-flash$/.test(id)).sort((a, b) => version(b) - version(a))[0];
+  } catch (err) {
+    log(`Couldn't list the long-reading models: ${err.message}`);
+  }
+  return (longModel ??= "gemini-2.5-flash");
+}
+
+// Most servers put their API under /v1. Google's OpenAI-style API has its own path.
+function apiBase(server) {
+  return /\/openai$/.test(server.url) ? server.url : `${server.url}/v1`;
 }
 
 async function findVisionModel(server) {
@@ -911,9 +1037,11 @@ async function askServer(server, messages, onText) {
 
 async function askServerSized(server, messages, onText) {
   try {
-    return await askServerOnce(server, messages, onText, serverMaxTokens);
+    // The long-reading brain thinks before it answers, and that counts towards the reply length, so give it more room.
+    return await askServerOnce(server, messages, onText, server.long ? 8000 : serverMaxTokens);
   } catch (err) {
-    const limit = err.message.match(/Request too large[\s\S]*?Limit (\d+)/);
+    // Only shrink the reply for a limit on reply length, not on the whole request.
+    const limit = err.message.match(/Request too large(?=[\s\S]*(?:OTPM|output))[\s\S]*?Limit (\d+)/);
     if (!limit) throw err;
     serverMaxTokens = Math.floor(Number(limit[1]) * 0.8);
     log(`Server reply limit is ${limit[1]} tokens, retrying with ${serverMaxTokens}`);
@@ -926,7 +1054,7 @@ async function askServerOnce(server, messages, onText, maxTokens) {
   // Give up on the server if it hasn't started replying within 20 seconds.
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), 20000);
-  const res = await fetch(`${server.url}/v1/chat/completions`, {
+  const res = await fetch(`${apiBase(server)}/chat/completions`, {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
     headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
@@ -1329,6 +1457,7 @@ function openSheet() {
   $("use-server").checked = store.get("useServer", false);
   $("server-url").value = store.get("serverUrl", "");
   $("server-key").value = store.get("serverKey", "");
+  $("long-key").value = store.get("longKey", "");
   $("server-model").value = store.get("serverModel", "");
   show("sheet");
 }
@@ -1451,6 +1580,7 @@ document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = ()
 $("use-server").onchange = () => store.set("useServer", $("use-server").checked);
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
+$("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModel = null; };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("list-models").onclick = async () => {
   const ul = $("models");
