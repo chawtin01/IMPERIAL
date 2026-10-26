@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.14.2";
-const BUILD = 52;
+const APP_VERSION = "1.14.3";
+const BUILD = 53;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -31,6 +31,8 @@ const store = {
 let engine = null;
 let modelName = "";
 let chats = store.get("chats", []); // [{id, title, updated, messages: [{role, content}]}]
+// Older versions started some titles with an emoji. IMPERIAL doesn't use them, so take them off.
+for (const c of chats) c.title = c.title.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\s]+/u, "") || "Chat";
 let memories = store.get("memories", []);
 let projects = store.get("projects", []); // [{id, name, instructions, files: [{name, text}]}]
 let activeProject = null; // the project the chats list is showing, or null for all chats
@@ -327,7 +329,7 @@ function renderList() {
     li.querySelector(".preview").textContent = c.messages.at(-1).content.replace(/[*`#]/g, "").slice(0, 120);
     li.chat = c;
     li.querySelector(".del").onclick = () => { if (deleteChat(c)) renderList(); else li.close(); };
-    if (c.locked) li.querySelector(".preview").textContent = "🔒 Locked";
+    if (c.locked) li.querySelector(".preview").innerHTML = `<svg class="inline-icon"><use href="#i-lock"/></svg>Locked`;
     // Press and hold a chat to lock or unlock it. The tap that ends a long press shouldn't open the chat.
     swipeToDelete(li, async () => {
       if (Date.now() - (li.pressedAt ?? 0) < 1500) return;
@@ -541,7 +543,7 @@ async function send(text, { hidden = false } = {}) {
   }
   await loadChatFiles(current);
   if (current.messages.length === 1 && !hidden) {
-    current.title = (photo ? "📷 " : files.length ? "📄 " : "") + text.slice(0, 40);
+    current.title = text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
   if (!hidden) addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
@@ -2101,7 +2103,7 @@ function renderBanners() {
     const made = store.get("briefToday", null)?.day === new Date().toDateString();
     const b = document.createElement("div");
     b.className = "banner";
-    b.innerHTML = `<span>☀️ Today's brief</span><button>Open</button>`;
+    b.innerHTML = `<span class="with-icon"><svg class="inline-icon"><use href="#i-sun"/></svg>Today's brief</span><button>Open</button>`;
     b.querySelector("button").onclick = made ? openBriefScreen : runBrief;
     box.append(b);
   }
