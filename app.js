@@ -1,10 +1,10 @@
-import { CreateMLCEngine, prebuiltAppConfig } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 import { instructions } from "./persona.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // A shorter context window keeps memory use down (about 1,500 words of conversation).
 const CHAT_OPTS = { context_window_size: 2048 };
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -86,6 +86,8 @@ async function startup() {
   if (crashed) {
     store.set("loading", null);
     log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
+    // Free the space that brain's download took, since it can't run here.
+    deleteModelAllInfoInCache(crashed).then(() => log(`Deleted ${crashed} download`), () => {});
     setupMessage("Opal crashed last time",
       "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Details for Claude and send me a screenshot.");
     $("diag").open = true;
