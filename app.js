@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.1.2";
-const BUILD = 29;
+const APP_VERSION = "1.1.3";
+const BUILD = 30;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -85,7 +85,7 @@ function edgeSwipe(screen, fromEdge, direction, action, skip = () => false) {
   let x0 = null, y0 = 0;
   screen.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
-    x0 = (!fromEdge || t.clientX < 28) && !skip() ? t.clientX : null;
+    x0 = (!fromEdge || t.clientX < 28) && !skip(e) ? t.clientX : null;
     y0 = t.clientY;
   }, { passive: true });
   screen.addEventListener("touchend", (e) => {
@@ -350,7 +350,7 @@ let openRow = null;
 function swipeToDelete(li, onTap) {
   const item = li.querySelector(".item");
   const width = 88;
-  let x0 = 0, y0 = 0, dx = 0, base = 0, dragging = false, decided = false;
+  let x0 = 0, y0 = 0, dx = 0, base = 0, dragging = false, decided = false, edge = false;
   const set = (x) => {
     item.style.transform = x ? `translateX(${x}px)` : "";
     if (x) li.classList.add("swiped");
@@ -361,10 +361,12 @@ function swipeToDelete(li, onTap) {
   item.addEventListener("touchstart", (e) => {
     if (openRow && openRow !== li) openRow.close();
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    edge = openRow !== li && x0 > innerWidth - RIGHT_EDGE;
     base = openRow === li ? -width : 0;
     dx = 0; dragging = false; decided = false;
   }, { passive: true });
   item.addEventListener("touchmove", (e) => {
+    if (edge) return; // a swipe from the right edge means "new chat", not "delete"
     const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
     if (!decided && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { decided = true; dragging = Math.abs(mx) > Math.abs(my); }
     if (!dragging) return;
@@ -801,8 +803,12 @@ $("delete-chat").onclick = () => {
 $("first-chat").onclick = newChat;
 edgeSwipe($("chat"), true, 1, () => $("back-btn").click());
 edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
-// Swiping right on the chats list starts a new chat (unless it's closing a row's Delete button).
-edgeSwipe($("list"), false, 1, newChat, () => openRow !== null);
+// On the chats list, swipe right for settings and left for a new chat.
+// A left swipe that starts on a chat shows its Delete button instead, unless it starts at the screen's right edge.
+const RIGHT_EDGE = 28;
+const onRow = (e) => e.target.closest?.("#chats .row") && e.touches[0].clientX < innerWidth - RIGHT_EDGE;
+edgeSwipe($("list"), false, 1, openSheet, () => openRow !== null);
+edgeSwipe($("list"), false, -1, newChat, (e) => openRow !== null || onRow(e));
 document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
 $("search").oninput = renderList;
 $("input").oninput = autosize;
