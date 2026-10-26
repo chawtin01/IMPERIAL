@@ -42,6 +42,9 @@ jobs:
           python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
           python -m pip install -U huggingface_hub psutil
           python -m pip list 2>/dev/null | grep -iE "tvm|mlc|numpy|dtypes|torch|safetensors"
+          # The nightly loaders hand NumPy a TVM dtype object, which newer NumPy rejects; give it the plain name.
+          site=$(python -c "import mlc_llm, os; print(os.path.dirname(mlc_llm.__file__))")
+          grep -rl --include="*.py" "\.astype(dtype)" "$site" | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
           python -c "import mlc_llm, tvm; print('mlc_llm', mlc_llm.__file__); print('tvm', tvm.__version__)"
 
       - name: Install Emscripten (for the WebGPU library)
