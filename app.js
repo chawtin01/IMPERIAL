@@ -1,11 +1,12 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -279,6 +280,14 @@ function scrollDown() {
   box.scrollTop = box.scrollHeight;
 }
 
+// Opal's instructions for this answer, including today's date and her tools.
+function systemPrompt(serverModel) {
+  let text = instructions(memories, store.get("custom", ""), serverModel);
+  text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
+  if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
+  return text;
+}
+
 async function send(text) {
   text = text.trim();
   if (!text || busy) return;
@@ -301,73 +310,94 @@ async function send(text) {
   scrollDown();
 
   const deep = store.get("deepThinking", false);
-  const server = serverBrain();
+  let server = serverBrain();
   const messages = [
-    { role: "system", content: instructions(memories, store.get("custom", ""), server?.model) },
+    { role: "system", content: systemPrompt(server?.model) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
     ...current.messages.slice(server ? -20 : -6).map(({ role, content }, i, arr) =>
       ({ role, content: i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content })),
   ];
 
-  let raw = "";
+  let note = "";      // shown above the answer, e.g. when the server couldn't be reached
+  let steps = "";     // the tools Opal used, shown above the answer
+  let answer = "";
   let answeredBy = "";
-  const onText = (t) => {
-    raw += t;
-    body.innerHTML = render(visible(raw));
+  const show = (text) => {
+    body.innerHTML = render(note + steps + text);
     scrollDown();
   };
-  try {
-    let useServer = !!server;
+
+  // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
+  async function think(onText) {
     if (server) {
-      log(`Answering on the server (${server.model})`);
       try {
-        await askServer(server, messages, onText);
+        var started = false;
+        await askServer(server, messages, (t) => { started = true; onText(t); });
+        answeredBy = `${server.model} · server`;
+        return;
       } catch (err) {
         // Only fall back if the server never started answering (no signal, server down).
         // A 4xx reply means a settings problem (wrong key, model or address), so show it instead.
-        if (raw || err.name === "AbortError" || /Server replied 4\d\d/.test(err.message)) throw err;
+        if (started || err.name === "AbortError" || /Server replied 4\d\d/.test(err.message)) throw err;
         log(`Server unreachable: ${err.message}`);
-        useServer = false;
-        body.innerHTML = render(`*Server unreachable (${err.message}), switching to my on-phone brain…*`);
-        var fallbackNote = `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
+        note = `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
+        server = null;
+        messages[0].content = systemPrompt(null);
+        // The phone has less room, so keep only the most recent messages.
+        messages.splice(1, messages.length - 7);
       }
     }
-    if (useServer) answeredBy = `${server.model} · server`;
-    if (!useServer) {
-      if (!engine) {
-        const id = store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC";
-        await startEngine(id, (fraction, text) => {
-          body.innerHTML = render(`*Waking my on-phone brain: ${Math.round(fraction * 100)}%*`);
-        });
-        body.innerHTML = "";
+    if (!engine) {
+      const id = store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC";
+      await startEngine(id, (fraction) => show(`*Waking my on-phone brain: ${Math.round(fraction * 100)}%*`));
+    }
+    answeredBy = `${modelName} · on this iPhone`;
+    store.set("answering", true);
+    log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
+    const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
+    for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
+    store.set("answering", false);
+  }
+
+  try {
+    for (let step = 0; ; step++) {
+      let raw = "";
+      await think((t) => {
+        raw += t;
+        // Hold back what might be a tool line; show everything else as it arrives.
+        if (!mightBeToolCall(visible(raw))) show(visible(raw));
+      });
+      const call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
+      if (!call) {
+        answer = visible(raw).trim();
+        break;
       }
-      answeredBy = `${modelName} · on this iPhone`;
-      if (fallbackNote) raw = fallbackNote;
-      messages[0].content = instructions(memories, store.get("custom", ""));
-      // The phone has less room, so keep only the most recent messages.
-      messages.splice(1, messages.length - 7);
-      store.set("answering", true);
-      log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
-      const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
-      for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
-      store.set("answering", false);
+      log(`Tool: ${call.name}(${call.arg})`);
+      const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for" }[call.name];
+      show(`*${label} ${call.arg}…*`);
+      const result = await runTool(call);
+      steps += `*${label} ${call.arg}* ✓\n\n`;
+      messages.push(
+        { role: "assistant", content: visible(raw).trim() },
+        { role: "user", content: `Tool result:\n${result}\n\nNow answer my original question.` },
+      );
     }
   } catch (err) {
-    raw += `\n\n(Something went wrong: ${err.message})`;
+    answer += `\n\n(Something went wrong: ${err.message})`;
   }
-  const reply = visible(raw).trim();
+  const reply = (note + steps + answer).trim();
   body.innerHTML = render(reply);
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy;
-  current.messages.push({ role: "assistant", content: reply, brain: answeredBy });
+  current.messages.push({ role: "assistant", content: answer.trim(), brain: answeredBy });
   current.updated = Date.now();
   store.set("chats", chats);
   store.set("answering", false);
   log("Answer finished");
   busy = false;
   setSendMode(false);
-  speak(reply);
+  speak(answer);
 }
 
 function setSendMode(generating) {
@@ -465,6 +495,7 @@ function openSheet() {
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("deep").checked = store.get("deepThinking", false);
+  $("tools").checked = store.get("tools", true);
   const server = serverBrain();
   $("model-info").textContent = server
     ? `Brain: ${server.model} on your server. Chats are sent to ${new URL(server.url).host}.`
@@ -574,6 +605,7 @@ $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-inp
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
+$("tools").onchange = () => store.set("tools", $("tools").checked);
 if (Recognition) {
   $("mic-btn").addEventListener("touchstart", (e) => { e.preventDefault(); startListening(); });
   $("mic-btn").addEventListener("touchend", stopListening);
