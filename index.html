@@ -10,13 +10,13 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=38">
+  <link rel="stylesheet" href="style.css?v=39">
 </head>
 <body>
   <!-- Shown while the app starts -->
   <section id="splash" class="screen center">
     <div class="ring pulse big"></div>
-    <h1 class="wordmark">IMPERIAL</h1>
+    <h1 class="wordmark"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
     <p id="splash-note" class="muted" hidden>Still starting. Check you're online.</p>
   </section>
   <script>setTimeout(() => { const n = document.getElementById("splash-note"); if (n) n.hidden = false; }, 15000);</script>
@@ -24,7 +24,7 @@
   <!-- First launch: model download -->
   <section id="setup" class="screen center" hidden>
     <div class="ring pulse big"></div>
-    <h1 class="wordmark">IMPERIAL</h1>
+    <h1 class="wordmark"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
     <p id="setup-title">Ready to wake Opal</p>
     <progress id="setup-progress" max="1" value="0" hidden></progress>
     <p id="setup-detail" class="muted">One-time download. Use Wi-Fi and keep this screen open.</p>
@@ -59,7 +59,7 @@
   <section id="list" class="screen" hidden>
     <header class="bar">
       <button id="menu-btn" class="icon" aria-label="Opal settings"><svg><use href="#i-menu"/></svg></button>
-      <h1 class="wordmark small">IMPERIAL</h1>
+      <h1 class="wordmark small"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
       <button id="new-btn" class="icon" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
     </header>
     <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search chats"></label>
@@ -212,6 +212,6 @@
     </div>
   </section>
 
-  <script type="module" src="app.js?v=38"></script>
+  <script type="module" src="app.js?v=39"></script>
 </body>
 </html>

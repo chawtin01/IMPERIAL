@@ -60,8 +60,16 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 @keyframes pulse { 50% { transform: scale(1.06); box-shadow: 0 0 44px var(--opal), inset 0 0 22px var(--opal-deep); } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 
-.wordmark { letter-spacing: 0.4em; font-weight: 600; font-size: 22px; margin: 0; padding-left: 0.4em; }
-.wordmark.small { font-size: 15px; }
+/* The IMPERIAL logo: Roman inscription capitals in the purple ombré, between two fine rules.
+   The font is cut down to just these letters, so it's tiny. */
+@font-face { font-family: "Imperial Logo"; src: url("fonts/Cinzel.woff2") format("woff2"); font-display: block; }
+.wordmark { display: flex; align-items: center; justify-content: center; gap: 0.7em; margin: 0; font-size: 30px; font-weight: 600; }
+.wordmark .word { font-family: "Imperial Logo", "Cinzel", Didot, serif; letter-spacing: 0.28em; padding-left: 0.28em;
+  background: linear-gradient(100deg, #e9d8ff 0%, #c39bff 35%, #9d4edd 65%, #6a2bb8 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.wordmark .rule { width: 1.1em; height: 1px; background: linear-gradient(90deg, transparent, var(--opal)); }
+.wordmark .rule.r { transform: scaleX(-1); }
+.wordmark.small { font-size: 16px; gap: 0.6em; }
 
 /* Setup */
 progress { width: 220px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--field); }
