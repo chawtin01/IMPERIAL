@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -323,10 +323,12 @@ async function send(text) {
         await askServer(server, messages, onText);
       } catch (err) {
         // Only fall back if the server never started answering (no signal, server down).
-        if (raw || err.name === "AbortError") throw err;
+        // A 4xx reply means a settings problem (wrong key, model or address), so show it instead.
+        if (raw || err.name === "AbortError" || /Server replied 4\d\d/.test(err.message)) throw err;
         log(`Server unreachable: ${err.message}`);
         useServer = false;
-        body.innerHTML = render("*Server unreachable, switching to my on-phone brain…*");
+        body.innerHTML = render(`*Server unreachable (${err.message}), switching to my on-phone brain…*`);
+        var fallbackNote = `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
       }
     }
     if (!useServer) {
@@ -337,6 +339,7 @@ async function send(text) {
         });
         body.innerHTML = "";
       }
+      if (fallbackNote) raw = fallbackNote;
       // The phone has less room, so keep only the most recent messages.
       messages.splice(1, messages.length - 7);
       store.set("answering", true);
