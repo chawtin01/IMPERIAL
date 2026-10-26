@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -108,6 +108,11 @@ async function startup() {
     log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
     setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Details for Claude and send me a screenshot.");
     $("diag").open = true;
+    return;
+  }
+  if (serverBrain()) {
+    modelName = "server";
+    openList();
     return;
   }
   const ready = store.get("readyModel", null);
@@ -288,22 +293,30 @@ async function send(text) {
   scrollDown();
 
   const deep = store.get("deepThinking", false);
+  const server = serverBrain();
   const messages = [
     { role: "system", content: instructions(memories, store.get("custom", "")) },
-    // Keep the last 20 turns so long chats fit in the model's memory.
-    ...current.messages.slice(-6).map((m, i, arr) =>
+    // The server has room for more of the chat than the phone does.
+    ...current.messages.slice(server ? -20 : -6).map((m, i, arr) =>
       i === arr.length - 1 && !deep ? { ...m, content: m.content + " /no_think" } : m),
   ];
 
   let raw = "";
+  const onText = (t) => {
+    raw += t;
+    body.innerHTML = render(visible(raw));
+    scrollDown();
+  };
   try {
-    store.set("answering", true);
-    log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
-    const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
-    for await (const chunk of stream) {
-      raw += chunk.choices[0]?.delta?.content ?? "";
-      body.innerHTML = render(visible(raw));
-      scrollDown();
+    if (server) {
+      log(`Answering on the server (${server.model})`);
+      await askServer(server, messages, onText);
+    } else {
+      if (!engine) throw new Error("The on-phone brain isn't loaded. Open Settings and tap Switch brain.");
+      store.set("answering", true);
+      log(`Answering (${messages.reduce((n, m) => n + m.content.length, 0)} characters of context)`);
+      const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
+      for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
     }
   } catch (err) {
     raw += `\n\n(Something went wrong: ${err.message})`;
@@ -324,6 +337,41 @@ async function send(text) {
 function setSendMode(generating) {
   $("send-btn").textContent = generating ? "■" : "↑";
   $("send-btn").setAttribute("aria-label", generating ? "Stop" : "Send");
+}
+
+// ---------- Server brain ----------
+// Any OpenAI-compatible chat server (llama.cpp, Ollama, Groq and others) can be Opal's brain.
+function serverBrain() {
+  const url = store.get("serverUrl", "").trim().replace(/\/+$/, "");
+  if (!url || !store.get("useServer", false)) return null;
+  return { url, key: store.get("serverKey", "").trim(), model: store.get("serverModel", "").trim() || "opal" };
+}
+
+let controller = null;
+async function askServer(server, messages, onText) {
+  controller = new AbortController();
+  const res = await fetch(`${server.url}/v1/chat/completions`, {
+    method: "POST",
+    signal: controller.signal,
+    headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
+    body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: 2048 }),
+  });
+  if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      const data = line.replace(/^data: ?/, "").trim();
+      if (!data || data === "[DONE]" || !line.startsWith("data:")) continue;
+      try { onText(JSON.parse(data).choices[0]?.delta?.content ?? ""); } catch {}
+    }
+  }
 }
 
 // Qwen3 reasons inside <think>…</think> before answering. Hide that from the chat.
@@ -377,7 +425,14 @@ function openSheet() {
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("deep").checked = store.get("deepThinking", false);
-  $("model-info").textContent = `Brain: ${modelName}, running on this iPhone. Nothing leaves your phone.`;
+  const server = serverBrain();
+  $("model-info").textContent = server
+    ? `Brain: ${server.model} on your server. Chats are sent to ${new URL(server.url).host}.`
+    : `Brain: ${modelName || "not loaded"}, running on this iPhone. Nothing leaves your phone.`;
+  $("use-server").checked = store.get("useServer", false);
+  $("server-url").value = store.get("serverUrl", "");
+  $("server-key").value = store.get("serverKey", "");
+  $("server-model").value = store.get("serverModel", "");
   show("sheet");
 }
 
@@ -430,6 +485,10 @@ function autosize() {
 // ---------- Wiring ----------
 $("custom-4b").hidden = CUSTOM_MODELS.length === 0;
 document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = () => loadModel(b.dataset.model));
+$("use-server").onchange = () => store.set("useServer", $("use-server").checked);
+$("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
+$("server-key").onchange = () => store.set("serverKey", $("server-key").value);
+$("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
@@ -443,7 +502,7 @@ $("input").addEventListener("keydown", (e) => {
 });
 $("composer").onsubmit = (e) => {
   e.preventDefault();
-  if (busy) engine.interruptGenerate(); else send($("input").value);
+  if (busy) { controller?.abort(); engine?.interruptGenerate(); } else send($("input").value);
 };
 $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-input").value); $("memory-input").value = ""; };
 $("custom").onchange = () => store.set("custom", $("custom").value);

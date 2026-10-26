@@ -75,5 +75,6 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #memories li { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
 #memories li span { flex: 1; }
 #memories li button { color: var(--muted); }
+.sheet-body > input { margin-top: 8px; }
 .toggle { display: flex; gap: 10px; align-items: center; }
 .toggle input { width: auto; accent-color: var(--opal); }

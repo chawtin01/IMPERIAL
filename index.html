@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <!-- First launch: model download -->
@@ -79,11 +79,17 @@
       <h3>Settings</h3>
       <label class="toggle"><input type="checkbox" id="speak"> Read replies aloud</label>
       <label class="toggle"><input type="checkbox" id="deep"> Think deeply before answering (slower, better on hard problems)</label>
+      <h3>Server brain</h3>
+      <p class="muted">Run Opal on a bigger brain on a server. Chats are sent to that server.</p>
+      <label class="toggle"><input type="checkbox" id="use-server"> Use the server brain</label>
+      <input id="server-url" type="url" placeholder="Server address, e.g. https://opal.example.com" autocapitalize="off">
+      <input id="server-model" placeholder="Model name" autocapitalize="off">
+      <input id="server-key" type="password" placeholder="Access key (if the server needs one)" autocapitalize="off">
       <p class="muted" id="model-info"></p>
       <button id="switch-brain" class="text">Switch brain</button>
     </div>
   </section>
 
-  <script type="module" src="app.js?v=10"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>
