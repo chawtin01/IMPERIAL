@@ -5,7 +5,7 @@ import { instructions } from "./persona.js";
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -304,8 +304,9 @@ async function send(text) {
   const messages = [
     { role: "system", content: instructions(memories, store.get("custom", "")) },
     // The server has room for more of the chat than the phone does.
+    // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
     ...current.messages.slice(server ? -20 : -6).map((m, i, arr) =>
-      i === arr.length - 1 && !deep ? { ...m, content: m.content + " /no_think" } : m),
+      i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? { ...m, content: m.content + " /no_think" } : m),
   ];
 
   let raw = "";
