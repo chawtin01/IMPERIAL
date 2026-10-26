@@ -188,3 +188,11 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .voice-status { font-size: 20px; font-weight: 600; margin: 0; }
 .voice-heard { min-height: 3em; max-width: 320px; margin: 0; font-size: 16px; }
 .pill.end { background: var(--raised); padding: 12px 36px; margin-top: 12px; }
+
+/* Photos */
+.msg.user img { display: block; max-width: 220px; max-height: 260px; border-radius: 14px; margin: 2px 0 8px; }
+#attachment { position: relative; width: 72px; margin: 0 0 8px 6px; }
+#attachment img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); display: block; }
+#attachment button { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--raised); color: var(--fg); display: grid; place-items: center; }
+#attachment button svg { width: 14px; height: 14px; }

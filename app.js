@@ -7,8 +7,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool } from "./tools.js"
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.3.0";
-const BUILD = 33;
+const APP_VERSION = "1.4.0";
+const BUILD = 34;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -416,7 +416,7 @@ function openChat(chat) {
   $("chat-title").textContent = chat.title;
   const box = $("messages");
   box.querySelectorAll(".msg").forEach((n) => n.remove());
-  chat.messages.forEach((m) => addBubble(m.role, m.content, m.brain));
+  chat.messages.forEach((m) => addBubble(m.role, m.content, m.brain, m.photo));
   updateEmpty();
   show("chat");
   scrollDown();
@@ -426,11 +426,17 @@ function updateEmpty() {
   $("empty").hidden = current.messages.length > 0 || busy;
 }
 
-function addBubble(role, text, brain = "") {
+function addBubble(role, text, brain = "", photo = null) {
   const div = document.createElement("div");
   div.className = `msg ${role === "user" ? "user" : "opal"}`;
   if (role === "user") {
     div.textContent = text;
+    if (photo) {
+      const img = document.createElement("img");
+      img.src = photo;
+      img.alt = "Photo";
+      div.prepend(img);
+    }
     longPress(div, () => {
       if (confirm("Remember this?\n\n" + text)) addMemory(text);
     });
@@ -459,16 +465,19 @@ function systemPrompt(serverModel) {
 
 async function send(text) {
   text = text.trim();
-  if (!text || busy) return;
+  const photo = pendingPhoto;
+  if ((!text && !photo) || busy) return;
+  if (photo && !text) text = "What's in this photo?";
   busy = true;
   $("input").value = "";
   autosize();
-  current.messages.push({ role: "user", content: text });
+  clearPhoto();
+  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }) });
   if (current.messages.length === 1) {
-    current.title = text.slice(0, 40);
+    current.title = (photo ? "📷 " : "") + text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
-  addBubble("user", text);
+  addBubble("user", text, "", photo?.thumb);
   updateEmpty();
 
   const bubble = addBubble("assistant", "");
@@ -484,9 +493,16 @@ async function send(text) {
     { role: "system", content: systemPrompt(server?.model) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
-    ...current.messages.slice(server ? -20 : -6).map(({ role, content }, i, arr) =>
-      ({ role, content: i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content })),
+    ...current.messages.slice(server ? -20 : -6).map(({ role, content, photo: had }, i, arr) =>
+      ({ role, content: (had && i < arr.length - 1 ? "[I shared a photo here] " : "") +
+        (i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content) })),
   ];
+  // Only the newest photo is sent in full; earlier ones are just mentioned, to keep requests small.
+  const asked = messages.at(-1);
+  if (photo) {
+    asked.content = [{ type: "text", text: asked.content }, { type: "image_url", image_url: { url: photo.full } }];
+    if (server) server = { ...server, model: store.get("visionModel", null) || server.model };
+  }
 
   let note = "";      // shown above the answer, e.g. when the server couldn't be reached
   let steps = "";     // the tools Opal used, shown above the answer
@@ -503,7 +519,18 @@ async function send(text) {
     if (server) {
       try {
         var started = false;
-        await askServer(server, messages, (t) => { started = true; onText(t); });
+        try {
+          await askServer(server, messages, (t) => { started = true; onText(t); });
+        } catch (err) {
+          // This brain may not see photos. Find one of the server's models that can, and remember it.
+          if (!photo || started || !/Server replied 4(?!29)\d\d/.test(err.message)) throw err;
+          const seer = await findVisionModel(server);
+          if (!seer) throw new Error("none of the server's brains can see photos");
+          log(`${server.model} can't see photos, trying ${seer}`);
+          server = { ...server, model: seer };
+          await askServer(server, messages, (t) => { started = true; onText(t); });
+          store.set("visionModel", seer);
+        }
         answeredBy = `${server.model} · server`;
         return;
       } catch (err) {
@@ -518,11 +545,13 @@ async function send(text) {
           : `*Server unreachable (${err.message}), so my on-phone brain answered.*\n\n`;
         server = null;
         messages[0].content = systemPrompt(null);
+        if (photo) asked.content = `[I shared a photo, but you can't see photos on the phone. Say so briefly.] ${text}`;
         // The phone has less room, so keep only the most recent messages.
         messages.splice(1, messages.length - 7);
       }
     }
     if (!engine) {
+      if (photo && Array.isArray(asked.content)) asked.content = `[I shared a photo, but you can't see photos on the phone. Say so briefly.] ${text}`;
       const id = store.get("readyModel", null) || "Qwen3-1.7B-q4f16_1-MLC";
       await startEngine(id, (fraction) => show(`*Waking my on-phone brain: ${Math.round(fraction * 100)}%*`));
     }
@@ -595,6 +624,44 @@ const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|score
 
 function canSearch() {
   return /groq\.com/.test(serverBrain()?.url ?? "");
+}
+
+// ---------- Photos ----------
+// A photo is shrunk before sending: a 1,280px copy for the brain, and a small thumbnail kept in the chat.
+let pendingPhoto = null;
+
+async function pickPhoto(file) {
+  if (!file) return;
+  const bitmap = await createImageBitmap(file);
+  const shrink = (max, quality) => {
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", quality);
+  };
+  pendingPhoto = { full: shrink(1280, 0.85), thumb: shrink(360, 0.7) };
+  $("attachment-img").src = pendingPhoto.thumb;
+  $("attachment").hidden = false;
+  $("input").placeholder = "Ask about this photo";
+}
+
+function clearPhoto() {
+  pendingPhoto = null;
+  $("attachment").hidden = true;
+  $("photo-input").value = "";
+  $("input").placeholder = "Message Opal";
+}
+
+async function findVisionModel(server) {
+  try {
+    const res = await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} });
+    const ids = (await res.json()).data.map((m) => m.id);
+    return ids.find((id) => id !== server.model && /vision|[-_/]vl|scout|maverick|llama-4|gemma-3|omni|pixtral|llava/i.test(id)) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Usage ----------
@@ -984,6 +1051,9 @@ $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
+$("attach-btn").onclick = () => $("photo-input").click();
+$("photo-input").onchange = () => pickPhoto($("photo-input").files[0]).catch((err) => alert(`Couldn't open that photo: ${err.message}`));
+$("attachment-remove").onclick = clearPhoto;
 $("mic-btn").hidden = !Recognition;
 $("mic-btn").onclick = openVoice;
 $("voice-end").onclick = closeVoice;
