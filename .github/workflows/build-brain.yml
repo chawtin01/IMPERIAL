@@ -74,6 +74,18 @@ jobs:
           cd "$HOME/mlc-llm"
           ./web/prep_emcc_deps.sh
 
+      - name: Use MLC LLM's current Python code
+        # The mlc-llm nightly wheel lags far behind the TVM nightly it installs with, and the
+        # mismatch crashes while quantizing. Run the Python code from the source we just cloned,
+        # with the wheel's compiled library underneath.
+        run: |
+          wheel=$(python -c "import mlc_llm, os; print(os.path.dirname(mlc_llm.__file__))")
+          ls "$wheel"/*.so
+          grep -rl --include="*.py" "\.astype(dtype)" "$HOME/mlc-llm/python" | xargs -r sed -i 's/\.astype(dtype)/.astype(str(dtype))/g'
+          echo "PYTHONPATH=$HOME/mlc-llm/python" >> "$GITHUB_ENV"
+          echo "MLC_LIBRARY_PATH=$wheel" >> "$GITHUB_ENV"
+          PYTHONPATH="$HOME/mlc-llm/python" MLC_LIBRARY_PATH="$wheel" python -c "import mlc_llm; print('using', mlc_llm.__file__)"
+
       - name: Download the source model
         run: hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" --exclude "original/*"
 
