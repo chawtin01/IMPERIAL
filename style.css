@@ -286,3 +286,14 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
   background: rgba(20, 17, 24, 0.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 #cam-input { flex: 1; background: none; border: 0; padding: 8px 10px; }
 #cam-mic.listening { background: var(--opal); color: #fff; animation: pulse 1.2s infinite; }
+
+/* Artifacts: apps and pages Opal builds, running in the chat */
+.msg .artifact { background: var(--field); border: 1px solid var(--opal-deep); border-radius: 14px; overflow: hidden; margin: 8px 0; white-space: normal; }
+.art-title { flex: 1; color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-frame { height: 340px; display: grid; place-items: center; color: var(--muted); background: #fff; }
+.art-frame span { color: #666; font-size: 14px; }
+.art-frame iframe, #canvas-preview iframe { width: 100%; height: 100%; border: 0; background: #fff; display: block; }
+#canvas-preview { display: none; flex: 1; margin: 0 12px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+#canvas.previewing #canvas-preview { display: block; }
+#canvas.previewing #canvas-text, #canvas.previewing #canvas-undo, #canvas.previewing #canvas-copy { display: none; }
+.canvas-tools #canvas-mode { margin-right: auto; }

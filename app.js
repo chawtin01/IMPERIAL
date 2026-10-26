@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.12.0";
-const BUILD = 48;
+const APP_VERSION = "1.13.0";
+const BUILD = 49;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -555,6 +555,9 @@ async function send(text) {
     const models = await longReaderModels(reader);
     server = { ...reader, model: models[0], models, fallback: server };
     room = LONG_ROOM;
+  } else if (WANTS_ARTIFACT.test(text) && !photo) {
+    const big = await builder();
+    if (big) server = { ...big, fallback: server };
   }
   const messages = [
     { role: "system", content: systemPrompt(server?.model, room, text) },
@@ -594,7 +597,7 @@ async function send(text) {
         if (i === tries.length - 1) await new Promise((r) => setTimeout(r, 5000));
         try {
           await askServer({ ...server, model }, messages, (t) => { started = true; onText(t); });
-          answeredBy = `${model} · long reading`;
+          answeredBy = `${model} · ${server.label ?? "long reading"}`;
           return;
         } catch (err) {
           if (started || err.name === "AbortError") throw err;
@@ -758,6 +761,10 @@ async function send(text) {
     }
   } catch (err) {
     answer += `\n\n(Something went wrong: ${err.message})`;
+  }
+  // A reply that stops inside a block hit the brain's length limit. Close the block and say so.
+  if (answer.split("```").length % 2 === 0) {
+    answer += `\n\`\`\`\n\n*This was cut short by the free brain's reply limit.${longReader() ? " Ask me to continue." : " Add a Gemini key in Settings › Long reading for bigger builds."}*`;
   }
   const reply = (note + steps + answer).trim();
   body.innerHTML = render(reply);
@@ -1194,6 +1201,9 @@ function render(text) {
       // Code and documents get a bar to open them full screen (the canvas) or copy them.
       const k = (i - 1) / 2;
       const { lang, body } = parseBlock(part);
+      if (isArtifact(lang)) {
+        return `<div class="artifact" data-block="${k}"><div class="code-bar"><span class="art-title">${esc(artifactTitle(lang, body))}</span><button class="copy">Copy</button><button class="open">Open</button></div><div class="art-frame"><span>Building…</span></div></div>`;
+      }
       if (lang === "doc") {
         return `<div class="doc-card" data-block="${k}"><div class="doc-icon"></div><div><strong>${esc(docTitle(body))}</strong><small>Document · tap to open</small></div></div>`;
       }
@@ -1422,6 +1432,11 @@ function attachBlocks(div, msg) {
     const k = Number(el.dataset.block);
     const open = () => openCanvas(msg, k);
     if (el.classList.contains("doc-card")) el.onclick = open;
+    if (el.classList.contains("artifact")) {
+      const { lang, body } = getBlock(msg, k);
+      // Only mount it once the block is complete, so a half-written page never runs.
+      if (msg.content.split("```").length % 2 === 1) el.querySelector(".art-frame").replaceChildren(artifactFrame(lang, body, artifactKey(msg, k)));
+    }
     el.querySelector(".open")?.addEventListener("click", open);
     el.querySelector(".copy")?.addEventListener("click", (e) => {
       navigator.clipboard?.writeText(getBlock(msg, k).body);
@@ -1436,8 +1451,12 @@ let canvas = null; // { msg, k, history }
 function openCanvas(msg, k) {
   const { lang, body } = getBlock(msg, k);
   canvas = { msg, k, history: [] };
-  $("canvas-title").textContent = lang === "doc" ? docTitle(body) : `${lang || "Code"}`;
+  $("canvas-title").textContent = lang === "doc" ? docTitle(body) : isArtifact(lang) ? artifactTitle(lang, body) : `${lang || "Code"}`;
   $("canvas-text").value = body;
+  // Artifacts open running, with a button to see and edit their code.
+  canvas.artifact = isArtifact(lang) ? lang : null;
+  showPreview(Boolean(canvas.artifact));
+  $("canvas-mode").hidden = !canvas.artifact;
   $("canvas-text").classList.toggle("mono", lang !== "doc");
   $("canvas-undo").disabled = true;
   show("canvas");
@@ -1449,7 +1468,17 @@ function closeCanvas() {
 }
 
 // Ask the brain for a one-off answer outside the chat, on the server if there is one.
-async function quickAsk(messages, onText) {
+async function quickAsk(messages, onText, big = null) {
+  if (big) {
+    for (const model of big.models) {
+      try {
+        return await askServer({ ...big, model }, messages, onText);
+      } catch (err) {
+        log(`Builder ${model} failed: ${err.message}`);
+        if (!/Server replied (429|5\d\d)/.test(err.message)) break;
+      }
+    }
+  }
   const server = serverBrain();
   if (server) {
     try {
@@ -1463,6 +1492,74 @@ async function quickAsk(messages, onText) {
   for await (const chunk of stream) onText(chunk.choices[0]?.delta?.content ?? "");
 }
 
+// ---------- Artifacts: apps, games and pages Opal builds, running live in the chat ----------
+// They run in a sandboxed frame with no access to IMPERIAL's storage, chats or keys.
+const isArtifact = (lang) => ["artifact", "html", "svg"].includes(lang);
+
+function artifactTitle(lang, body) {
+  if (lang !== "artifact") return lang === "svg" ? "Picture" : "Web page";
+  return docTitle(body);
+}
+
+// An artifact block's first line is its title; the rest is the page.
+function artifactPage(lang, body) {
+  if (lang === "svg") return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff">${body}</body>`;
+  const page = lang === "artifact" ? body.replace(/^[^\n<]*\n/, "") : body;
+  return /<html|<!doctype/i.test(page) ? page : `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${page}`;
+}
+
+// The sandbox has no storage of its own, so pages that save things (trackers, scores, notes) would break.
+// This gives each artifact its own small storage, kept by IMPERIAL and handed back next time it opens.
+function storageShim(key) {
+  const saved = JSON.stringify(store.get("artifactData", {})[key] ?? {}).replace(/</g, "\\u003c");
+  return `<script>(() => {
+  const d = ${saved}, k = ${JSON.stringify(key)};
+  const save = () => parent.postMessage({ artifactSave: k, data: d }, "*");
+  const api = { getItem: (n) => (n in d ? d[n] : null), setItem: (n, v) => { d[n] = String(v); save(); },
+    removeItem: (n) => { delete d[n]; save(); }, clear: () => { for (const n in d) delete d[n]; save(); },
+    key: (i) => Object.keys(d)[i] ?? null, get length() { return Object.keys(d).length; } };
+  const s = new Proxy(api, { get: (t, n) => (n in t ? t[n] : d[n] ?? undefined),
+    set: (t, n, v) => { d[n] = String(v); save(); return true; }, deleteProperty: (t, n) => { delete d[n]; save(); return true; } });
+  for (const name of ["localStorage", "sessionStorage"]) try { Object.defineProperty(window, name, { value: s, configurable: true }); } catch {}
+})();</script>`;
+}
+
+addEventListener("message", (e) => {
+  const { artifactSave, data } = e.data ?? {};
+  if (typeof artifactSave !== "string" || !data || JSON.stringify(data).length > 200000) return;
+  const all = store.get("artifactData", {});
+  all[artifactSave] = data;
+  store.set("artifactData", all);
+});
+
+function artifactFrame(lang, body, key) {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups");
+  frame.setAttribute("title", artifactTitle(lang, body));
+  frame.srcdoc = artifactPage(lang, body).replace(/^(\s*<!doctype[^>]*>)?/i, (m) => m + storageShim(key));
+  return frame;
+}
+
+const artifactKey = (msg, k) => `${current?.id}:${current?.messages.indexOf(msg)}:${k}`;
+
+function showPreview(on) {
+  $("canvas").classList.toggle("previewing", on);
+  $("canvas-mode").textContent = on ? "Code" : "Preview";
+  const box = $("canvas-preview");
+  box.replaceChildren();
+  if (on) box.append(artifactFrame(canvas.artifact, $("canvas-text").value, artifactKey(canvas.msg, canvas.k)));
+}
+
+// Builds and edits need long replies, more than the usual free brain allows, so they go to Gemini when there's a key.
+const WANTS_ARTIFACT = /\b(build|make|create|code|design|write|generate)\b[\s\S]{0,60}\b(app|game|website|site|web ?page|page|calculator|tracker|timer|quiz|widget|dashboard|tool|artifact|animation|chart|simulator|planner|counter|converter|clock)\b/i;
+
+async function builder() {
+  const reader = longReader();
+  if (!reader) return null;
+  const models = await longReaderModels(reader);
+  return { ...reader, model: models[0], models, label: "builder" };
+}
+
 async function editCanvas(instruction) {
   instruction = instruction.trim();
   if (!instruction || !canvas || busy) return;
@@ -1473,7 +1570,8 @@ async function editCanvas(instruction) {
   busy = true;
   $("canvas").classList.add("working");
   const server = serverBrain();
-  const noThink = !server || /qwen/i.test(server.model) ? " /no_think" : "";
+  const big = canvas.artifact ? await builder() : null;
+  const noThink = !big && (!server || /qwen/i.test(server.model)) ? " /no_think" : "";
   let raw = "";
   try {
     await quickAsk([
@@ -1482,10 +1580,11 @@ async function editCanvas(instruction) {
     ], (t) => {
       raw += t;
       box.value = visible(raw).replace(/^```[\w+-]*\n?|\n?```\s*$/g, "");
-    });
+    }, big);
     const result = box.value.trim();
     if (!result) throw new Error("no text came back");
     setBlock(canvas.msg, canvas.k, result);
+    if (canvas.artifact) showPreview(true);
   } catch (err) {
     box.value = before;
     canvas.history.pop();
@@ -1843,6 +1942,7 @@ $("project-delete").onclick = deleteProject;
 $("project-add-file").onclick = () => $("project-file-input").click();
 $("project-file-input").onchange = () => addProjectFiles([...$("project-file-input").files]).finally(() => ($("project-file-input").value = ""));
 $("canvas-back").onclick = closeCanvas;
+$("canvas-mode").onclick = () => showPreview(!$("canvas").classList.contains("previewing"));
 $("canvas-text").oninput = () => canvas && setBlock(canvas.msg, canvas.k, $("canvas-text").value);
 $("canvas-undo").onclick = () => {
   if (!canvas?.history.length) return;
