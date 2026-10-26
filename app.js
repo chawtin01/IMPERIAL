@@ -1,8 +1,11 @@
-import { CreateMLCEngine, prebuiltAppConfig } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 import { instructions } from "./persona.js";
 
-// Qwen3 4B runs in Safari's WebGPU on recent iPhones; 1.7B is the fallback if it can't load.
-const MODELS = ["Qwen3-4B-q4f16_1-MLC", "Qwen3-1.7B-q4f16_1-MLC"];
+// Safari gives a web page far less memory than a native app, so Opal starts with Qwen3 1.7B.
+// If loading crashes the page, the next launch steps down to 0.6B automatically.
+const MODELS = ["Qwen3-1.7B-q4f16_1-MLC", "Qwen3-0.6B-q4f16_1-MLC"];
+// A shorter context window keeps memory use down (about 3,000 words of conversation).
+const CHAT_OPTS = { context_window_size: 4096 };
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -31,21 +34,40 @@ async function loadModel() {
     return;
   }
   const available = new Set(prebuiltAppConfig.model_list.map((m) => m.model_id));
-  for (const id of MODELS.filter((m) => available.has(m))) {
+  const models = MODELS.filter((m) => available.has(m));
+
+  // If the last launch died while loading a model, iOS ran out of memory: skip that one.
+  const crashed = store.get("loading", null);
+  if (crashed) {
+    const skip = new Set([...store.get("tooBig", []), crashed]);
+    store.set("tooBig", [...skip]);
+    store.set("loading", null);
+    deleteModelAllInfoInCache(crashed).catch(() => {});
+  }
+  // The first version tried Qwen3 4B, which is too big for Safari. Free that storage once.
+  if (!store.get("cleaned4B", false)) {
+    deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC").catch(() => {});
+    store.set("cleaned4B", true);
+  }
+  const tooBig = new Set(store.get("tooBig", []));
+
+  for (const id of models.filter((m) => !tooBig.has(m))) {
     try {
       $("setup-title").textContent = "Waking Opal up";
+      store.set("loading", id);
       engine = await CreateMLCEngine(id, {
         initProgressCallback: (r) => {
           $("setup-progress").value = r.progress ?? 0;
           $("setup-detail").textContent = r.text;
         },
-      });
+      }, CHAT_OPTS);
+      store.set("loading", null);
       modelName = id.split("-q4")[0].replace("-", " ");
-      store.set("loadedOnce", true);
       openList();
       return;
     } catch (err) {
       console.error(err);
+      store.set("loading", null);
       $("setup-detail").textContent = `Couldn't load ${id}: ${err.message}`;
     }
   }
@@ -284,7 +306,7 @@ function autosize() {
 }
 
 // ---------- Wiring ----------
-$("setup-retry").onclick = loadModel;
+$("setup-retry").onclick = () => { store.set("tooBig", []); loadModel(); };
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
 $("close-sheet").onclick = openList;
