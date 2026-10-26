@@ -18,6 +18,9 @@ on:
       hf_user:
         description: Your Hugging Face username
         required: true
+      mlc_version:
+        description: MLC nightly date to use, e.g. 0.20.dev123 (blank for the newest)
+        default: ""
 
 jobs:
   build:
@@ -39,7 +42,15 @@ jobs:
       - name: Install MLC LLM and Hugging Face tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+          # List the nightlies on offer, so a known-good one can be picked if the newest is broken.
+          python -m pip install --pre -f https://mlc.ai/wheels "mlc-llm-nightly-cpu==0.0.0" 2>&1 | grep -o "from versions: .*" | tr ',' '\n' | tail -25 || true
+          python -m pip install --pre -f https://mlc.ai/wheels "mlc-ai-nightly-cpu==0.0.0" 2>&1 | grep -o "from versions: .*" | tr ',' '\n' | tail -25 || true
+          v="${{ inputs.mlc_version }}"
+          if [ -n "$v" ]; then
+            python -m pip install --pre -f https://mlc.ai/wheels "mlc-llm-nightly-cpu==$v" "mlc-ai-nightly-cpu==$v"
+          else
+            python -m pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly-cpu mlc-ai-nightly-cpu
+          fi
           python -m pip install -U huggingface_hub psutil
           python -m pip list 2>/dev/null | grep -iE "tvm|mlc|numpy|dtypes|torch|safetensors"
           # The nightly loaders hand NumPy a TVM dtype object, which newer NumPy rejects; give it the plain name.
