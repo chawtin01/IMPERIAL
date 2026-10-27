@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.26.0";
-const BUILD = 79;
+const APP_VERSION = "1.27.0";
+const BUILD = 80;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -65,6 +65,8 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
+  document.body.dataset.screen = id;
+  renderMiniPlayer();
   if (from === to) return;
   const fades = from && ["splash", "voice", "camera", "brief"].some((s) => from.id === s || id === s);
   const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
@@ -336,10 +338,10 @@ function renderList() {
     .filter((c) => c.messages.length > 0)
     .filter((c) => !activeProject || c.project === activeProject)
     .filter((c) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q)))
-    .sort((a, b) => b.updated - a.updated);
+    .sort((a, b) => !!b.pinned - !!a.pinned || b.updated - a.updated);
   let lastGroup = "";
   for (const c of shown) {
-    const group = dayGroup(c.updated);
+    const group = c.pinned ? "Pinned" : dayGroup(c.updated);
     if (group !== lastGroup) {
       const h = document.createElement("li");
       h.className = "group";
@@ -360,7 +362,16 @@ function renderList() {
       if (Date.now() - (li.pressedAt ?? 0) < 1500) return;
       if (!c.locked || await unlock()) openChat(c);
     });
-    longPress(li.querySelector(".item"), () => { li.pressedAt = Date.now(); toggleChatLock(c); });
+    // Press and hold for pin, lock, rename and delete.
+    longPress(li.querySelector(".item"), (x, y) => {
+      li.pressedAt = Date.now();
+      openRadial(x, y, [
+        { icon: "i-pin", label: c.pinned ? "Unpin" : "Pin", run: () => { c.pinned = !c.pinned; store.set("chats", chats); renderList(); } },
+        { icon: "i-lock", label: c.locked ? "Unlock" : "Lock", run: () => toggleChatLock(c) },
+        { icon: "i-new", label: "Rename", run: () => { const t = prompt("Rename this chat", c.title)?.trim(); if (t) { c.title = t.slice(0, 60); store.set("chats", chats); renderList(); } } },
+        { icon: "i-trash", label: "Delete", run: () => { if (deleteChat(c)) renderList(); } },
+      ]);
+    });
     list.append(li);
   }
   renderBanners();
@@ -480,6 +491,7 @@ function openChat(chat) {
     if (m.images) showImages(div, m.images);
     if (m.extras) showExtras(div, m.extras);
   });
+  renderPins();
   const last = chat.messages.at(-1);
   if (last?.next && last.role === "assistant") renderNext($("messages").lastElementChild, last.next);
   updateEmpty();
@@ -523,6 +535,7 @@ function addBubble(role, text, brain = "", photo = null, files = []) {
       { icon: "i-speaker", label: "Read aloud", run: () => say(plain()) },
       { icon: "i-check", label: "Fact-check", run: () => div.msgRef && factCheck(div, div.msgRef) },
       { icon: "i-refresh", label: "Redo", run: () => div.msgRef && redoAnswer(div.msgRef) },
+      { icon: "i-pin", label: div.msgRef?.pinned ? "Unpin" : "Pin", run: () => div.msgRef && togglePin(div.msgRef) },
     ]));
     swipeMessage(div, "i-refresh", () => div.msgRef && redoAnswer(div.msgRef));
     div.querySelector(".body").innerHTML = render(text);
@@ -2080,6 +2093,7 @@ function openSheet() {
   $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
   renderProtocols();
+  renderThemes();
   $("deep").checked = store.get("deepThinking", false);
   $("tools").checked = store.get("tools", true);
   const server = serverBrain();
@@ -2180,6 +2194,7 @@ let quietTurns = 0;
 function openVoice() {
   if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
   voiceOn = true;
+  requestAnimationFrame(voiceLoop);
   quietTurns = 0;
   standbySince = 0;
   voiceBlocked = "";
@@ -2247,7 +2262,9 @@ function listen() {
   recognizer.lang = navigator.language || "en-GB";
   const rec = recognizer;
   rec.onresult = (e) => {
+    const before = heard.length;
     heard = Array.from(e.results).map((r) => r[0].transcript).join("");
+    voicePulse(0.35 + Math.min(0.65, Math.max(0, heard.length - before) / 10));
     $("voice-heard").textContent = heard;
     stopAfterPause(rec);
   };
@@ -2366,6 +2383,7 @@ function saySystem(plain, then) {
   utterance.pitch = store.get("voicePitch", 1);
   utterance.onend = then;
   utterance.onerror = then;
+  utterance.onboundary = () => voicePulse(0.55 + Math.random() * 0.45);
   speechSynthesis.speak(utterance);
 }
 
@@ -2651,8 +2669,8 @@ function openRadial(x, y, items) {
   const box = $("radial");
   box.querySelectorAll(".radial-item").forEach((n) => n.remove());
   const r = 84;
-  const cx = Math.min(Math.max(x, r + 40), innerWidth - r - 40);
-  const cy = Math.min(Math.max(y, r + 70), innerHeight - r - 70);
+  const cx = Math.min(Math.max(x, r + 56), innerWidth - r - 56);
+  const cy = Math.min(Math.max(y, r + 90), innerHeight - r - 70);
   box.style.setProperty("--x", `${cx}px`);
   box.style.setProperty("--y", `${cy}px`);
   items.forEach((item, i) => {
@@ -2818,6 +2836,7 @@ async function greetWeather() {
 }
 
 async function renderGreeting() {
+  renderHabitRings();
   const h = new Date().getHours();
   const part = h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   const name = userName();
@@ -3256,6 +3275,7 @@ function renderBanners() {
     };
     box.append(b);
   }
+  stackBanners();
 }
 
 function renderPromises() {
@@ -3724,6 +3744,7 @@ function renderHabitStrip() {
     b.onclick = () => { tickHabit(h); if (doneToday(h)) tone("done"); };
     box.append(b);
   }
+  renderHabitRings();
 }
 
 // ---------- Spending ----------
@@ -3912,11 +3933,13 @@ async function playListen(from = null) {
   const token = Symbol();
   listening = { token, item };
   renderLife();
+  renderMiniPlayer();
   try { wakeLock ??= await navigator.wakeLock?.request("screen"); } catch {}
   try {
     const script = await scriptFor(item);
     if (listening?.token !== token) return;
     renderLife();
+    renderMiniPlayer();
     say(script, () => {
       if (listening?.token !== token) return;
       item.done = true;
@@ -3938,6 +3961,7 @@ function stopListen() {
   wakeLock?.release?.().catch(() => {});
   wakeLock = null;
   if (!$("life").hidden) renderLife();
+  renderMiniPlayer();
 }
 
 // ---------- Journal ----------
@@ -4511,6 +4535,225 @@ function route(params) {
   return true;
 }
 
+// ---------- Look and feel: card stack, habit rings, voice orb, mini-player, quick actions, pins, themes ----------
+
+// The notices at the top of the chats list sit in one deck. Flick the top card sideways to send it to the back.
+let buried = []; // cards flicked to the back during this visit, by their text
+const cardKey = (c) => c.textContent.trim().slice(0, 60);
+function stackBanners() {
+  const box = $("banners");
+  const cards = [...box.children];
+  const stacked = cards.length > 1;
+  box.classList.toggle("stack", stacked);
+  $("stack-dots").hidden = !stacked;
+  if (!stacked) {
+    cards.forEach((c) => { c.style.height = ""; c.inert = false; });
+    box.style.height = "";
+    return;
+  }
+  cards.sort((a, b) => buried.indexOf(cardKey(a)) - buried.indexOf(cardKey(b)));
+  box.append(...cards);
+  layoutStack();
+}
+
+function layoutStack() {
+  const box = $("banners");
+  const cards = [...box.children];
+  cards.forEach((c) => (c.style.height = ""));
+  const top = cards[0].offsetHeight;
+  // Measured while the chats list was still hidden: lay out again once it's on screen.
+  if (!top) return requestAnimationFrame(() => { if (box.firstElementChild?.offsetHeight) layoutStack(); });
+  cards.forEach((c, i) => {
+    c.style.setProperty("--i", Math.min(i, 3));
+    c.style.zIndex = 20 - i;
+    c.inert = i > 0;
+    if (i > 0) c.style.height = `${top}px`;
+  });
+  box.style.height = `${top + Math.min(cards.length - 1, 2) * 9}px`;
+  const dots = $("stack-dots");
+  dots.replaceChildren(...cards.map((_, i) => { const d = document.createElement("i"); if (i === 0) d.className = "on"; return d; }));
+}
+
+{
+  const box = $("banners");
+  let x0 = null, y0 = 0, dx = 0, sideways = null;
+  box.addEventListener("touchstart", (e) => {
+    if (!box.classList.contains("stack")) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; sideways = null;
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (x0 === null) return;
+    dx = e.touches[0].clientX - x0;
+    const dy = e.touches[0].clientY - y0;
+    if (sideways === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) sideways = Math.abs(dx) > Math.abs(dy);
+    if (!sideways) return;
+    const top = box.firstElementChild;
+    top.style.transition = "none";
+    top.style.translate = `${dx}px 0`;
+    top.style.rotate = `${dx / 40}deg`;
+  }, { passive: true });
+  box.addEventListener("touchend", () => {
+    if (x0 === null) return;
+    x0 = null;
+    const top = box.firstElementChild;
+    if (!sideways || !top) return;
+    top.style.transition = "";
+    if (Math.abs(dx) < 70) { top.style.translate = top.style.rotate = ""; return; }
+    haptic();
+    top.style.translate = `${dx > 0 ? 130 : -130}%`;
+    top.style.opacity = "0";
+    setTimeout(() => {
+      buried = [...buried.filter((k) => k !== cardKey(top)), cardKey(top)];
+      top.style.transition = "none";
+      top.style.translate = top.style.rotate = top.style.opacity = "";
+      box.append(top);
+      layoutStack();
+      requestAnimationFrame(() => (top.style.transition = ""));
+    }, 220);
+  });
+}
+
+// Rings round the orb by the greeting: one segment per habit, lit once it's done today,
+// and a thin outer ring for the last seven days.
+function renderHabitRings() {
+  const svg = $("habit-rings");
+  const n = habits.length;
+  $("greet-orb").classList.toggle("has-rings", n > 0);
+  if (!n) return svg.replaceChildren();
+  const ns = "http://www.w3.org/2000/svg";
+  const arc = (r, width, from, length, cls) => {
+    const c = document.createElementNS(ns, "circle");
+    const around = 2 * Math.PI * r;
+    c.setAttribute("cx", 50); c.setAttribute("cy", 50); c.setAttribute("r", r);
+    c.setAttribute("stroke-width", width);
+    c.setAttribute("class", cls);
+    c.style.strokeDasharray = `${Math.max(0.01, length * around)} ${around}`;
+    c.style.strokeDashoffset = `${-from * around}`;
+    return c;
+  };
+  const gap = n > 1 ? 0.03 : 0;
+  const parts = [];
+  habits.forEach((h, i) => {
+    const from = i / n + gap / 2, length = 1 / n - gap;
+    parts.push(arc(44, 5, from, length, "seg"), ...(doneToday(h) ? [arc(44, 5, from, length, "seg on")] : []));
+  });
+  const week = habits.reduce((t, h) => t + [0, 1, 2, 3, 4, 5, 6].filter((d) => h.days.includes(dayKey(daysAgo(d)))).length, 0) / (7 * n);
+  parts.push(arc(49, 1.6, 0, 1, "week"), arc(49, 1.6, 0, week, "week on"));
+  svg.replaceChildren(...parts);
+  const done = habits.filter(doneToday).length;
+  $("greet-orb").setAttribute("aria-label", `Habits: ${done} of ${n} done today. Tap to talk to Opal.`);
+  if (done === n && store.get("ringsClosed", "") !== dayKey()) {
+    store.set("ringsClosed", dayKey());
+    $("greet-orb").classList.add("closed");
+    setTimeout(() => $("greet-orb").classList.remove("closed"), 1600);
+  }
+}
+
+// In voice mode the orb swells with the words: yours as they're heard, Opal's as she says them.
+let voiceLevel = 0, voiceBeatAt = 0;
+function voicePulse(n) {
+  voiceLevel = Math.max(voiceLevel, Math.min(1, n));
+  voiceBeatAt = performance.now();
+}
+function voiceLoop() {
+  const screen = $("voice");
+  if (!voiceOn) return screen.style.setProperty("--level", 0);
+  // Not every voice reports its words as it speaks, so keep a gentle beat going while she talks.
+  if (screen.dataset.state === "speaking" && performance.now() - voiceBeatAt > 380) voicePulse(0.3 + Math.random() * 0.45);
+  voiceLevel *= 0.9;
+  screen.style.setProperty("--level", voiceLevel.toFixed(3));
+  requestAnimationFrame(voiceLoop);
+}
+
+// While Listen later plays, a small bar follows you round the app.
+function renderMiniPlayer() {
+  const bar = $("mini-player");
+  if (!bar) return;
+  const screen = document.body.dataset.screen;
+  bar.hidden = !listening || ["life", "voice", "translate", "camera", "splash", "setup", "brief"].includes(screen);
+  if (bar.hidden) return;
+  bar.classList.toggle("preparing", !listening.item.script);
+  bar.querySelector(".mp-title").textContent = listening.item.script ? listening.item.title : `Preparing ${listening.item.title}…`;
+}
+
+// Press and hold the new-chat button for shortcuts.
+function quickActions(x, y) {
+  const prefill = (text) => {
+    newChat();
+    $("input").value = text;
+    autosize();
+    $("input").focus();
+  };
+  const name = Object.values(lists)[0]?.name.toLowerCase() ?? "shopping";
+  openRadial(x, y, [
+    { icon: "i-voice", label: "Talk", run: () => { newChat(); openVoice(); } },
+    { icon: "i-check", label: "Add to list", run: () => prefill(`Add to my ${name} list: `) },
+    { icon: "i-coin", label: "Log spend", run: () => prefill(`I spent ${store.get("currency", "£")}`) },
+    { icon: "i-camera", label: "Receipt", run: () => $("receipt-input").click() },
+    { icon: "i-globe", label: "Translate", run: () => openTranslator() },
+    { icon: "i-grid", label: "Life", run: () => openLife() },
+  ]);
+}
+
+// Pinned replies sit in a strip under the chat's title; tap one to jump back to it.
+function togglePin(msg) {
+  msg.pinned = !msg.pinned;
+  store.set("chats", chats);
+  renderPins();
+}
+function renderPins() {
+  const strip = $("pins");
+  strip.replaceChildren();
+  const pinned = current?.messages.filter((m) => m.pinned && !m.hidden) ?? [];
+  strip.hidden = !pinned.length;
+  for (const m of pinned) {
+    const b = document.createElement("button");
+    b.className = "chip pin";
+    b.innerHTML = `<svg class="inline-icon"><use href="#i-pin"/></svg><span></span>`;
+    b.querySelector("span").textContent = m.content.replace(/```[\s\S]*?```/g, "").replace(/[*#`>_]/g, "").trim().slice(0, 48) || "Pinned reply";
+    b.onclick = () => {
+      const div = [...document.querySelectorAll("#messages .msg")].find((d) => d.msgRef === m);
+      if (!div) return;
+      stick = false;
+      div.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      div.classList.remove("flash");
+      requestAnimationFrame(() => div.classList.add("flash"));
+    };
+    longPress(b, () => togglePin(m));
+    strip.append(b);
+  }
+}
+
+// Accent themes. "Time of day" moves from gold in the morning through ice and ruby to Opal's purple at night.
+const THEMES = [["opal", "Opal", "#9d4edd"], ["sapphire", "Sapphire", "#3b6fe0"], ["ice", "Ice", "#2bb3c9"], ["emerald", "Emerald", "#20a36b"],
+  ["gold", "Gold", "#c9971a"], ["ruby", "Ruby", "#d9365b"], ["auto", "Time of day", "conic-gradient(#c9971a, #2bb3c9, #d9365b, #9d4edd, #c9971a)"]];
+function themeNow() {
+  const picked = store.get("theme", "opal");
+  if (picked !== "auto") return picked;
+  const h = new Date().getHours();
+  return h >= 5 && h < 11 ? "gold" : h >= 11 && h < 17 ? "ice" : h >= 17 && h < 21 ? "ruby" : "opal";
+}
+function applyTheme() {
+  const t = themeNow();
+  if (t === "opal") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+function renderThemes() {
+  const box = $("themes");
+  box.replaceChildren();
+  for (const [id, name, colour] of THEMES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `swatch${store.get("theme", "opal") === id ? " on" : ""}`;
+    b.innerHTML = `<i></i><small></small>`;
+    b.querySelector("i").style.background = colour;
+    b.querySelector("small").textContent = name;
+    b.onclick = () => { store.set("theme", id); applyTheme(); renderThemes(); };
+    box.append(b);
+  }
+}
+applyTheme();
+
 // ---------- Helpers ----------
 function longPress(el, fn) {
   let t, x0 = 0, y0 = 0;
@@ -4569,7 +4812,8 @@ $("switch-brain").onclick = () => { store.set("readyModel", null); location.relo
 $("sheet-diag-copy").onclick = (e) => { navigator.clipboard?.writeText($("sheet-diag-text").textContent); e.target.textContent = "Copied"; };
 $("sheet-diag").ontoggle = renderDiag;
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
-$("new-btn").onclick = newChat;
+$("new-btn").onclick = () => { if (Date.now() - ($("new-btn").pressedAt ?? 0) > 1200) newChat(); };
+longPress($("new-btn"), (x, y) => { $("new-btn").pressedAt = Date.now(); quickActions(x, y); });
 $("menu-btn").onclick = openSheet;
 $("unlock").onclick = async () => {
   if (!(await unlock())) return;
@@ -4605,7 +4849,7 @@ edgeSwipe($("brief"), true, 1, () => $("brief-close").click());
 // A left swipe that starts on a chat shows its Delete button instead, unless it starts at the screen's right edge.
 const RIGHT_EDGE = 28;
 const onRow = (e) => e.target.closest?.("#chats .row") && e.touches[0].clientX < innerWidth - RIGHT_EDGE;
-const onChips = (e) => e.target.closest?.(".chips");
+const onChips = (e) => e.target.closest?.(".chips, #banners.stack");
 edgeSwipe($("list"), false, 1, openSheet, (e) => openRow !== null || onChips(e));
 edgeSwipe($("list"), false, -1, newChat, (e) => openRow !== null || onRow(e) || onChips(e));
 document.querySelectorAll(".starters button").forEach((b) => b.onclick = () => send(b.textContent));
@@ -4661,6 +4905,7 @@ $("jump").onclick = () => {
 
 // The background aurora is brightest in the day and dims late at night.
 function setAurora() {
+  applyTheme();
   const h = new Date().getHours();
   document.documentElement.style.setProperty("--aurora", h >= 23 || h < 6 ? 0.12 : h >= 19 ? 0.2 : 0.28);
 }
@@ -4790,6 +5035,13 @@ $("voice-type").onsubmit = (e) => {
   $("voice-heard").textContent = text;
   respond(text);
 };
+
+// Look and feel.
+$("greet-orb").onclick = () => { if (Recognition) openVoice(); };
+longPress($("greet-orb"), () => openLife("habits"));
+$("mp-open").onclick = () => openLife("listen");
+$("mp-stop").onclick = stopListen;
+$("mp-skip").onclick = () => { if (!listening) return; listening.item.done = true; saveListen(); quiet(); playListen(); };
 
 // Life, the translator and notifications.
 $("life-btn").onclick = () => openLife();
