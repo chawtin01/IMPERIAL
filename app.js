@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.2";
-const BUILD = 84;
+const APP_VERSION = "1.29.3";
+const BUILD = 85;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -868,9 +868,11 @@ async function send(text, { hidden = false } = {}) {
       // If the user wanted a picture, or the reply says there is one, draw it anyway.
       // Or they try to draw one themselves as a page of SVG or HTML, which usually runs out of room.
       const recent = current.messages.filter((m) => m.role === "user").slice(-3).map((m) => m.content).join(" ");
-      const handDrawn = /```/.test(visible(raw)) && PICTURE_TALK.test(recent) && !WANTS_ARTIFACT.test(text) && !/\b(code|svg|html|app|web ?page|website)\b/i.test(text);
+      // Brains like typographic hyphens ("mock‑up"), so plain ones are used for checking.
+      const prose = visible(raw).replace(/```[\s\S]*?(```|$)/g, " ").replace(/[\u2010-\u2015]/g, "-");
+      const handDrawn = /```/.test(visible(raw)) && (PICTURE_TALK.test(recent) || PICTURE_TALK.test(prose) || CLAIMS_IMAGE.test(prose)) && !WANTS_ARTIFACT.test(text) && !/\b(code|svg|html|app|web ?page|website)\b/i.test(text);
       if (!call && !images.length && store.get("tools", true) && step < 3 &&
-          ((!photo && WANTS_IMAGE.test(text)) || CLAIMS_IMAGE.test(visible(raw)) || handDrawn)) {
+          ((!photo && WANTS_IMAGE.test(text)) || CLAIMS_IMAGE.test(prose) || handDrawn)) {
         log(`Brain ${handDrawn ? "tried to draw a picture in code" : "talked about a picture without drawing it"}, so drawing it with the image tool`);
         // Describe it from this reply (without any code) and, for a follow-up like "show me", from Opal's last answer.
         const said = (raw) => raw.replace(/```[\s\S]*?(```|$)/g, " ").replace(/\bhere(?:['’]s| is| are)\s+/i, "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
@@ -1042,7 +1044,7 @@ function setSendMode(generating) {
 }
 
 const WANTS_IMAGE = /\b(draw|sketch|paint|illustrate|doodle)\b|\b(generate|create|make|design|render|produce|give me)\b[\s\S]{0,60}\b(image|picture|pic|drawing|illustration|sketch|painting|portrait|logo|artwork|concept art|render|wallpaper|poster)\b/i;
-const PICTURE_TALK = /\b(image|picture|pic|drawing|illustration|illustrate|sketch|draw|painting|portrait|concept art|render|visuali[sz]e|what (it|that|they|he|she) look(s)? like)\b/i;
+const PICTURE_TALK = /\b(image|picture|pic|drawing|illustration|illustrate|sketch|draw|painting|portrait|concept art|render|rendering|mock-?up|silhouette|visuali[sz]e|what (it|that|they|he|she) look(s)? like|see (it|the \w+))\b/i;
 const CLAIMS_IMAGE = /\bhere(?:['’]s| is| are)\b[^.\n]{0,50}\b(image|picture|illustration|drawing|sketch|render(?:ing)?|artwork|concept art|visual|mock-?up|design)s?\b[^.\n:]*[.:—-]?/i;
 const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|scores?)|knowledge cut-?off|(don't|do not|can't|cannot|unable to) (have )?(access|browse|check|look up|search)|up-to-date information|latest (news|results|information)|as of my (last|latest) (update|training)/i;
 
