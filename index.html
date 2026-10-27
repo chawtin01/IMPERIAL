@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=73">
+  <link rel="stylesheet" href="style.css?v=74">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -369,6 +369,7 @@
       <h3>Opal's voice</h3>
       <div class="card rows">
         <label class="toggle"><span>Voice<small>Neural voices run on your iPhone and sound most human; the first use downloads about 90 MB. The others are your iPhone's own voices (download better ones in Settings, Accessibility, Spoken Content, Voices).</small></span></label>
+        <label class="toggle"><span>Experimental neural voices<small>Human-sounding voices that run on your iPhone. Still being tested: if one can't keep up, Opal uses the iPhone voice.</small></span><input type="checkbox" id="neural-on"></label>
         <select id="voice-pick"></select>
         <label class="slider-row"><span>Speed</span><input type="range" id="voice-speed" min="0.8" max="1.2" step="0.05"></label>
         <label class="slider-row"><span>Pitch</span><input type="range" id="voice-pitch" min="0.8" max="1.2" step="0.05"></label>
@@ -419,6 +420,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=73"></script>
+  <script type="module" src="app.js?v=74"></script>
 </body>
 </html>

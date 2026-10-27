@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.6";
-const BUILD = 73;
+const APP_VERSION = "1.22.7";
+const BUILD = 74;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2210,7 +2210,7 @@ function say(text, then = () => {}, onProgress) {
     .trim();
   if (!plain) return then();
   const picked = store.get("voiceName", "");
-  if (picked.startsWith("kokoro:")) return sayNeural(plain, picked.slice(7), then, onProgress);
+  if (picked.startsWith("kokoro:") && store.get("neuralOn", false)) return sayNeural(plain, picked.slice(7), then, onProgress);
   saySystem(plain, then);
 }
 
@@ -2304,28 +2304,66 @@ const KOKORO_VOICES = [["bm_george", "George · British, deep"], ["bm_lewis", "L
   ["bf_emma", "Emma · British"], ["bf_isabella", "Isabella · British"], ["af_heart", "Heart · American"], ["am_michael", "Michael · American"]];
 let kokoroLoading = null, kokoro = null, kokoroProgress = 0;
 const kokoroListeners = new Set();
+// The voice model runs in a background worker, so it never freezes the app and its errors are reported in full.
+const KOKORO_WORKER = `
+let tts;
+const report = (message) => self.postMessage({ type: "log", message });
+self.addEventListener("error", (e) => report("worker error: " + (e.message || e)));
+self.addEventListener("unhandledrejection", (e) => report("worker rejection: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+self.onmessage = async ({ data }) => {
+  try {
+    if (data.type === "load") {
+      let KokoroTTS;
+      try { ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js")); }
+      catch (err) { report("web build failed (" + err.message + "), trying another"); ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm")); }
+      const gpu = Boolean(self.navigator.gpu && await self.navigator.gpu.requestAdapter().catch(() => null)) && data.gpu;
+      report("loading on the " + (gpu ? "graphics chip" : "processor"));
+      tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: gpu ? "fp32" : "q8", device: gpu ? "webgpu" : "wasm",
+        progress_callback: (e) => { if (e.status === "progress" && /onnx/.test(e.file || "")) self.postMessage({ type: "progress", value: e.progress / 100 }); } });
+      self.postMessage({ type: "ready" });
+    } else if (data.type === "speak") {
+      const t0 = performance.now();
+      const raw = await tts.generate(data.text, { voice: data.voice, speed: data.speed });
+      self.postMessage({ type: "audio", id: data.id, audio: raw.audio, rate: raw.sampling_rate, ms: Math.round(performance.now() - t0) }, [raw.audio.buffer]);
+    }
+  } catch (err) {
+    self.postMessage({ type: "error", id: data.id, message: String(err && (err.stack || err.message) || err).slice(0, 400) });
+  }
+};`;
 function loadKokoro(onProgress) {
   if (onProgress) kokoroListeners.add(onProgress);
-  kokoroLoading ??= (async () => {
+  kokoroLoading ??= new Promise((resolve, reject) => {
     log("Neural voice: loading");
-    let KokoroTTS;
-    try { ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js")); }
-    catch (err) { log(`Neural voice: web build failed (${err.message}), trying another`); ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm")); }
-    log("Neural voice: code loaded, opening the voice model");
-    // On the phone's processor one sentence takes over ten seconds, so use the graphics chip where Safari allows it.
-    const gpu = Boolean(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
-    log(`Neural voice: using the ${gpu ? "graphics chip" : "processor"}`);
-    const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: gpu ? "fp32" : "q8", device: gpu ? "webgpu" : "wasm",
-      progress_callback: (e) => {
-        if (e.status !== "progress" || !/onnx/.test(e.file ?? "")) return;
-        kokoroProgress = e.progress / 100;
-        for (const fn of kokoroListeners) fn(kokoroProgress);
-      } });
-    log("Neural voice: ready");
-    kokoroListeners.forEach((fn) => fn(1));
-    kokoroListeners.clear();
-    return (kokoro = tts);
-  })().catch((err) => { log(`Neural voice: couldn't load (${err.message})`); kokoroLoading = null; kokoroListeners.forEach((fn) => fn(-1)); throw err; });
+    const worker = new Worker(URL.createObjectURL(new Blob([KOKORO_WORKER], { type: "text/javascript" })), { type: "module" });
+    const waiting = new Map();
+    let n = 0;
+    worker.onerror = (e) => { log(`Neural voice: worker failed (${e.message})`); reject(new Error(e.message || "worker failed")); };
+    worker.onmessage = ({ data }) => {
+      if (data.type === "log") log(`Neural voice: ${data.message}`);
+      else if (data.type === "progress") { kokoroProgress = data.value; kokoroListeners.forEach((fn) => fn(data.value)); }
+      else if (data.type === "ready") {
+        log("Neural voice: ready");
+        kokoroListeners.forEach((fn) => fn(1));
+        kokoroListeners.clear();
+        resolve(kokoro = {
+          generate: (text, { voice, speed }) => new Promise((ok, fail) => {
+            const id = ++n;
+            waiting.set(id, { ok, fail });
+            worker.postMessage({ type: "speak", id, text, voice, speed });
+          }),
+        });
+      } else if (data.type === "audio") {
+        log(`Neural voice: made ${(data.audio.length / data.rate).toFixed(1)}s of speech in ${(data.ms / 1000).toFixed(1)}s`);
+        waiting.get(data.id)?.ok({ audio: data.audio, sampling_rate: data.rate });
+        waiting.delete(data.id);
+      } else if (data.type === "error") {
+        log(`Neural voice: ${data.message}`);
+        if (data.id) { waiting.get(data.id)?.fail(new Error(data.message)); waiting.delete(data.id); }
+        else reject(new Error(data.message));
+      }
+    };
+    worker.postMessage({ type: "load", gpu: store.get("neuralGpu", true) });
+  }).catch((err) => { kokoroLoading = null; kokoroListeners.forEach((fn) => fn(-1)); throw err; });
   return kokoroLoading;
 }
 
@@ -2355,6 +2393,7 @@ async function sayNeural(plain, voice, then, onProgress) {
   }
   // After a failure, don't make every reply wait for the neural voice again.
   if (store.get("neuralFailed", 0) > Date.now() - 6 * 3600000 && !onProgress) return saySystem(plain, then);
+  if (onProgress) store.set("neuralFailed", 0);
   const fallback = (why) => { log(`Neural voice: ${why}, using the iPhone voice`); store.set("neuralFailed", Date.now()); if (token === speakToken) { speakToken++; saySystem(plain, then); } };
   try {
     const tts = kokoro;
@@ -3494,11 +3533,13 @@ function fillVoices() {
   const system = document.createElement("optgroup");
   system.label = "iPhone voices";
   system.append(...voices.map((v) => new Option(`${v.name} · ${v.lang}`, v.name, false, v.name === picked)));
-  $("voice-pick").replaceChildren(new Option("Automatic (best iPhone voice)", ""), neural, system);
+  $("voice-pick").replaceChildren(new Option("Automatic (best iPhone voice)", ""), ...(store.get("neuralOn", false) ? [neural] : []), system);
 }
 fillVoices();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
 $("voice-pick").onfocus = fillVoices;
+$("neural-on").checked = store.get("neuralOn", false);
+$("neural-on").onchange = (e) => { store.set("neuralOn", e.target.checked); store.set("neuralFailed", 0); fillVoices(); };
 $("voice-pick").onchange = () => {
   store.set("voiceName", $("voice-pick").value);
   if ($("voice-pick").value.startsWith("kokoro:")) $("voice-try").click();
@@ -3509,7 +3550,7 @@ $("voice-speed").onchange = () => store.set("voiceSpeed", Number($("voice-speed"
 $("voice-pitch").onchange = () => store.set("voicePitch", Number($("voice-pitch").value));
 $("voice-try").onclick = () => {
   const button = $("voice-try");
-  if (store.get("voiceName", "").startsWith("kokoro:") && !kokoro) {
+  if (store.get("voiceName", "").startsWith("kokoro:") && store.get("neuralOn", false) && !kokoro) {
     button.textContent = "Loading voice…";
     // Loading from storage can be slow on a phone; if it takes too long, say so rather than doing nothing.
     setTimeout(() => { if (!kokoro && button.textContent === "Loading voice…") button.textContent = "Still loading. Check Code details if this stays"; }, 25000);
