@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=78">
+  <link rel="stylesheet" href="style.css?v=79">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -66,6 +66,11 @@
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><circle cx="16.75" cy="16.75" r="3.25"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z" fill="currentColor"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3Z"/><path d="M5 17a3 3 0 0 1 3-3h10M9 8h5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"/></symbol>
   </svg>
 
   <!-- Chat list -->
@@ -73,12 +78,16 @@
     <header class="bar">
       <button id="menu-btn" class="icon" aria-label="Opal settings"><svg><use href="#i-menu"/></svg></button>
       <h1 class="wordmark small"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
-      <button id="new-btn" class="icon" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
+      <span class="bar-end">
+        <button id="life-btn" class="icon" aria-label="Lists, habits, money and more"><svg><use href="#i-grid"/></svg></button>
+        <button id="new-btn" class="icon" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
+      </span>
     </header>
     <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search chats"></label>
     <div id="projects" class="chips"></div>
     <p id="project-hint" class="muted hint-small" hidden>Tap the project again to edit its instructions and files.</p>
     <div id="greeting" class="greeting"><p id="greet-hello" class="greet-hello"></p><p id="greet-status" class="greet-status"></p></div>
+    <div id="habit-strip" class="chips habits" hidden></div>
     <div id="banners"></div>
     <div id="pull" class="pull" aria-hidden="true"><div class="ring tiny"></div><span>Pull to talk</span></div>
     <ul id="chats"></ul>
@@ -206,6 +215,46 @@
     </form>
   </section>
 
+  <!-- Life: lists, habits, money, watching, listen later and the journal -->
+  <section id="life" class="screen" hidden>
+    <header class="bar">
+      <button id="life-back" class="icon" aria-label="Back to chats"><svg><use href="#i-back"/></svg></button>
+      <h2>Life</h2>
+      <button id="life-translate" class="icon" aria-label="Translator"><svg><use href="#i-globe"/></svg></button>
+    </header>
+    <div id="life-tabs" class="chips life-tabs">
+      <button class="chip" data-tab="lists">Lists</button>
+      <button class="chip" data-tab="habits">Habits</button>
+      <button class="chip" data-tab="money">Money</button>
+      <button class="chip" data-tab="watch">Watching</button>
+      <button class="chip" data-tab="listen">Listen later</button>
+      <button class="chip" data-tab="journal">Journal</button>
+    </div>
+    <div id="life-body" class="sheet-body"></div>
+    <input id="receipt-input" type="file" accept="image/*" capture="environment" hidden>
+  </section>
+
+  <!-- Live translator: each person taps their own button and speaks -->
+  <section id="translate" class="screen" hidden>
+    <header class="bar">
+      <button id="tr-back" class="icon" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+      <h2>Translator</h2>
+      <span class="icon"></span>
+    </header>
+    <label class="tr-pick"><span class="muted">Talking with someone who speaks</span><select id="tr-lang"></select></label>
+    <div id="tr-log"><p class="muted tr-hint">Tap your button and speak. Hand over, and they tap theirs. Opal says each translation out loud. Tap a translation to show it large.</p></div>
+    <p id="tr-live" class="tr-live"></p>
+    <div class="tr-buttons">
+      <button id="tr-me" class="tr-btn"><svg><use href="#i-voice"/></svg><span>English</span></button>
+      <button id="tr-them" class="tr-btn them"><svg><use href="#i-voice"/></svg><span>Spanish</span></button>
+    </div>
+    <form id="tr-type" class="field tr-type">
+      <input id="tr-input" placeholder="Or type to translate" autocomplete="off" enterkeyhint="send">
+      <button type="submit" class="round" aria-label="Translate"><svg><use href="#i-send"/></svg></button>
+    </form>
+    <div id="tr-large" class="tr-large" hidden></div>
+  </section>
+
   <!-- Live camera: point the phone at something and ask Opal about it -->
   <section id="camera" class="screen" hidden>
     <video id="cam-video" playsinline autoplay muted></video>
@@ -320,6 +369,39 @@
         <button id="recap-now" class="text" type="button">Show this week's recap now</button>
       </div>
 
+      <h3>Notifications</h3>
+      <div class="card">
+        <p class="muted">Opal can message you first: a heads-up before things you said you'd do, "how did it go?" afterwards, your reminders, habits still to do at 8pm, a nudge for your debrief, and what she finds while watching for you. Something on the internet has to send them, so you set up a small free Cloudflare Worker once. It only ever sees the short notification texts.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>Sign up free at <strong>dash.cloudflare.com</strong> (no card needed).</li>
+            <li>Open <strong>Storage &amp; Databases › KV</strong>, tap <strong>Create</strong>, and name it <code>opal</code>.</li>
+            <li>Open <strong>Workers &amp; Pages › Create › Create Worker</strong>, name it <code>opal-push</code>, and tap <strong>Deploy</strong>.</li>
+            <li>Tap <strong>Edit code</strong>. Tap <strong>Copy the worker</strong> below, select everything in the editor, paste over it, and tap <strong>Deploy</strong>.</li>
+            <li>In the worker's <strong>Settings › Bindings</strong>, add a <strong>KV namespace</strong>: variable name <code>OPAL</code>, namespace <code>opal</code>.</li>
+            <li>In <strong>Settings › Trigger Events</strong>, add a <strong>Cron Trigger</strong> that runs every 5 minutes (<code>*/5 * * * *</code>).</li>
+            <li>Copy the worker's address (it ends in <code>.workers.dev</code>), paste it below, and tap <strong>Turn on notifications</strong>.</li>
+          </ol>
+          <div class="steps-buttons"><button id="copy-worker" class="text" type="button">Copy the worker</button></div>
+        </details>
+        <input id="push-url" type="url" placeholder="Worker address, e.g. https://opal-push.you.workers.dev" autocapitalize="off">
+        <div class="steps-buttons"><button id="push-on" class="pill" type="button">Turn on notifications</button><button id="push-test" class="text" type="button" hidden>Test</button></div>
+        <p id="push-note" class="muted"></p>
+        <label class="toggle"><span>Watch in the background<small>The worker checks what you've asked Opal to watch for every few hours, even when IMPERIAL is closed. It uses your Groq key, which is sent to your worker.</small></span><input type="checkbox" id="watch-bg"></label>
+        <details class="steps">
+          <summary>Reminders when you get home</summary>
+          <ol>
+            <li>In <strong>Shortcuts</strong>, open <strong>Automation</strong>, tap <strong>+</strong>, and choose <strong>Arrive</strong>.</li>
+            <li>Choose your home as the location, and pick <strong>Run Immediately</strong>.</li>
+            <li>Add <strong>Get Contents of URL</strong> and paste the address below. When you arrive, Opal sends anything you asked her to remind you about there. (This needs notifications on.)</li>
+            <li>For work, make another automation and change <code>place=home</code> at the end to <code>place=work</code>.</li>
+          </ol>
+          <p class="muted" id="push-arrive-url"></p>
+          <div class="steps-buttons"><button id="copy-arrive" class="text" type="button">Copy the address</button></div>
+        </details>
+      </div>
+
       <h3>Alerts on your iPhone</h3>
       <div class="card rows">
         <p class="muted">Web apps can't send notifications by themselves, so Opal hands reminders to your iPhone's Reminders app, which alerts you even when IMPERIAL is closed. You build a free Shortcut once.</p>
@@ -368,6 +450,7 @@
         <label class="toggle"><span>Sounds<small>Quiet interface tones. Follows your iPhone's silent switch.</small></span><input type="checkbox" id="sounds"></label>
         <label class="toggle"><span>Use tools<small>Calculator, Wikipedia, weather and web search. Lookups go to those services.</small></span><input type="checkbox" id="tools"></label>
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
+        <label class="toggle"><span>Use my location<small>While IMPERIAL is open, Opal knows which town you're in, for local weather and "nearest pharmacy open now". Places come from OpenStreetMap.<span id="location-note" class="block"></span></small></span><input type="checkbox" id="use-location"></label>
       </div>
 
       <h3>Opal's voice</h3>
@@ -424,6 +507,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=78"></script>
+  <script type="module" src="app.js?v=79"></script>
 </body>
 </html>

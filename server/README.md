@@ -38,3 +38,7 @@ If Oracle says **Out of capacity**, try again later or choose a different availa
    - Model name: `opal`
    - Access key: your secret
    - Turn on **Use the server brain**.
+
+## Notifications (Cloudflare, free)
+
+[`push-worker.js`](push-worker.js) is a tiny Cloudflare Worker that sends IMPERIAL's notifications on time, even when the app is closed: heads-ups before promises, "how did it go?" afterwards, reminders, habit check-ins, the debrief nudge, arrival reminders and (optionally) background checks on what Opal is watching for. The steps are in the app under **Settings › Notifications**.
