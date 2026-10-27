@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.23.0";
-const BUILD = 75;
+const APP_VERSION = "1.23.1";
+const BUILD = 76;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1841,7 +1841,14 @@ function takeSuggestions(text) {
     saveProjects();
   }
   const next = [...text.matchAll(NEXT)].flatMap((m) => m[1].split("|")).map((q) => q.trim()).filter(Boolean).slice(0, 3);
-  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").replace(PROGRESS, "").replace(FEEL, "").trim(), facts, next };
+  return { text: dropSignOff(text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").replace(PROGRESS, "").replace(FEEL, "").trim()), facts, next };
+}
+
+// A stock "let me know if I can help" at the end of a reply reads like a call centre mid-conversation, so it goes.
+const SIGN_OFF = /(?:^|\n|(?<=[.!?])\s+)(?:(?:just |please )?(?:let me know (?:if (?:you|there|i)|what (?:else )?i can|how (?:else )?i can)|feel free to (?:ask|reach|let)|don't hesitate)[^\n]{0,90}|(?:is there )?anything else (?:i can|you(?:'d| would) like|you need)[^\n]{0,60}|how (?:else )?can i (?:help|assist)[^\n]{0,40}|i'm (?:always )?here (?:if|whenever|to help)[^\n]{0,60}|(?:i'm )?happy to help[^\n]{0,60}|hope (?:this|that) helps[^\n]{0,40})\s*$/i;
+function dropSignOff(text) {
+  const cut = text.replace(SIGN_OFF, "").trim();
+  return cut.length >= 12 ? cut : text;
 }
 
 function offerToRemember(bubble, facts) {
