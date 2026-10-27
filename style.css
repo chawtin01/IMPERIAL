@@ -420,3 +420,4 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 @keyframes boot-fade { from { opacity: 0; } }
 @keyframes boot-scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .boot-ring, .wordmark.boot .word, .boot-line span, .boot-line::after, .msg.fresh { animation: none; } }
+.brief-head > div { flex: 1; }

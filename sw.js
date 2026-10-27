@@ -1,5 +1,5 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v59";
+const CACHE = "imperial-v60";
 const SHELL = ["./", "index.html", "style.css", "app.js", "persona.js", "tools.js", "files.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/JosefinSans.woff2"];
 

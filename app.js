@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.17.0";
-const BUILD = 59;
+const APP_VERSION = "1.17.1";
+const BUILD = 60;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -57,6 +57,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function show(id) {
   const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
+  if (from === to) return;
   const fades = from && ["splash", "voice", "camera", "brief"].some((s) => from.id === s || id === s);
   const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
@@ -517,6 +518,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
   if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
+  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -2334,11 +2336,10 @@ function renderBanners() {
   }
   // Today's brief is always one tap away; if it hasn't been made yet today, tapping makes it.
   if (store.get("brief", true) && serverBrain()) {
-    const made = store.get("briefToday", null)?.day === new Date().toDateString();
     const b = document.createElement("div");
     b.className = "banner";
     b.innerHTML = `<span class="with-icon"><svg class="inline-icon"><use href="#i-sun"/></svg>Today's brief</span><button>Open</button>`;
-    b.querySelector("button").onclick = made ? openBriefScreen : runBrief;
+    b.querySelector("button").onclick = openBriefScreen;
     box.append(b);
   }
   for (const done of store.get("laterDone", [])) {
@@ -2402,8 +2403,12 @@ function briefDue() {
     store.get("briefDay", "") !== new Date().toDateString() && chats.some((c) => c.messages.length);
 }
 
+let briefWriting = false;
 async function runBrief() {
+  if (briefWriting) return;
+  briefWriting = true;
   store.set("briefDay", new Date().toDateString());
+  store.set("briefToday", null);
   briefQA = [];
   openBriefScreen();
   $("brief-body").innerHTML = `<div class="brief-loading"><div class="ring"></div><p class="muted">Putting your brief together…</p></div>`;
@@ -2421,12 +2426,14 @@ async function runBrief() {
     if (events.length) parts.push(`Events and reminders coming up:\n${events.map((e) => `- ${e.title}, ${eventWhen(e)}`).join("\n")}`);
     if (topics && canSearch()) parts.push(`News:\n${await runTool({ name: "search", arg: `latest news today about ${topics}` }, server)}`);
     const data = parts.join("\n\n");
+    if (!parts.length) parts.push("Nothing else is set up yet: no town for the weather, no news topics and nothing on my to-do list.");
     const text = parts.length ? await askQuietly([opalSystem(server.model), { role: "user", content:
-      `Write my morning brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
+      `Write my ${new Date().getHours() < 12 ? "morning" : "daily"} brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
     store.set("briefToday", { day: new Date().toDateString(), text, data });
   } catch (err) {
     store.set("briefToday", { day: new Date().toDateString(), text: `*Couldn't put the brief together: ${plainError(err.message)}*`, data: parts.join("\n\n") });
   }
+  briefWriting = false;
   if (!$("brief").hidden) renderBrief();
 }
 
@@ -2436,10 +2443,13 @@ let briefQA = [];
 function openBriefScreen() {
   const hour = new Date().getHours();
   const name = memories.map((m) => m.match(/(?:name is|called|i'm|i am)\s+([A-Z][a-z]+)/)?.[1]).find(Boolean);
-  $("brief-hello").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`;
+  $("brief-hello").textContent = `${hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`;
   $("brief-date").textContent = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-  renderBrief();
   show("brief");
+  // A brief from yesterday, or none at all, means writing today's now rather than showing an empty screen.
+  const today = store.get("briefToday", null);
+  if (today?.day === new Date().toDateString()) renderBrief();
+  else if (!briefWriting) runBrief();
 }
 
 function renderBrief() {
@@ -2684,6 +2694,7 @@ $("unlock").onclick = async () => {
 };
 $("lock-app").onchange = (e) => setLock(e.target.checked);
 $("brief-close").onclick = openList;
+$("brief-refresh").onclick = runBrief;
 $("brief-ask").onsubmit = (e) => { e.preventDefault(); askBrief($("brief-input").value); };
 $("brief-on").onchange = (e) => store.set("brief", e.target.checked);
 $("brief-place").onchange = (e) => store.set("briefPlace", e.target.value.trim());
