@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.17.3";
-const BUILD = 62;
+const APP_VERSION = "1.18.0";
+const BUILD = 63;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -584,7 +584,8 @@ async function send(text, { hidden = false } = {}) {
     { role: "system", content: systemPrompt(server?.model, room, text) },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
-    ...current.messages.slice(server ? -20 : -PHONE_WINDOW).map(({ role, content, photo: had }, i, arr) =>
+    // Older messages reach the brain as the running summary, which saves a lot of the free allowance.
+    ...current.messages.slice(server ? (current.summary ? -10 : -16) : -PHONE_WINDOW).map(({ role, content, photo: had }, i, arr) =>
       ({ role, content: (had && i < arr.length - 1 ? "[I shared a photo here] " : "") +
         (i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content) })),
   ];
@@ -692,6 +693,21 @@ async function send(text, { hidden = false } = {}) {
         // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
         if (document.hidden || timesAway > awayAtStart) throw err;
         const limited = /Server replied 429/.test(err.message);
+        // Every Groq brain is out of allowance: Gemini has a separate one, so let it answer before the phone does.
+        const gemini = limited && longReader();
+        if (gemini) {
+          try {
+            const models = await longReaderModels(gemini);
+            const model = models.find((m) => /lite/.test(m)) ?? models[0];
+            await askServer({ ...gemini, model }, messages, (t) => { started = true; onText(t); });
+            answeredBy = `${model} · Gemini`;
+            note = "*Groq's free allowance is used up for now, so Gemini answered.*\n\n";
+            return;
+          } catch (geminiErr) {
+            if (started) throw geminiErr;
+            log(`Gemini couldn't stand in: ${geminiErr.message}`);
+          }
+        }
         wasLimited = limited;
         log(`Server ${limited ? "limit reached" : "unreachable"}: ${err.message}`);
         note = limited
@@ -1138,6 +1154,9 @@ let serverMaxTokens = 800;
 
 // Free servers like Groq give each of their brains its own daily allowance. When the chosen brain
 // runs out, it rests until its allowance comes back and the next best brain on the server answers.
+// Behind-the-scenes jobs (summaries, spotting promises) use a small brain with its own daily allowance,
+// so they don't eat into the main brain's.
+const HELPER_BRAIN = "llama-3.1-8b-instant";
 const BACKUP_BRAINS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2", "meta-llama/llama-4-maverick",
   "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 let serverModels = null;
@@ -1295,7 +1314,7 @@ async function summarise(chat) {
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 1500)}`).join("\n\n");
   let out = "";
   try {
-    await askServer(server, [
+    await askServer({ ...server, model: /groq\.com/.test(server.url) ? HELPER_BRAIN : server.model }, [
       { role: "system", content: "You keep a running summary of a chat between a user and their assistant, Opal. Keep every fact, decision, name, number and open question. Write at most 150 words of plain notes. Reply with only the summary." },
       { role: "user", content: `Summary so far:\n${chat.summary || "(none)"}\n\nNew messages to fold in:\n${fresh}${/qwen/i.test(server.model) ? " /no_think" : ""}` },
     ], (t) => (out += t));
@@ -2129,10 +2148,11 @@ async function renderGreeting() {
 // ---------- Quiet answers ----------
 // One-off answers for features like fact-checking and second opinions: no chat bubbles, just the text.
 // Tries the usual server brain first, or Gemini first when prefer is "gemini".
-async function askQuietly(messages, { prefer } = {}) {
+async function askQuietly(messages, { prefer, helper } = {}) {
   const order = [];
   const big = await builder();
   const server = serverBrain();
+  if (helper && server && /groq\.com/.test(server.url)) order.push({ ...server, model: HELPER_BRAIN });
   if (prefer === "gemini" && big) order.push(...big.models.map((model) => ({ ...big, model })));
   if (server) order.push(server);
   if (prefer !== "gemini" && big) order.push({ ...big, model: big.models[0] });
@@ -2290,7 +2310,7 @@ async function notePromises(text, chat, bubble) {
     const out = await askQuietly([
       { role: "system", content: `You find commitments in the user's message: things they say they need, plan or promise to do themselves. Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. Reply with ONLY a JSON array like [{"task":"Call the dentist","due":"2026-10-30 09:00"}], with due as null when no day is given. Ignore wishes, opinions, past events and things for other people. If there are none, reply [].` },
       { role: "user", content: text },
-    ]);
+    ], { helper: true });
     const found = JSON.parse(out.match(/\[[\s\S]*\]/)?.[0] ?? "[]");
     for (const p of found) {
       if (!p?.task || typeof p.task !== "string") continue;
