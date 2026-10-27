@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.23.1";
-const BUILD = 76;
+const APP_VERSION = "1.24.0";
+const BUILD = 77;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -548,6 +548,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   text += feelingsContext();
+  text += conversationCues();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
@@ -1814,6 +1815,27 @@ function withoutSuggestions(text) {
 }
 
 // When the user asks Opal to forget something, she names it with [[forget: …]] and it's removed.
+// A few social cues read from the user's recent messages, so Opal can tell a chat from a request.
+function conversationCues() {
+  const said = (current?.messages ?? []).filter((m) => m.role === "user" && !m.hidden).map((m) => (typeof m.content === "string" ? m.content : "").trim()).filter(Boolean);
+  if (!said.length) return "";
+  const last = said.at(-1), recent = said.slice(-4);
+  const cues = [];
+  const words = (t) => t.split(/\s+/).length;
+  const asking = /\?\s*$|^(what|how|why|when|where|who|which|can|could|would|will|is|are|do|does|should|please|tell me|show me|find|make|write|set|remind|add|plan|help|give|explain|search|check)\b/i;
+  if (/^(ha(ha)+|lol|lmao|haha|hehe|😂|🤣)/i.test(last)) cues.push("they laughed, so they're enjoying the back-and-forth");
+  else if (/^(yeah|yep|yes|yup|true|fair|ok|okay|right|mm+|nice|cool|exactly|same|ah|oh)[.! ]*$/i.test(last)) cues.push("that was a conversational nod, not a request");
+  if (/\b(ugh|sick of|fed up|stressed|knackered|exhausted|annoyed|pissed off|gutted|can't be bothered|rough day|hate)\b/i.test(last)) cues.push("they sound like they're venting, so listen before fixing");
+  if (/^(anyway|right then|night|goodnight|gotta go|speak later|ttyl|cheers|thanks,? that's all)/i.test(last)) cues.push("they may be winding down");
+  if (recent.length >= 2 && recent.every((t) => words(t) <= 14 && !asking.test(t))) cues.push("this is casual chat, so keep it short and conversational");
+  else if (!asking.test(last) && words(last) > 25) cues.push("they're telling you something rather than asking, so respond to it as a friend would");
+  const lengths = recent.map(words), avg = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+  if (avg <= 6) cues.push("their messages are short, so keep yours short too");
+  const hour = new Date().getHours();
+  if (hour >= 23 || hour < 5) cues.push("it's late at night");
+  return cues.length ? `\n\nHow the conversation feels right now: ${cues.join("; ")}.` : "";
+}
+
 function takeSuggestions(text) {
   for (const [, item] of text.matchAll(FORGET)) {
     const want = item.trim().toLowerCase();
