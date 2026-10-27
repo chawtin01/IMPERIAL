@@ -1,15 +1,15 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
-import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read } from "./tools.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.27.0";
-const BUILD = 80;
+const APP_VERSION = "1.28.0";
+const BUILD = 81;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -306,6 +306,7 @@ function home() {
   openList();
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
+  setTimeout(() => { speakUp(); takeLiberty(); }, 15000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -574,6 +575,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   text += lifeContext(room);
+  text += scenesContext();
   text += feelingsContext();
   text += decisionsContext(query);
   text += conversationCues();
@@ -868,7 +870,7 @@ async function send(text, { hidden = false } = {}) {
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
-        watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby" }[call.name];
+        watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running" }[call.name];
       const shown = ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
@@ -903,7 +905,7 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
-      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby"].includes(call.name)) {
+      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
@@ -952,6 +954,9 @@ async function send(text, { hidden = false } = {}) {
   showEvents(bubble, events);
   showExtras(bubble, extras);
   if (events.length) syncSoon();
+  // Home controls run once the answer is in, so leaving for Shortcuts doesn't cut her off.
+  const scene = extras.find((x) => x.kind === "home");
+  if (scene) setTimeout(() => runScene(scene.scene), voiceOn ? 1800 : 500);
   attachBlocks(bubble, saved);
   addActions(bubble, saved);
   if (!voiceOn) renderNext(bubble, next);
@@ -984,6 +989,7 @@ document.addEventListener("visibilitychange", () => {
     else if (lockOn()) lockNeeded = true;
     processQueue();
     setTimeout(() => { checkWatches(); writeJournal(); syncSoon(); }, 3000);
+    setTimeout(() => { speakUp(); takeLiberty(); }, 8000);
   }
 });
 let hiddenAt = 0;
@@ -2119,6 +2125,7 @@ let cameraOn = false;
 let cameraStream = null;
 
 async function openCamera() {
+  stopAmbient();
   try {
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
   } catch (err) {
@@ -2169,6 +2176,7 @@ async function askCamera(question, spoken = false) {
 }
 
 function cameraListen() {
+  stopAmbient();
   if (busy || recognizer) return;
   quiet();
   let heard = "";
@@ -2191,8 +2199,9 @@ function cameraListen() {
 let voiceOn = false;
 let quietTurns = 0;
 
-function openVoice() {
+function openVoice(firstWords = "") {
   if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
+  stopAmbient();
   voiceOn = true;
   requestAnimationFrame(voiceLoop);
   quietTurns = 0;
@@ -2201,8 +2210,11 @@ function openVoice() {
   $("voice-input").value = "";
   hudTick();
   show("voice");
+  // Woken by "Opal, …" from elsewhere in the app: answer what was said straight away.
+  if (typeof firstWords === "string" && firstWords) { $("voice-heard").textContent = firstWords; return respond(firstWords); }
   // Speaking during the tap also unlocks speech on iOS for the rest of the conversation.
-  const hello = ["At your service.", "I'm listening.", "Go ahead.", "Ready when you are."][Math.floor(Math.random() * 4)];
+  const hello = typeof firstWords === "string" && !firstWords && ambientWoke ? "Yes?"
+    : ["At your service.", "I'm listening.", "Go ahead.", "Ready when you are."][Math.floor(Math.random() * 4)];
   voiceState("speaking", hello);
   say(hello, listen);
 }
@@ -2342,6 +2354,7 @@ function hudTick() {
   $("hud-time").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const server = serverBrain();
   $("hud-brain").textContent = server ? shortModel(server.model) : "on-device";
+  renderPods();
   setTimeout(hudTick, 15000);
 }
 
@@ -3222,6 +3235,10 @@ function renderBanners() {
     const b = banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-eye"/></svg><span><strong></strong>: <span class="said"></span></span></span>`, "Open", () => openWatch(w));
     b.querySelector("strong").textContent = w.what;
     b.querySelector(".said").textContent = w.last.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").slice(0, 140);
+  }
+  for (const p of prepared.filter((p) => !p.seen && Date.now() - p.at < 2 * 86400000).slice(-2)) {
+    banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>I took the liberty of preparing for <strong></strong></span></span>`, "Open", () => openPrepared(p))
+      .querySelector("strong").textContent = firstLower(p.title);
   }
   const budget = store.get("budget", 0), spent = total(monthSpends());
   if (budget && spent > budget * 0.8 && store.get("budgetWarned", "") !== `${dayKey().slice(0, 7)}-${spent > budget ? "over" : "near"}`) {
@@ -4113,6 +4130,7 @@ async function runLifeTool(call, extras) {
       return `There's now an Open translator button for ${lang} under your reply. Tell them in one line how it works: tap their own language to speak, the other button for the other person, and tap a translation to show it large.`;
     }
     case "nearby": return await nearby(arg, await locate());
+    case "home": return homeTool(arg, extras);
   }
   return `Unknown tool ${call.name}`;
 }
@@ -4127,6 +4145,11 @@ function showExtras(bubble, extras) {
       el.className = "life-card";
       el.innerHTML = `<strong class="h">Habits</strong>`;
       el.append(habitRows());
+    } else if (x.kind === "home") {
+      el = document.createElement("button");
+      el.className = "pill open-translator";
+      el.textContent = `Run ${x.scene} again`;
+      el.onclick = () => runScene(x.scene);
     } else if (x.kind === "translator") {
       el = document.createElement("button");
       el.className = "pill open-translator";
@@ -4334,6 +4357,7 @@ function openTranslator(lang = trLang) {
 
 function trListen(side) {
   if (trBusy || recognizer) return;
+  stopAmbient();
   if (!Recognition) return alert("Speech recognition isn't available here. Type instead.");
   quiet();
   const code = side === "me" ? myLang() : LANGS.find(([n]) => n === trLang)[1];
@@ -4754,6 +4778,201 @@ function renderThemes() {
 }
 applyTheme();
 
+// ---------- Jarvis: live HUD, always listening, home control, speaking up, taking the liberty ----------
+
+// Readouts round the orb in voice mode: weather, what's next, habits and money.
+function nextUp() {
+  const now = Date.now(), soon = now + 36 * 3600000;
+  const items = [
+    ...promises.filter((p) => !p.done && p.due > now && p.due < soon).map((p) => ({ title: p.task, at: p.due })),
+    ...chats.flatMap((c) => c.messages.flatMap((m) => m.events ?? [])).map((e) => ({ title: e.title, at: Date.parse(e.start), place: e.place }))
+      .filter((e) => e.at > now && e.at < soon),
+  ];
+  return items.sort((a, b) => a.at - b.at);
+}
+function renderPods() {
+  const set = (id, value, label) => { $(id).querySelector("span").textContent = value; if (label) $(id).querySelector("small").textContent = label; };
+  const weather = store.get("greetWeather", null)?.text;
+  set("pod-weather", weather ? weather.replace(/ in .*$/, "") : "—");
+  const next = nextUp()[0];
+  set("pod-next", next ? `${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${next.title}` : "Clear");
+  set("pod-habits", habits.length ? `${habits.filter(doneToday).length} of ${habits.length}` : "—");
+  const budget = store.get("budget", 0), spent = total(monthSpends());
+  const hits = watches.filter((w) => w.unseen).length;
+  if (hits) set("pod-money", `${hits} new`, "Watching");
+  else set("pod-money", budget ? `${Math.round((spent / budget) * 100)}%` : spent ? money(spent) : "—", budget ? "Budget" : "Spent");
+}
+
+// ---------- Always listening ----------
+// With Settings › Always listening on, saying "Opal" anywhere in the app (while it's open) starts voice mode.
+let ambientRec = null, ambientOff = false, ambientWoke = false;
+const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !busy &&
+  !ambientOff && ["list", "chat", "life"].includes(document.body.dataset.screen);
+function ambient() {
+  if (ambientRec || !canAmbient()) return;
+  let heard = "";
+  const rec = (ambientRec = new Recognition());
+  rec.interimResults = true;
+  rec.lang = navigator.language || "en-GB";
+  rec.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); stopAfterPauseOf(rec); };
+  rec.onerror = (e) => {
+    log(`Always listening: ${e.error}`);
+    // Not allowed without a tap: wait for the next tap on the screen to try again.
+    if (BLOCKED.includes(e.error)) ambientOff = true;
+  };
+  rec.onend = () => {
+    if (ambientRec === rec) ambientRec = null;
+    const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
+    if (!m || !store.get("alwaysListen", false) || voiceOn) return;
+    haptic();
+    if (document.body.dataset.screen !== "chat" || !current) newChat();
+    else if (current.messages.length && busy) return;
+    ambientWoke = true;
+    openVoice(m[1].trim());
+    ambientWoke = false;
+  };
+  setTimeout(() => { try { rec.stop(); } catch {} }, 12000);
+  try { rec.start(); } catch (err) { ambientRec = null; log(`Always listening: ${err.message}`); }
+}
+let ambientHush = 0;
+function stopAfterPauseOf(rec) {
+  clearTimeout(ambientHush);
+  ambientHush = setTimeout(() => { try { rec.stop(); } catch {} }, 1200);
+}
+function stopAmbient() {
+  const rec = ambientRec;
+  ambientRec = null;
+  try { rec?.abort(); } catch {}
+}
+setInterval(ambient, 2500);
+document.addEventListener("click", () => { if (ambientOff) { ambientOff = false; ambient(); } }, true);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopAmbient(); });
+
+// ---------- Home control ----------
+// Each scene is a Shortcut the user makes once in the Shortcuts app; Opal runs it by name.
+let scenes = store.get("scenes", []); // ["Lights off", "Movie time", "Heating 20"]
+function scenesContext() {
+  return scenes.length ? `\n\nThe user's home controls. Run one with [[home: name]], using the name exactly as written, when they ask for it (or for something that clearly matches): ${scenes.join(", ")}. ` +
+    "Leaving IMPERIAL to run it is normal; confirm in a few words, like Jarvis would." : "";
+}
+function homeTool(arg, extras) {
+  const want = arg.trim().toLowerCase();
+  const scene = scenes.find((s) => s.toLowerCase() === want) ?? scenes.find((s) => sameThing(s, want));
+  if (!scene) return `There's no home control called "${arg}". The user's are: ${scenes.join(", ") || "none yet (they add them in Settings › Home)"}.`;
+  extras.push({ kind: "home", scene });
+  return `Running "${scene}" now through the user's Shortcut. Confirm in a few words.`;
+}
+function runScene(scene) {
+  location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(scene)}`;
+}
+function renderScenes() {
+  const ul = $("scenes");
+  ul.replaceChildren();
+  for (const s of scenes) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button class="text" type="button">Run</button><button aria-label="Remove">✕</button>`;
+    li.querySelector("span").textContent = s;
+    li.querySelector(".text").onclick = () => runScene(s);
+    li.querySelector("[aria-label=Remove]").onclick = () => { scenes = scenes.filter((x) => x !== s); store.set("scenes", scenes); renderScenes(); };
+    ul.append(li);
+  }
+}
+
+// ---------- Speaking up ----------
+// While IMPERIAL is open, Opal mentions things as they come up: rain on the way, something starting soon,
+// two things at once, and news on what she's watching. Each is said once.
+const spoken = new Set(store.get("spokenUp", []));
+function sayUp(key, text) {
+  if (spoken.has(key)) return;
+  spoken.add(key);
+  store.set("spokenUp", [...spoken].slice(-80));
+  const box = $("speak-up");
+  box.querySelector("p").textContent = text;
+  box.hidden = false;
+  box.classList.remove("out");
+  tone("listen");
+  clearTimeout(box.timer);
+  box.timer = setTimeout(() => { box.classList.add("out"); setTimeout(() => (box.hidden = true), 400); }, 9000);
+  if (voiceOn ? $("voice").dataset.state === "standby" : store.get("speakUpAloud", true) && !busy) say(text);
+}
+const addressee = () => { const n = userName(); return n ? `, ${n}` : ""; };
+
+let checkingUp = false;
+async function speakUp() {
+  if (checkingUp || document.hidden || busy || !store.get("speakUp", true) || !["list", "chat", "life", "voice"].includes(document.body.dataset.screen)) return;
+  checkingUp = true;
+  try {
+    const now = Date.now();
+    const next = nextUp();
+    for (const n of next.filter((n) => n.at - now < 35 * 60000 && n.at - now > 5 * 60000)) {
+      sayUp(`soon-${n.title}-${n.at}`, `${n.title} in ${Math.round((n.at - now) / 60000)} minutes${addressee()}.${n.place ? ` That's at ${n.place}.` : ""}`);
+    }
+    for (let i = 0; i < next.length - 1; i++) {
+      const [a, b] = [next[i], next[i + 1]];
+      if (b.at - a.at < 45 * 60000 && a.at - now < 24 * 3600000) sayUp(`clash-${a.at}-${b.at}`, `A small clash${addressee()}: ${a.title} and ${b.title} are within ${Math.max(5, Math.round((b.at - a.at) / 60000))} minutes of each other.`);
+    }
+    for (const w of watches.filter((w) => w.unseen)) sayUp(`watch-${w.id}-${w.hits?.at(-1)?.at}`, `On ${w.what}: ${w.last.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").trim()}`);
+    const spot = (store.get("useLocation", false) && (await locate())) || store.get("briefPlace", "");
+    if (spot && now - store.get("rainChecked", 0) > 20 * 60000) {
+      store.set("rainChecked", now);
+      const mins = await rainAhead(spot);
+      if (mins) sayUp(`rain-${dayKey()}-${new Date().getHours() >> 2}`, `Rain in about ${mins} minutes${addressee()}. You may want a coat.`);
+    }
+  } catch (err) {
+    log(`Speaking up: ${err.message}`);
+  }
+  checkingUp = false;
+}
+setInterval(speakUp, 5 * 60000);
+
+// ---------- I took the liberty ----------
+// For something coming up in the next day and a half, Opal prepares what would help (research, a packing list,
+// a plan) without being asked, and says so.
+let prepared = store.get("prepared", []); // [{id, title, text, at, seen}]
+let preparing = false;
+async function takeLiberty() {
+  if (preparing || busy || !serverBrain() || !store.get("liberty", true) || Date.now() - store.get("libertyAt", 0) < 3 * 3600000) return;
+  const life = store.get("lifeData", null);
+  const coming = nextUp().map((n) => `- ${n.title}, ${new Date(n.at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}${n.place ? `, at ${n.place}` : ""}`);
+  if (!coming.length && !(life && Date.now() - life.at < 36 * 3600000)) return;
+  preparing = true;
+  store.set("libertyAt", Date.now());
+  try {
+    const done = prepared.slice(-20).map((p) => p.title);
+    const pick = await askQuietly([
+      { role: "system", content: `You're Opal, the user's assistant, deciding whether to prepare something for them unasked, the way Jarvis would. Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. ` +
+        `From what's coming up, pick at most ONE thing in the next 36 hours where preparation would genuinely help: an interview or meeting (research the company or person), a trip (a packing list), an exam (a revision plan), an event somewhere new (what to know). Skip routine things like the gym or chores. Already prepared: ${done.join("; ") || "nothing"}. ` +
+        'Reply with ONLY JSON: {"title": "the thing", "kind": "research|packing|plan|none", "search": "a web search that would help, or empty"}.' },
+      { role: "user", content: [coming.length && `Coming up:\n${coming.join("\n")}`, life && `From the iPhone Calendar:\n${life.text.slice(0, 1200)}`].filter(Boolean).join("\n\n") },
+    ], { helper: true });
+    const plan = JSON.parse(pick.match(/\{[\s\S]*\}/)?.[0] ?? "{}");
+    if (!plan.title || plan.kind === "none" || done.some((d) => sameThing(d, plan.title))) return;
+    const found = plan.search && canSearch() ? await runTool({ name: "search", arg: plan.search }, serverBrain()).catch(() => "") : "";
+    const text = await askQuietly([opalSystem(serverBrain().model), { role: "user", content:
+      `Without being asked, you've prepared something for my "${plan.title}". Write it up for me: open with one line in your own manner (for example "I took the liberty of…"), then the ${plan.kind === "packing" ? "packing list, grouped, as a bulleted list" : plan.kind === "plan" ? "plan, short and practical" : "key things worth knowing, briefly, with sources"}. Under 200 words. No closing offer.` +
+      (found ? `\n\nWhat a web search found:\n${found.slice(0, 4000)}` : "") }]);
+    const item = { id: crypto.randomUUID(), title: plan.title.slice(0, 80), text: takeSuggestions(text).text, at: Date.now(), kind: plan.kind };
+    // A packing list goes on the Lists tab too, ready to tick off.
+    if (plan.kind === "packing") {
+      const things = [...item.text.matchAll(/^\s*[-*•]\s+(.+)$/gm)].map((m) => m[1].replace(/[*_`]/g, "").trim()).filter((t) => t.length < 60).slice(0, 40);
+      if (things.length) listTool(`add | Packing for ${plan.title} | ${things.join(", ")}`);
+    }
+    prepared = [...prepared, item].slice(-30);
+    store.set("prepared", prepared);
+    if (!$("list").hidden) renderBanners();
+    sayUp(`liberty-${item.id}`, `I took the liberty of preparing for ${firstLower(item.title)}. It's at the top of your chats.`);
+  } catch (err) {
+    log(`Took no liberties: ${err.message}`);
+  } finally {
+    preparing = false;
+  }
+}
+function openPrepared(p) {
+  p.seen = true;
+  store.set("prepared", prepared);
+  talkAbout(p.title, p.text);
+}
+
 // ---------- Helpers ----------
 function longPress(el, fn) {
   let t, x0 = 0, y0 = 0;
@@ -5035,6 +5254,27 @@ $("voice-type").onsubmit = (e) => {
   $("voice-heard").textContent = text;
   respond(text);
 };
+
+// Jarvis.
+$("always-listen").checked = store.get("alwaysListen", false);
+$("always-listen").onchange = (e) => { store.set("alwaysListen", e.target.checked); if (!e.target.checked) stopAmbient(); else { ambientOff = false; ambient(); } };
+$("speak-up-on").checked = store.get("speakUp", true);
+$("speak-up-on").onchange = (e) => store.set("speakUp", e.target.checked);
+$("speak-up-aloud").checked = store.get("speakUpAloud", true);
+$("speak-up-aloud").onchange = (e) => store.set("speakUpAloud", e.target.checked);
+$("liberty-on").checked = store.get("liberty", true);
+$("liberty-on").onchange = (e) => store.set("liberty", e.target.checked);
+$("scene-form").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $("scene-name").value.trim();
+  if (!name || scenes.some((s) => s.toLowerCase() === name.toLowerCase())) return;
+  scenes = [...scenes, name];
+  store.set("scenes", scenes);
+  $("scene-name").value = "";
+  renderScenes();
+};
+renderScenes();
+$("speak-up").onclick = () => { $("speak-up").hidden = true; };
 
 // Look and feel.
 $("greet-orb").onclick = () => { if (Recognition) openVoice(); };

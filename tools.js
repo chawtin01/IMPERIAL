@@ -22,7 +22,7 @@ You DO have live web access through the search tool. Never say you can't access 
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -159,6 +159,17 @@ async function weather(place) {
     lines.push(`${day}: ${WEATHER_CODES[w.daily.weather_code[d]] ?? "unknown"}, ${w.daily.temperature_2m_min[d]}–${w.daily.temperature_2m_max[d]}°C, ${w.daily.precipitation_probability_max[d]}% chance of rain.`);
   });
   return lines.join("\n");
+}
+
+// Rain in the next hour or so, from Open-Meteo's 15-minute forecast. Returns minutes until it starts, or null.
+export async function rainAhead(spot) {
+  const loc = typeof spot === "string" ? await findPlace(spot) : { latitude: spot.lat, longitude: spot.lon };
+  if (!loc) return null;
+  const w = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&timezone=auto&minutely_15=precipitation&forecast_minutely_15=6`)).json();
+  const rain = w.minutely_15?.precipitation ?? [];
+  if (rain[0] > 0.1) return null; // already raining: no news there
+  const i = rain.findIndex((mm) => mm >= 0.3);
+  return i > 0 ? i * 15 : null;
 }
 
 // ---------- Web ----------
