@@ -125,9 +125,20 @@ const WEATHER_CODES = { 0: "clear", 1: "mainly clear", 2: "partly cloudy", 3: "o
   71: "light snow", 73: "snow", 75: "heavy snow", 80: "light showers", 81: "showers", 82: "heavy showers",
   95: "thunderstorm", 96: "thunderstorm with hail", 99: "severe thunderstorm with hail" };
 
+// The place finder only matches a town's name, so "Congleton, Cheshire" is searched as "Congleton",
+// and the rest ("Cheshire", "UK") picks the right one when several towns share the name.
+async function findPlace(place) {
+  const find = async (name) => (await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&name=${encodeURIComponent(name)}`)).json()).results ?? [];
+  const [town, ...rest] = place.split(/\s*,\s*/);
+  const hints = rest.join(" ").toLowerCase().replace(/\b(uk|gb|great britain)\b/g, "united kingdom england scotland wales");
+  const results = (await find(place)).length ? await find(place) : await find(town);
+  const score = (r) => [r.admin1, r.admin2, r.admin3, r.country, r.country_code].filter(Boolean)
+    .reduce((n, a) => n + (hints && hints.split(/\s+/).some((h) => h.length > 1 && a.toLowerCase().includes(h)) ? 1 : 0), 0);
+  return results.sort((a, b) => score(b) - score(a))[0];
+}
+
 async function weather(place) {
-  const geo = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(place)}`)).json();
-  const loc = geo.results?.[0];
+  const loc = await findPlace(place);
   if (!loc) return `Couldn't find a place called "${place}".`;
   const q = `latitude=${loc.latitude}&longitude=${loc.longitude}&timezone=auto&forecast_days=4` +
     "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m" +
@@ -149,9 +160,33 @@ async function weather(place) {
 const SEARCH_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
 
 async function search(query, server) {
-  if (!server || !/groq\.com/.test(server.url)) {
-    return "Web search needs the Groq server brain switched on in settings, so it isn't available right now.";
+  if (!server || !/groq\.com/.test(server.url)) return await newsSearch(query);
+  try {
+    return await groqSearch(query, server);
+  } catch (err) {
+    // Out of Groq's daily allowance, or busy: fall back to Google News, which doesn't use any of it.
+    try { return await newsSearch(query); } catch { throw err; }
   }
+}
+
+// Google News search, read through Jina because Google doesn't let web apps fetch it directly.
+async function newsSearch(query) {
+  const feed = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-GB&gl=GB&ceid=GB:en`;
+  const res = await fetch(`https://r.jina.ai/${feed}`, { headers: { Accept: "text/plain", "X-Return-Format": "html" }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`news search failed (${res.status})`);
+  const raw = await res.text();
+  const decode = (t) => t.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+  const items = [...raw.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 8).map(([, item]) => {
+    const get = (tag) => decode(item.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"))?.[1] ?? "");
+    return `- ${get("title")} (${get("pubDate").replace(/ \d\d:\d\d:\d\d .*$/, "")}) ${get("link") || (item.match(/<link\s*\/?>\s*(\S+)/i)?.[1] ?? "")}`;
+  });
+  if (items.length) return `News results for "${query}" (Google News):\n${items.join("\n")}`;
+  const text = decode(raw).replace(/\n{3,}/g, "\n\n").slice(0, 3000);
+  if (!text) throw new Error("news search returned nothing");
+  return `News results for "${query}" (Google News):\n${text}`;
+}
+
+async function groqSearch(query, server) {
   const today = new Date().toLocaleDateString("en-GB", { dateStyle: "full" });
   let lastError = null;
   for (const model of SEARCH_MODELS) {
