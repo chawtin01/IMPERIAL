@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.21.0";
-const BUILD = 66;
+const APP_VERSION = "1.22.0";
+const BUILD = 67;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -541,6 +541,8 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
   if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
+  const life = store.get("lifeData", null);
+  if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
@@ -853,7 +855,7 @@ async function send(text, { hidden = false } = {}) {
           result = `The remind tool failed: ${err.message}. Use the format [[remind: what | YYYY-MM-DD HH:MM]].`;
         }
       } else if (call.name === "recall") {
-        result = recallChats(call.arg, current);
+        result = await deepRecall(call.arg, current);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
         result = "Done. The picture appears under your reply. Say in one short sentence what you made, and offer to change it. Don't include any link.";
@@ -914,6 +916,7 @@ async function send(text, { hidden = false } = {}) {
   if (!voiceOn && !document.hidden) tone("done");
   speak(answer);
   summarise(current);
+  setTimeout(() => indexMemories(), 4000);
   return answer;
 }
 
@@ -1457,6 +1460,11 @@ function saveProjects() {
 function projectContext(project, room) {
   let text = `\n\nThis chat belongs to the user's project "${project.name}".`;
   if (project.instructions.trim()) text += `\nInstructions for this project:\n${project.instructions.trim()}`;
+  if (project.coach) {
+    text += "\nYou are coaching the user here. After a session, or when they report progress, add a separate final line [[progress: a short note with the numbers that matter]]. Use the log to adjust the plan and point out improvement.";
+    const log = (project.progress ?? []).slice(-30);
+    text += log.length ? `\nProgress log, oldest first:\n${log.map((e) => `- ${new Date(e.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}: ${e.note}`).join("\n")}` : "\nNo progress logged yet: start by asking about their goal and level.";
+  }
   for (const file of project.files) {
     if (room <= 0) break;
     const part = file.text.slice(0, room);
@@ -1465,6 +1473,13 @@ function projectContext(project, room) {
   }
   return text;
 }
+
+// Coach modes are projects with a plan, a style and a progress log Opal keeps up to date.
+const COACHES = {
+  fitness: () => "Be the user's personal fitness coach. Learn their goal, current level, time, equipment and any injuries before planning. Give clear sessions (exercises, sets, reps, rest or pace), progress gradually, and check in on sleep and recovery. Keep to general fitness advice and suggest a professional for pain or medical questions.",
+  study: () => "Be the user's study coach. Learn what they're studying, their deadlines and weak spots. Plan short focused sessions, quiz them with active recall one question at a time, explain mistakes simply, and bring back weak topics later (spaced repetition).",
+  language: (what) => `Be the user's ${what} tutor. Find their level first. Chat with them in ${what} at that level, correct mistakes gently with a one-line explanation, teach a few useful new words each session and bring back earlier ones. Mix in English when they're stuck.`,
+};
 
 function renderProjects() {
   const bar = $("projects");
@@ -1484,6 +1499,19 @@ function renderProjects() {
       else { activeProject = p.id; renderList(); }
     };
   }
+  chip("+ Coach", undefined, "add").onclick = () => {
+    const what = prompt("What should Opal coach you in? Type fitness, study, or a language (for example Spanish).")?.trim();
+    if (!what) return;
+    const kind = /fit|gym|run|train|workout|exercise/i.test(what) ? "fitness" : /study|exam|revis|learn|school|uni/i.test(what) ? "study" : "language";
+    const name = kind === "fitness" ? "Fitness coach" : kind === "study" ? "Study coach" : `${what.charAt(0).toUpperCase() + what.slice(1)} tutor`;
+    const p = { id: crypto.randomUUID(), name, instructions: COACHES[kind](what), files: [], coach: kind, progress: [] };
+    projects.push(p);
+    saveProjects();
+    activeProject = p.id;
+    renderList();
+    newChat();
+    send(`Let's start. Introduce yourself as my ${name.toLowerCase()} in two sentences, then ask what you need to know first.`, { hidden: true });
+  };
   chip("+ Project", undefined, "add").onclick = () => {
     const name = prompt("Name your project, e.g. House move or Uni");
     if (!name?.trim()) return;
@@ -1751,10 +1779,11 @@ const FORGET = /\[\[\s*forget\s*:\s*([^\]]+?)\s*\]\]/gi;
 const NEXT = /\[\[\s*next\s*:\s*([^\]]+?)\s*\]\]/gi;
 const MOOD = /\[\[\s*mood\s*:\s*([^\]]+?)\s*\]\]/gi;
 const NOTE = /\[\[\s*note\s*:\s*([^\]]+?)\s*\]\]/gi;
+const PROGRESS = /\[\[\s*progress\s*:\s*([^\]]+?)\s*\]\]/gi;
 let opalNotes = store.get("opalNotes", []);
 
 function withoutSuggestions(text) {
-  const cut = text.search(/\[\[\s*(rem|forg|next|mood|note)/i);
+  const cut = text.search(/\[\[\s*(rem|forg|next|mood|note|prog)/i);
   // Also hide a line that has only just started to become one, so it never flickers into view.
   return (cut === -1 ? text : text.slice(0, cut)).replace(/\n\s*\[\[?\s*[a-z]{0,7}$/i, "");
 }
@@ -1778,8 +1807,15 @@ function takeSuggestions(text) {
     const n = note.trim().slice(0, 160);
     if (n && !opalNotes.some((x) => x.toLowerCase() === n.toLowerCase())) { opalNotes.push(n); opalNotes = opalNotes.slice(-60); store.set("opalNotes", opalNotes); }
   }
+  const coach = projects.find((x) => x.id === current?.project && x.coach);
+  for (const [, note] of text.matchAll(PROGRESS)) {
+    if (!coach) break;
+    (coach.progress ??= []).push({ at: Date.now(), note: note.trim().slice(0, 200) });
+    coach.progress = coach.progress.slice(-120);
+    saveProjects();
+  }
   const next = [...text.matchAll(NEXT)].flatMap((m) => m[1].split("|")).map((q) => q.trim()).filter(Boolean).slice(0, 3);
-  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").trim(), facts, next };
+  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").replace(PROGRESS, "").trim(), facts, next };
 }
 
 function offerToRemember(bubble, facts) {
@@ -1874,6 +1910,9 @@ function openSheet() {
   $("recap-on").checked = store.get("recap", true);
   renderOpalNotes();
   renderBackupNote();
+  renderSyncNote();
+  $("deep-memory").checked = store.get("deepMemory", true);
+  indexMemories();
   $("haptics").checked = store.get("haptics", true);
   $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
@@ -2169,6 +2208,25 @@ function saySystem(plain, then) {
 function speak(text) {
   if (voiceOn || !store.get("speak", false)) return;
   say(text);
+}
+
+// ---------- Calendar and health ----------
+// The Opal Sync shortcut copies today's calendar and step count; the user pastes them in with one tap.
+async function syncLife() {
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!/^OPAL SYNC/i.test(text)) return alert("Run your Opal Sync shortcut first, then tap this again. (The copied text should start with OPAL SYNC.)");
+    store.set("lifeData", { at: Date.now(), text: text.replace(/^OPAL SYNC\s*/i, "").slice(0, 3000) });
+    store.set("syncSetUp", true);
+    renderSyncNote();
+    if (!$("list").hidden) renderBanners();
+  } catch (err) {
+    alert(`Couldn't read what the shortcut copied: ${err.message}`);
+  }
+}
+function renderSyncNote() {
+  const life = store.get("lifeData", null);
+  if (life) $("sync-note").textContent = `Last synced ${timeLabel(life.at)}. Opal uses your calendar and steps in answers and in your brief. Run Opal Sync again to update.`;
 }
 
 // ---------- Backup ----------
@@ -2617,6 +2675,98 @@ async function secondOpinion(bubble, msg) {
 
 // ---------- Ask your past ----------
 // Searches every other chat for the words asked about, and returns the best-matching passages.
+// ---------- Deep memory search ----------
+// Each message gets a "meaning fingerprint" from a small model on the phone, so a search for "my holiday plans"
+// also finds "the trip to Spain". Fingerprints are kept in IndexedDB; keyword search is the fallback.
+const EMBEDDER = "Xenova/all-MiniLM-L6-v2";
+let embedderLoading = null;
+function embedder() {
+  embedderLoading ??= import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js")
+    .then(({ pipeline }) => pipeline("feature-extraction", EMBEDDER, { dtype: "q8", device: "wasm" }))
+    .catch((err) => { embedderLoading = null; throw err; });
+  return embedderLoading;
+}
+async function embed(texts) {
+  const out = await (await embedder())(texts, { pooling: "mean", normalize: true });
+  return out.tolist();
+}
+
+const vectorDb = new Promise((resolve, reject) => {
+  const open = indexedDB.open("imperial-memory", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("vectors");
+  open.onsuccess = () => resolve(open.result);
+  open.onerror = () => reject(open.error);
+});
+function vectors(mode, fn) {
+  return vectorDb.then((d) => new Promise((resolve, reject) => {
+    const req = fn(d.transaction("vectors", mode).objectStore("vectors"));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+const fingerprint = (m) => `${m.content.length}:${m.content.slice(0, 40)}`;
+
+// Index a few new messages at a time, in the background after answers.
+let indexing = false;
+async function indexMemories(limit = 48) {
+  if (indexing || !store.get("deepMemory", true)) return;
+  indexing = true;
+  try {
+    const known = new Set(await vectors("readonly", (s) => s.getAllKeys()));
+    const todo = [];
+    for (const chat of chats) {
+      if (chat.locked) continue;
+      chat.messages.forEach((m, i) => {
+        if (m.hidden || !m.content || m.content.length < 12) return;
+        const key = `${chat.id}:${i}:${fingerprint(m)}`;
+        if (!known.has(key)) todo.push({ key, text: m.content.slice(0, 800) });
+      });
+    }
+    for (let i = 0; i < Math.min(todo.length, limit); i += 8) {
+      const batch = todo.slice(i, i + 8);
+      const vecs = await embed(batch.map((t) => t.text));
+      await Promise.all(batch.map((t, k) => vectors("readwrite", (s) => s.put(Float32Array.from(vecs[k]), t.key))));
+    }
+    const left = Math.max(0, todo.length - limit);
+    $("memory-index-note").textContent = left ? `Indexing your chats: ${left} messages to go.` : "All your chats are searchable by meaning.";
+    if (left) setTimeout(() => indexMemories(limit), 3000);
+  } catch (err) {
+    log(`Memory indexing paused: ${err.message}`);
+  } finally {
+    indexing = false;
+  }
+}
+
+async function deepRecall(query, except) {
+  const keyword = recallChats(query, except);
+  if (!store.get("deepMemory", true)) return keyword;
+  try {
+    const [q] = await embed([query]);
+    const keys = await vectors("readonly", (s) => s.getAllKeys());
+    const vals = await vectors("readonly", (s) => s.getAll());
+    const hits = [];
+    keys.forEach((key, n) => {
+      const [chatId, i] = key.split(":");
+      const chat = chats.find((c) => c.id === chatId);
+      const m = chat?.messages[+i];
+      if (!chat || chat === except || chat.locked || !m || key !== `${chatId}:${i}:${fingerprint(m)}`) return;
+      let score = 0;
+      for (let d = 0; d < q.length; d++) score += q[d] * vals[n][d];
+      if (score > 0.3) hits.push({ chat, m, score });
+    });
+    if (!hits.length) return keyword;
+    hits.sort((a, b) => b.score - a.score);
+    const found = hits.slice(0, 5).map(({ chat, m }) => {
+      const when = new Date(chat.updated).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      return `From the chat "${chat.title}" (${when}), ${m.role === "user" ? "the user said" : "you said"}: ${m.content.slice(0, 450)}`;
+    }).join("\n\n");
+    return /^No earlier chats/.test(keyword) ? found : `${found}\n\nAlso matching the exact words:\n${keyword.slice(0, 1200)}`;
+  } catch (err) {
+    log(`Deep memory search unavailable: ${err.message}`);
+    return keyword;
+  }
+}
+
 function recallChats(query, except) {
   const words = [...new Set(query.toLowerCase().match(/[a-z0-9']{3,}/g) ?? [])];
   if (!words.length) return "Give some words to look for.";
@@ -2765,6 +2915,9 @@ function renderBanners() {
     banner("Evening debrief: go over today and set up tomorrow", "Start", startDebrief);
   if (serverBrain() && store.get("recap", true) && new Date().getDay() === 0 && hour >= 12 && store.get("recapWeek", "") !== weekId())
     banner("Your weekly recap is ready", "Open", startRecap);
+  const life = store.get("lifeData", null);
+  if (store.get("syncSetUp", false) && (!life || startOfDay(life.at) < startOfDay(Date.now())))
+    banner("Sync today's calendar and steps from your Opal Sync shortcut", "Paste", syncLife);
   if (Date.now() - store.get("backupAt", 0) > 7 * 86400000 && chats.filter((c) => c.messages.length).length >= 3)
     banner("It's been a while since your last backup", "Back up", backup);
   const endOfToday = startOfDay(Date.now()) + 86400000;
@@ -2860,6 +3013,8 @@ async function runBrief() {
   const server = serverBrain();
   try {
     if (place) parts.push(`Weather for ${place}:\n${await runTool({ name: "weather", arg: place }, server)}`);
+    const life = store.get("lifeData", null);
+    if (life && Date.now() - life.at < 36 * 3600000) parts.push(`From my iPhone Calendar and Health:\n${life.text.slice(0, 1500)}`);
     const soon = Date.now() + 2 * 86400000;
     const open = promises.filter((p) => !p.done && (!p.due || p.due < soon)).slice(0, 8);
     if (open.length) parts.push(`Things I said I'd do:\n${open.map((p) => `- ${p.task}${p.due ? ` (${dueLabel(p.due)})` : ""}`).join("\n")}`);
@@ -3297,6 +3452,8 @@ $("voice-try").onclick = () => {
     (f) => (button.textContent = f < 1 ? `Downloading voice ${Math.round(f * 100)}%` : "Hear it"));
 };
 $("backup-now").onclick = backup;
+$("sync-btn").onclick = syncLife;
+$("deep-memory").onchange = (e) => { store.set("deepMemory", e.target.checked); if (e.target.checked) indexMemories(); };
 $("backup-keys").checked = store.get("backupKeys", false);
 $("backup-keys").onchange = (e) => store.set("backupKeys", e.target.checked);
 $("restore-btn").onclick = () => $("restore-input").click();

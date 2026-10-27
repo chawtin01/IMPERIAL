@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=66">
+  <link rel="stylesheet" href="style.css?v=67">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -285,6 +285,30 @@
         <input id="restore-input" type="file" accept=".json,application/json" hidden>
       </div>
 
+      <h3>Calendar and health</h3>
+      <div class="card rows">
+        <p class="muted" id="sync-note">Give Opal your real schedule and step count, from your iPhone's Calendar and Health apps, through a free Shortcut that copies them for her. Nothing leaves your phone except to the brain answering you.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>In <strong>Shortcuts</strong>, tap <strong>+</strong> and name it <strong>Opal Sync</strong>.</li>
+            <li>Add <strong>Find Calendar Events</strong>: Start Date is in the next <strong>2 days</strong>, sorted by Start Date.</li>
+            <li>Add <strong>Repeat with Each</strong> on those events. Inside it, add a <strong>Text</strong> action: the <strong>Repeat Item</strong>'s Title, a dash, then its Start Date.</li>
+            <li>After the repeat, add <strong>Find Health Samples</strong> where Type is <strong>Steps</strong> and Start Date is <strong>today</strong>, then <strong>Calculate Statistics</strong> set to <strong>Sum</strong>. (Optional: do the same for <strong>Sleep</strong> over the last day.)</li>
+            <li>Add a <strong>Text</strong> action that starts with the words <code>OPAL SYNC</code>, then a new line with <code>Calendar:</code> and the <strong>Repeat Results</strong>, then a line <code>Steps today:</code> with the Statistics.</li>
+            <li>Add <strong>Copy to Clipboard</strong>.</li>
+            <li>Run it (or make a morning automation in the Automation tab), open IMPERIAL and tap <strong>Paste from Opal Sync</strong> below, or the sync button on the chats screen.</li>
+          </ol>
+        </details>
+        <button id="sync-btn" class="pill" type="button">Paste from Opal Sync</button>
+      </div>
+
+      <h3>Memory search</h3>
+      <div class="card rows">
+        <label class="toggle"><span>Deep memory search<small>Opal finds things from any past chat by meaning, not just exact words. Downloads a small 25 MB model once, and works on your iPhone.</small></span><input type="checkbox" id="deep-memory"></label>
+        <p class="muted" id="memory-index-note"></p>
+      </div>
+
       <h3>Companion</h3>
       <div class="card rows">
         <label class="toggle"><span>Evening debrief<small>After 7pm, Opal offers to go over your day and set up tomorrow.</small></span><input type="checkbox" id="debrief-on"></label>
@@ -390,6 +414,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=66"></script>
+  <script type="module" src="app.js?v=67"></script>
 </body>
 </html>
