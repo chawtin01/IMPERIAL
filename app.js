@@ -1,15 +1,15 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
-import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead } from "./tools.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.28.0";
-const BUILD = 81;
+const APP_VERSION = "1.29.0";
+const BUILD = 82;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -306,7 +306,7 @@ function home() {
   openList();
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
-  setTimeout(() => { speakUp(); takeLiberty(); }, 15000);
+  setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -576,6 +576,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   text += lifeContext(room);
   text += scenesContext();
+  text += jarvisContext();
   text += feelingsContext();
   text += decisionsContext(query);
   text += conversationCues();
@@ -594,7 +595,7 @@ async function send(text, { hidden = false } = {}) {
     : photo ? "What's in this photo?"
     : files.length > 1 ? "Read these files and tell me what's in them." : "Read this file and tell me what's in it.";
   busy = true;
-  if (!hidden) store.set("lastSeen", Date.now());
+  if (!hidden) { store.set("lastSeen", Date.now()); noteActivity("chat", text); }
   const awayAtStart = timesAway;
   $("input").value = "";
   autosize();
@@ -652,6 +653,8 @@ async function send(text, { hidden = false } = {}) {
   const deep = store.get("deepThinking", false);
   // Where the user is, for local answers, if they've allowed it. Never hold the answer up for long.
   if (store.get("useLocation", false)) await Promise.race([locate(), sleep(2500)]);
+  // Home Assistant's devices, fresh, so Opal knows what's on before she answers.
+  if (haOn()) await Promise.race([haRefresh().catch((err) => log(`Home Assistant: ${err.message}`)), sleep(2000)]);
   let server = serverBrain();
   // Files too long for the usual brain go to the long-reading brain, which can take a whole book at once.
   let room = server ? 12000 : 400;
@@ -843,7 +846,7 @@ async function send(text, { hidden = false } = {}) {
           await think((t) => {
             raw += t;
             // Hold back what might be a tool line; show everything else as it arrives.
-            if (!mightBeToolCall(visible(raw))) show(withoutSuggestions(visible(raw)));
+            if (!mightBeToolCall(visible(raw))) { show(withoutSuggestions(visible(raw))); onStream?.(step, withoutSuggestions(visible(raw))); }
           });
           break;
         } catch (err) {
@@ -870,7 +873,8 @@ async function send(text, { hidden = false } = {}) {
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
-        watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running" }[call.name];
+        watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running",
+        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:" }[call.name];
       const shown = ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
@@ -905,7 +909,7 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
-      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home"].includes(call.name)) {
+      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
@@ -989,7 +993,7 @@ document.addEventListener("visibilitychange", () => {
     else if (lockOn()) lockNeeded = true;
     processQueue();
     setTimeout(() => { checkWatches(); writeJournal(); syncSoon(); }, 3000);
-    setTimeout(() => { speakUp(); takeLiberty(); }, 8000);
+    setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 8000);
   }
 });
 let hiddenAt = 0;
@@ -2200,6 +2204,8 @@ let voiceOn = false;
 let quietTurns = 0;
 
 function openVoice(firstWords = "") {
+  if (liveOn()) return openLiveVoice(firstWords);
+  noteActivity("voice");
   if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
   stopAmbient();
   voiceOn = true;
@@ -2221,6 +2227,7 @@ function openVoice(firstWords = "") {
 
 function closeVoice() {
   voiceOn = false;
+  liveStop();
   clearTimeout(hush);
   // Leave first, so a stuck microphone or answer can never keep the user here.
   show("chat");
@@ -2382,6 +2389,7 @@ function say(text, then = () => {}, onProgress) {
   if (!plain) return then();
   const picked = store.get("voiceName", "");
   if (picked.startsWith("kokoro:") && store.get("neuralOn", false)) return sayNeural(plain, picked.slice(7), then, onProgress);
+  if (picked.startsWith("groq:") && groqServer()) return sayGroq(plain, picked.slice(5), then);
   saySystem(plain, then);
 }
 
@@ -3240,6 +3248,10 @@ function renderBanners() {
     banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>I took the liberty of preparing for <strong></strong></span></span>`, "Open", () => openPrepared(p))
       .querySelector("strong").textContent = firstLower(p.title);
   }
+  for (const m of missions.filter((m) => m.done && !m.seen).slice(-2)) {
+    banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Mission complete: <strong></strong></span></span>`, "Open", () => openMission(m))
+      .querySelector("strong").textContent = m.goal.slice(0, 80);
+  }
   const budget = store.get("budget", 0), spent = total(monthSpends());
   if (budget && spent > budget * 0.8 && store.get("budgetWarned", "") !== `${dayKey().slice(0, 7)}-${spent > budget ? "over" : "near"}`) {
     banner(`${spent > budget ? "Over" : "Close to"} your budget: ${money(spent)} of ${money(budget)} this month`, "See", () => {
@@ -3717,6 +3729,7 @@ function streak(h) {
 }
 const doneToday = (h) => h.days.includes(dayKey());
 function tickHabit(h, on = !doneToday(h)) {
+  if (on) noteActivity("habit", h.name);
   h.days = on ? [...new Set([...h.days, dayKey()])].slice(-400) : h.days.filter((d) => d !== dayKey());
   saveHabits();
   if (on && [7, 14, 21, 30, 50, 100, 200, 365].includes(streak(h))) setFeeling("proud", `${h.name}: a ${streak(h)}-day streak`);
@@ -4106,6 +4119,7 @@ function lifeContext(room) {
 // Runs one of the Life tools for a reply. Cards to show under the reply go into extras.
 async function runLifeTool(call, extras) {
   const arg = call.arg;
+  if (["list", "spend", "watch", "save", "nearby", "home"].includes(call.name)) noteActivity(call.name, arg);
   switch (call.name) {
     case "list": {
       const out = listTool(arg);
@@ -4131,6 +4145,11 @@ async function runLifeTool(call, extras) {
     }
     case "nearby": return await nearby(arg, await locate());
     case "home": return homeTool(arg, extras);
+    case "mission": return missionTool(arg, extras);
+    case "music": return await musicTool(arg);
+    case "ha": return await haTool(arg);
+    case "email": return await emailTool(arg);
+    case "agenda": return await agendaTool(arg);
   }
   return `Unknown tool ${call.name}`;
 }
@@ -4150,6 +4169,8 @@ function showExtras(bubble, extras) {
       el.className = "pill open-translator";
       el.textContent = `Run ${x.scene} again`;
       el.onclick = () => runScene(x.scene);
+    } else if (x.kind === "mission") {
+      el = missionCard(x.id);
     } else if (x.kind === "translator") {
       el = document.createElement("button");
       el.className = "pill open-translator";
@@ -4480,6 +4501,7 @@ function renderPushCard() {
   $("push-test").hidden = !pushOn();
   $("push-arrive-url").textContent = pushOn() ? `${pushUrl()}/arrive?token=${store.get("pushToken", "")}&place=home` : "Turn notifications on first, and the address appears here.";
   $("watch-bg").checked = store.get("watchBackground", false);
+  renderLinks();
 }
 
 // Everything worth a notification in the next week, worked out fresh each time.
@@ -4497,10 +4519,11 @@ function upcomingNotices() {
     else add(`ev-${t}-${ev.title}`, t - 30 * 60000, `In 30 minutes: ${ev.title}${ev.place ? ` at ${ev.place}` : ""}`);
   }
   for (const d of [0, 1, 2]) {
-    if (store.get("brief", true) && store.get("notifyBrief", true)) add(`brief-${dayKey(at(d, 7))}`, at(d, 7, 30), "Good morning. Your brief is ready.", "brief");
+    // With the mainframe on, the worker writes and sends the briefing and wrap-up itself.
+    if (store.get("brief", true) && store.get("notifyBrief", true) && !mainframeOn()) add(`brief-${dayKey(at(d, 7))}`, at(d, 7, 30), "Good morning. Your brief is ready.", "brief");
     const undone = habits.filter((h) => d > 0 || !doneToday(h)).map((h) => h.name);
     if (undone.length) add(`habits-${dayKey(at(d, 20))}`, at(d, 20), `Still to do today: ${undone.join(", ")}`, "habits");
-    if (store.get("debrief", true) && (d > 0 || store.get("debriefDay", "") !== new Date().toDateString())) add(`debrief-${dayKey(at(d, 21))}`, at(d, 21), "How did today go? I'm around for a quick debrief.", "debrief");
+    if (store.get("debrief", true) && !mainframeOn() && (d > 0 || store.get("debriefDay", "") !== new Date().toDateString())) add(`debrief-${dayKey(at(d, 21))}`, at(d, 21), "How did today go? I'm around for a quick debrief.", "debrief");
   }
   if (store.get("recap", true)) { const sunday = (7 - new Date().getDay()) % 7; add(`recap-${dayKey(at(sunday, 18))}`, at(sunday, 18), "Your week with me, looked back on. Your recap is ready.", "recap"); }
   const back = journal.find((j) => j.day === dayKey(daysAgo(364)));
@@ -4517,12 +4540,14 @@ async function syncSchedule() {
   if (!pushOn()) return;
   const server = serverBrain();
   const background = store.get("watchBackground", false) && server && /groq\.com/.test(server.url);
+  const brainy = mainframeOn() && server && /groq\.com/.test(server.url);
   try {
     const res = await fetch(`${pushUrl()}/schedule`, { method: "POST", body: JSON.stringify({
       token: store.get("pushToken", ""), items: upcomingNotices(),
       places: placeReminders.map(({ id, what, place }) => ({ id, what, place })),
       watches: background ? watches.map(({ id, what, last }) => ({ id, what, last })) : [],
-      groqKey: background ? server.key : "",
+      groqKey: background || brainy ? server.key : "",
+      mainframe: brainy, ...(brainy && { context: mainframeContext(), prefs: await mainframePrefs(), missions: missions.filter((m) => !m.done && m.remote).map(({ id, goal }) => ({ id, goal })) }),
     }) });
     if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 120)}`);
     const back = await res.json();
@@ -4534,6 +4559,7 @@ async function syncSchedule() {
     for (const id of back.arrived ?? []) placeReminders = placeReminders.filter((r) => r.id !== id);
     if (back.hits?.length) { store.set("watches", watches); if (!$("list").hidden) renderBanners(); }
     if (back.arrived?.length) { store.set("placeReminders", placeReminders); store.set("arriveSetUp", true); }
+    fromMainframe(back);
   } catch (err) {
     log(`Notification schedule not sent: ${err.message}`);
   }
@@ -4544,16 +4570,26 @@ function route(params) {
   const go = params.get("go") ?? "";
   const arrivedAt = params.get("arrived");
   const link = params.get("save");
+  if (params.get("state") === "spotify" && params.get("code")) { history.replaceState(null, "", location.pathname); spotifyLinked(params.get("code")); return false; }
+  if (params.get("linked") === "google") { history.replaceState(null, "", location.pathname); store.set("googleLinked", true); renderLinks(); setTimeout(() => sayUp("google-linked", "Email and calendar are linked. I'll keep an eye on both."), 1500); return false; }
   if (!go && !arrivedAt && !link) return false;
   history.replaceState(null, "", location.pathname);
   if (arrivedAt) return arrived(arrivedAt) || (openList(), true);
   if (link) { saveForLater(link); openLife("listen"); return true; }
   if (go.startsWith("callback-")) { const p = promises.find((x) => x.id === go.slice(9)); if (p) { startCallback(p); return true; } }
+  // The mainframe's wrap-up and briefing may still be on the worker, so fetch them first.
+  if (go === "debrief" && mainframeOn()) {
+    syncSchedule().then(() => { const wrap = store.get("wrapToday", null); if (wrap?.day === dayKey()) talkAbout("Evening wrap-up", wrap.text); else startDebrief(); });
+    openList();
+    return true;
+  }
+  if (go === "brief" && mainframeOn()) { syncSchedule().then(openBriefScreen); openList(); return true; }
   if (go === "debrief" && serverBrain()) { startDebrief(); return true; }
   if (go === "recap" && serverBrain()) { startRecap(); return true; }
   if (go === "brief" && serverBrain()) { openBriefScreen(); return true; }
   if (go === "habits") { openLife("habits"); return true; }
   if (go === "journal") { openLife("journal"); return true; }
+  if (go.startsWith("mission-")) { const m = missions.find((x) => x.id === go.slice(8)); if (m?.done) { openMission(m); return true; } }
   if (go.startsWith("watch-")) { const w = watches.find((x) => x.id === go.slice(6)); if (w?.last) { openWatch(w); return true; } }
   openList();
   return true;
@@ -4973,6 +5009,809 @@ function openPrepared(p) {
   talkAbout(p.title, p.text);
 }
 
+// ---------- Jarvis, part two: the mainframe, live conversation, missions, routines and links ----------
+
+// ---------- The mainframe ----------
+// With it on, the notification worker does Opal's thinking while IMPERIAL is closed: the morning briefing,
+// the evening wrap-up, rain warnings, missions and "Hey Siri, Opal". It needs a short picture of the user's life.
+const mainframeOn = () => pushOn() && store.get("mainframe", false) && !!groqServer();
+function mainframeContext() {
+  const now = Date.now(), soon = now + 2 * 86400000;
+  const parts = [];
+  const name = userName();
+  if (name) parts.push(`Their name is ${name}.`);
+  if (memories.length) parts.push(`What they've told you:\n${memories.slice(-30).map((m) => `- ${m}`).join("\n")}`);
+  if (routines.length) parts.push(`Their patterns:\n${routines.map((r) => `- ${r}`).join("\n")}`);
+  const open = promises.filter((p) => !p.done && (!p.due || p.due < soon)).slice(0, 10);
+  if (open.length) parts.push(`Things they said they'd do:\n${open.map((p) => `- ${p.task}${p.due ? ` (${new Date(p.due).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })})` : ""}`).join("\n")}`);
+  const coming = nextUp().slice(0, 8);
+  if (coming.length) parts.push(`Coming up:\n${coming.map((n) => `- ${n.title}, ${new Date(n.at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`).join("\n")}`);
+  if (habits.length) parts.push(`Habits (done today?): ${habits.map((h) => `${h.name} ${doneToday(h) ? "yes" : "not yet"}`).join(", ")}`);
+  const named = Object.values(lists).filter((l) => l.items.some((i) => !i.done)).slice(0, 5);
+  if (named.length) parts.push(`Lists: ${named.map((l) => `${l.name} (${l.items.filter((i) => !i.done).map((i) => i.text).slice(0, 8).join(", ")})`).join("; ")}`);
+  const budget = store.get("budget", 0);
+  if (budget) parts.push(`Spent ${money(total(monthSpends()))} of a ${money(budget)} budget this month.`);
+  const life = store.get("lifeData", null);
+  if (life && now - life.at < 36 * 3600000) parts.push(`From their iPhone Calendar and Health:\n${life.text.slice(0, 800)}`);
+  return parts.join("\n\n").slice(0, 6000);
+}
+
+async function mainframePrefs() {
+  const place = store.get("briefPlace", "");
+  let spot = store.get("mainframeSpot", null);
+  if (place && spot?.place !== place) {
+    const found = await findPlace(place).catch(() => null);
+    // A place that can't be found is remembered too, so it isn't looked up on every sync.
+    spot = found ? { place, lat: found.latitude, lon: found.longitude } : { place };
+    store.set("mainframeSpot", spot);
+  }
+  return {
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone, name: userName() || "",
+    brief: store.get("brief", true), wrap: store.get("debrief", true),
+    briefAt: store.get("briefAt", "07:30"), wrapAt: store.get("wrapAt", "21:00"), topics: store.get("briefTopics", ""),
+    ...(spot?.lat != null && { place: spot.place, lat: spot.lat, lon: spot.lon }),
+  };
+}
+
+// What the mainframe did while the app was closed.
+function fromMainframe(back) {
+  for (const b of back.briefs ?? []) {
+    if (b.kind === "morning" && b.day === dayKey()) {
+      store.set("briefToday", { day: new Date().toDateString(), text: b.text, data: "Written by Opal's mainframe this morning." });
+      store.set("briefDay", new Date().toDateString());
+    }
+    if (b.kind === "evening") store.set("wrapToday", { day: b.day, text: b.text });
+  }
+  for (const done of back.missionsDone ?? []) {
+    let m = missions.find((x) => x.id === done.id);
+    if (!m) missions.push((m = { id: done.id, goal: done.goal, made: done.at, remote: true }));
+    if (!m.done) finishMission(m, done.text);
+  }
+  for (const item of back.inbox ?? []) {
+    if (item.tool === "list") listTool(item.arg);
+    if (item.tool === "remember") addMemory(item.arg);
+  }
+  if (back.siri?.length) {
+    // What was said to Siri lands in a "Hey Siri" chat, so it's all in one place.
+    let chat = chats.find((c) => c.siri);
+    if (!chat) chats.push((chat = { id: crypto.randomUUID(), title: "Hey Siri", siri: true, messages: [], updated: Date.now() }));
+    for (const turn of back.siri) chat.messages.push({ role: "user", content: turn.q }, { role: "assistant", content: turn.a, brain: "Opal's mainframe · Siri" });
+    chat.updated = Date.now();
+    store.set("chats", chats);
+    if (!$("list").hidden) renderList?.();
+  }
+  if (back.google === false && store.get("googleLinked", false)) { store.set("googleLinked", false); renderLinks(); }
+  if (back.briefs?.length || back.missionsDone?.length) if (!$("list").hidden) renderBanners();
+}
+
+// ---------- Missions ----------
+// Bigger jobs Opal carries out in the background, then reports back on: research a purchase, compare deals, plan a weekend.
+let missions = store.get("missions", []); // [{id, goal, made, remote, done, text, at, seen}]
+const saveMissions = () => store.set("missions", (missions = missions.slice(-40)));
+
+function missionTool(arg, extras) {
+  const goal = arg.trim().replace(/^["']|["']$/g, "");
+  if (!goal) return "Say what the mission is, as [[mission: the goal]].";
+  const m = { id: crypto.randomUUID(), goal: goal.slice(0, 400), made: Date.now(), remote: mainframeOn() };
+  missions.push(m);
+  saveMissions();
+  extras.push({ kind: "mission", id: m.id });
+  noteActivity("mission", goal);
+  if (m.remote) syncSoon();
+  else setTimeout(() => runMissionHere(m), 1500);
+  return `Mission started: "${goal}". ${m.remote ? "It runs on their mainframe, so they can close the app; they'll get a notification when it's done."
+    : "It runs while IMPERIAL is open, and you'll tell them when it's done."} Confirm in one sentence, the way Jarvis takes on a job. Don't do the mission in this reply.`;
+}
+
+async function runMissionHere(m) {
+  const ask = `Carry out this mission for me, the way Jarvis would: ${m.goal}\n\nFinish the job rather than describing how to do it. Report back: one line saying what you found or did, then the details as a short list, with links. Under 300 words. You can't buy, book or send anything: where that's the last step, set it up so I only have to tap.`;
+  let text = "";
+  try {
+    if (groqServer()) text = await groqDirect("groq/compound", [opalSystem("groq/compound"), { role: "user", content: ask }], 1600).catch((err) => (log(`Mission on compound: ${err.message}`), ""));
+    if (!text) {
+      const found = canSearch() ? await runTool({ name: "search", arg: m.goal }, serverBrain()).catch(() => "") : "";
+      text = await askQuietly([opalSystem(serverBrain()?.model), { role: "user", content: ask + (found ? `\n\nWhat a web search found:\n${found.slice(0, 5000)}` : "") }]);
+    }
+  } catch (err) {
+    text = `*I couldn't finish this one: ${plainError(err.message)}*`;
+  }
+  finishMission(m, text);
+}
+
+function finishMission(m, text) {
+  m.done = true;
+  m.text = takeSuggestions(text).text;
+  m.at = Date.now();
+  saveMissions();
+  document.querySelectorAll(`[data-mission="${m.id}"]`).forEach((el) => el.replaceWith(missionCard(m.id)));
+  if (!$("list").hidden) renderBanners();
+  sayUp(`mission-${m.id}`, `Mission complete${addressee()}: ${firstLower(m.goal.replace(/[.!]$/, ""))}. It's at the top of your chats.`);
+}
+
+function missionCard(id) {
+  const m = missions.find((x) => x.id === id);
+  const el = document.createElement("div");
+  el.className = "life-card mission-card";
+  el.dataset.mission = id;
+  if (!m) return el;
+  el.innerHTML = `<strong class="h">Mission</strong><p></p><div class="mission-state"><span class="ring tiny${m.done ? "" : " pulse"}"></span><small></small></div>`;
+  el.querySelector("p").textContent = m.goal;
+  el.querySelector("small").textContent = m.done ? "Complete" : m.remote ? "Running on your mainframe. You can close the app." : "Working on it…";
+  if (m.done) {
+    const b = document.createElement("button");
+    b.className = "pill";
+    b.textContent = "See the result";
+    b.onclick = () => openMission(m);
+    el.append(b);
+  }
+  return el;
+}
+
+function openMission(m) {
+  m.seen = true;
+  saveMissions();
+  talkAbout(`Mission: ${m.goal.slice(0, 40)}`, m.text);
+}
+
+// ---------- Learning the user's routines ----------
+// A light log of what happens and when (chats, habits, spending, home, opening the app). Every few days
+// Opal looks over it for patterns, and uses them to see what's coming.
+let activity = store.get("activity", []); // [{t, k, w}]
+let routines = store.get("routines", []);
+function noteActivity(kind, what = "") {
+  activity.push({ t: Date.now(), k: kind, w: String(what).replace(/\s+/g, " ").slice(0, 60) });
+  if (activity.length > 1500) activity = activity.slice(-1200);
+  store.set("activity", activity);
+}
+
+function activitySummary() {
+  const day = (t) => new Date(t).toLocaleDateString("en-GB", { weekday: "short" });
+  const hour = (t) => new Date(t).getHours();
+  const groups = new Map();
+  for (const a of activity.filter((a) => a.k !== "chat")) {
+    const key = `${a.k}${a.w ? `: ${a.w.toLowerCase().slice(0, 40)}` : ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), `${day(a.t)} ${hour(a.t)}h`]);
+  }
+  const lines = [...groups].filter(([, times]) => times.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 40)
+    .map(([key, times]) => `${key} — ${times.length}×: ${times.slice(-14).join(", ")}`);
+  const chatsLog = activity.filter((a) => a.k === "chat").slice(-50).map((a) => `${day(a.t)} ${hour(a.t)}h: ${a.w}`);
+  const first = activity[0] ? Math.round((Date.now() - activity[0].t) / 86400000) : 0;
+  return `Over the last ${first} days.\n\nThings done, with when:\n${lines.join("\n") || "(not much yet)"}\n\nWhat they asked Opal about, recently:\n${chatsLog.join("\n")}`;
+}
+
+async function learnRoutines(force = false) {
+  if (!store.get("learn", true) || !serverBrain() || activity.length < 30) return;
+  if (!force && Date.now() - store.get("routinesAt", 0) < 3 * 86400000) return;
+  store.set("routinesAt", Date.now());
+  try {
+    const out = await askQuietly([{ role: "system", content: "You notice patterns in someone's life from a log of how they use their assistant app, the way Jarvis would know Tony Stark's habits. " +
+      "Note up to 8 genuine patterns: routines and regular times, recurring interests and worries, preferences. Each must be backed by at least 3 entries. " +
+      'Write each as a short plain sentence about them, like "Goes to the gym on Tuesday and Thursday evenings" or "Usually orders a takeaway on Fridays". Reply with ONLY JSON: {"routines": ["..."]}.' },
+      { role: "user", content: activitySummary() }], { helper: true });
+    const found = JSON.parse(out.match(/\{[\s\S]*\}/)?.[0] ?? "{}").routines ?? [];
+    const hidden = store.get("routinesHidden", []);
+    routines = found.filter((r) => typeof r === "string" && r.length < 160 && !hidden.some((h) => sameThing(h, r))).slice(0, 8);
+    store.set("routines", routines);
+    renderRoutines();
+    log(`Learned ${routines.length} routines`);
+  } catch (err) {
+    log(`Couldn't learn routines: ${err.message}`);
+  }
+}
+
+// Once a day, if one of the user's patterns means something worth saying now, Opal says it.
+async function anticipate() {
+  if (!routines.length || !serverBrain() || !store.get("speakUp", true) || busy || document.hidden) return;
+  const key = `anticipate-${dayKey()}`;
+  if (store.get("anticipated", "") === dayKey() || new Date().getHours() < 7) return;
+  store.set("anticipated", dayKey());
+  try {
+    const weather = store.get("greetWeather", null)?.text ?? "";
+    const coming = nextUp().slice(0, 5).map((n) => `${n.title} at ${new Date(n.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+    const out = await askQuietly([{ role: "system", content: `You're Opal, the user's assistant, in the manner of Jarvis. It's ${new Date().toLocaleString("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit" })}. ` +
+      "From their patterns and today, is there one genuinely useful thing to say right now? For example: it's their usual gym day but it's raining, they usually get a takeaway on Fridays and they're near their budget, or they usually call their mum on Sundays. " +
+      "If so, reply with that one short sentence, addressed to them. If not, reply NONE." },
+      { role: "user", content: `Their patterns:\n${routines.map((r) => `- ${r}`).join("\n")}\n\nToday: ${[weather, ...coming].filter(Boolean).join("; ") || "nothing in particular"}` +
+        `${store.get("budget", 0) ? `\nSpent ${money(total(monthSpends()))} of ${money(store.get("budget", 0))} this month.` : ""}` }], { helper: true });
+    const said = out.replace(/^"|"$/g, "").trim();
+    if (said && !/^none\b/i.test(said) && said.length < 260) sayUp(key, said);
+  } catch (err) {
+    log(`Anticipation: ${err.message}`);
+  }
+}
+
+function renderRoutines() {
+  const ul = $("routines");
+  if (!ul) return;
+  ul.replaceChildren();
+  for (const r of routines) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button aria-label="Forget">✕</button>`;
+    li.querySelector("span").textContent = r;
+    li.querySelector("button").onclick = () => {
+      routines = routines.filter((x) => x !== r);
+      store.set("routines", routines);
+      store.set("routinesHidden", [...store.get("routinesHidden", []), r].slice(-40));
+      renderRoutines();
+    };
+    ul.append(li);
+  }
+  $("routines-empty").hidden = routines.length > 0;
+}
+
+// Called a little after the app opens.
+function jarvisTick() {
+  noteActivity("open");
+  learnRoutines();
+  setTimeout(anticipate, 20000);
+  haRefresh().catch(() => {});
+}
+
+// What Opal can do with the user's links, and what she's learned, for the system prompt.
+function jarvisContext() {
+  let text = "";
+  if (routines.length) text += `\n\nPatterns you've noticed in the user's life (use them to anticipate what they need; mention one only when it genuinely helps): ${routines.join("; ")}.`;
+  const tools = [];
+  if (serverBrain()) tools.push("[[mission: the goal, in a sentence]] for a bigger job worth doing properly in the background: researching a purchase, comparing deals, planning a trip or a weekend. You report back when it's done" +
+    (mainframeOn() ? ", even if they close the app." : ", while the app is open."));
+  if (spotifyOn()) tools.push("[[music: play | song, artist, album or playlist]], [[music: pause]], [[music: resume]], [[music: next]], [[music: previous]], [[music: volume | 0 to 100]] and [[music: now]] to control their Spotify.");
+  if (haOn() && haStates) tools.push(`[[ha: domain.service | entity_id | optional JSON]] to control their Home Assistant, for example [[ha: light.turn_off | light.kitchen]] or [[ha: climate.set_temperature | climate.hall | {"temperature": 20}]], and [[ha: state | entity_id]] to check one. Their devices right now:\n${haContext()}`);
+  if (googleOn()) tools.push("[[email: check | a Gmail search, such as is:unread newer_than:1d]] to read their inbox, and [[email: draft | to | subject | body]] to save a draft for them to send (you can't send it yourself). " +
+    "[[agenda: show | number of days]] for their Google Calendar, and [[agenda: add | title | YYYY-MM-DD HH:MM | duration | place]] to put something straight in it.");
+  if (tools.length) text += `\n\nMore tools, used the same way:\n${tools.join("\n")}`;
+  return text;
+}
+
+// ---------- Talking straight to Groq ----------
+function groqServer() {
+  const server = serverBrain();
+  return server && /groq\.com/.test(server.url) && server.key ? server : null;
+}
+async function groqDirect(model, messages, maxTokens = 900) {
+  const server = groqServer();
+  const res = await fetch(`${server.url}/v1/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.key}` },
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens }) });
+  if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  return visible((await res.json()).choices?.[0]?.message?.content ?? "").trim();
+}
+
+// ---------- Opal's Groq voice ----------
+// Natural voices from Groq, made in the cloud a sentence at a time, so she starts talking almost at once.
+const GROQ_VOICE_MODEL = "canopylabs/orpheus-v1-english";
+const GROQ_VOICES = [["daniel", "Daniel · warm, low"], ["troy", "Troy · clear"], ["austin", "Austin · relaxed"],
+  ["hannah", "Hannah · bright"], ["diana", "Diana · calm"], ["autumn", "Autumn · soft"]];
+
+async function groqSpeech(text, voice) {
+  const server = groqServer();
+  const res = await fetch(`${server.url}/v1/audio/speech`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.key}` },
+    body: JSON.stringify({ model: store.get("groqVoiceModel", "") || GROQ_VOICE_MODEL, voice, input: text, response_format: "wav" }) });
+  if (!res.ok) {
+    const why = (await res.text()).slice(0, 200);
+    // A settings problem (terms not accepted, unknown voice) won't fix itself, so rest the voice for a while.
+    if (res.status >= 400 && res.status < 500) { store.set("groqVoiceFailed", Date.now()); store.set("groqVoiceWhy", `${res.status}: ${why}`); }
+    throw new Error(`Groq voice replied ${res.status}: ${why}`);
+  }
+  return res.arrayBuffer();
+}
+
+function playBuffer(data) {
+  return new Promise(async (resolve) => {
+    try {
+      unlockAudio();
+      if (audio?.state !== "running") await Promise.race([audio?.resume(), sleep(800)]);
+      const buffer = await audio.decodeAudioData(data);
+      const src = audio.createBufferSource();
+      src.buffer = buffer;
+      src.connect(audio.destination);
+      src.onended = resolve;
+      speakSource = src;
+      src.start();
+      setTimeout(resolve, buffer.duration * 1000 + 600);
+    } catch (err) {
+      log(`Couldn't play speech: ${err.message}`);
+      resolve();
+    }
+  });
+}
+
+// Speech, a sentence at a time, as the words come. Short pieces first so she starts quickly.
+const speakable = (text) => text
+  .replace(/```[\s\S]*?(```|$)/g, " I've put the code in the chat. ")
+  .replace(/\bSources?:[\s\S]*$/i, "")
+  .replace(/\[([^\]]+)\]\([^)]*\)?/g, "$1")
+  .replace(/https?:\/\/\S+/g, "")
+  .replace(/[*`#_>]/g, "");
+function speechPieces(text) {
+  const sentences = text.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) ?? [text];
+  const pieces = [];
+  for (let s of sentences.map((x) => x.trim()).filter(Boolean)) {
+    // Groq's voices take up to 200 characters at a time: split long sentences at commas.
+    while (s.length > 190) {
+      const cut = Math.max(s.lastIndexOf(", ", 190), s.lastIndexOf(" ", 190));
+      pieces.push(s.slice(0, cut + 1).trim());
+      s = s.slice(cut + 1).trim();
+    }
+    if (pieces.length > 1 && pieces.at(-1).length + s.length < 120) pieces[pieces.length - 1] += ` ${s}`;
+    else pieces.push(s);
+  }
+  return pieces;
+}
+
+function makeSpeaker() {
+  const token = ++speakToken;
+  const picked = store.get("voiceName", "");
+  const groqVoice = picked.startsWith("groq:") && groqServer() && store.get("groqVoiceFailed", 0) < Date.now() - 3600000 ? picked.slice(5) : "";
+  const neural = picked.startsWith("kokoro:") && store.get("neuralOn", false);
+  const items = [];
+  let finished = false, running = false, held = "", resolveDone;
+  const sp = { alive: () => token === speakToken, done: new Promise((r) => (resolveDone = r)) };
+  sp.push = (text) => {
+    if (!text.trim()) return;
+    // The on-phone neural voice speaks a whole answer at once.
+    if (neural) return void (held += ` ${text}`);
+    for (const piece of speechPieces(text)) items.push({ text: piece, audio: groqVoice ? groqSpeech(piece, groqVoice).catch((err) => (log(err.message), null)) : null });
+    if (!running) run();
+  };
+  sp.finish = () => {
+    finished = true;
+    if (neural) return held.trim() ? say(held.trim(), () => resolveDone()) : resolveDone();
+    if (!running) run();
+  };
+  async function run() {
+    running = true;
+    while (items.length && sp.alive()) {
+      const item = items.shift();
+      const data = item.audio && (await item.audio);
+      if (!sp.alive()) break;
+      if (data) await playBuffer(data);
+      else await new Promise((r) => saySystem(item.text, r));
+    }
+    running = false;
+    if (!sp.alive() || (finished && !items.length)) resolveDone();
+  }
+  return sp;
+}
+
+function sayGroq(plain, voice, then) {
+  const sp = makeSpeaker();
+  sp.push(plain);
+  sp.finish();
+  sp.done.then(() => { if (sp.alive()) then(); });
+}
+
+// Feeds a streaming answer to a speaker: each complete sentence is spoken as soon as it's written.
+function speechFeed(sp) {
+  let step = -1, said = "";
+  const complete = (plain) => { const m = plain.match(/^[\s\S]*[.!?…]["')\]]*\s/); return m ? m[0] : ""; };
+  return {
+    feed(n, text) {
+      if (n !== step) { step = n; said = ""; }
+      const ready = complete(speakable(text));
+      if (ready.length > said.length && ready.startsWith(said)) { sp.push(ready.slice(said.length)); said = ready; }
+    },
+    finish(answer) {
+      const all = speakable(answer).trim();
+      sp.push(all.startsWith(said.trim()) ? all.slice(said.trim().length) : said ? "" : all);
+      sp.finish();
+    },
+  };
+}
+let onStream = null;
+
+// ---------- Live conversation ----------
+// Voice mode that hears you through Groq's Whisper, starts speaking at the first sentence, and stops
+// the moment you talk over her. The microphone stays open for the whole conversation.
+let live = null;
+const liveOn = () => store.get("liveVoice", false) && !!groqServer() && !!navigator.mediaDevices?.getUserMedia && "MediaRecorder" in window;
+
+async function openLiveVoice(firstWords = "") {
+  stopAmbient();
+  voiceOn = true;
+  requestAnimationFrame(voiceLoop);
+  $("voice-input").value = "";
+  $("voice-heard").textContent = "";
+  hudTick();
+  show("voice");
+  noteActivity("voice");
+  unlockAudio();
+  voiceState("thinking", "Waking up…");
+  let stream;
+  try {
+    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (err) {
+    log(`Live voice: ${err.message}`);
+    voiceState("idle", "Opal can't hear you");
+    $("voice-heard").textContent = "Your iPhone isn't letting IMPERIAL use the microphone. Allow it in Settings › Safari › Microphone (or for IMPERIAL), then try again. You can type below meanwhile.";
+    return;
+  }
+  if (!voiceOn) return stream.getTracks().forEach((t) => t.stop());
+  const analyser = audio.createAnalyser();
+  analyser.fftSize = 1024;
+  audio.createMediaStreamSource(stream).connect(analyser);
+  live = { stream, analyser, buf: new Float32Array(analyser.fftSize), floor: 0.008, state: "idle", talk: 0, quiet: 0, barge: 0, heard: false,
+    rec: null, chunks: [], recAt: 0, lastVoice: Date.now(), speaker: null };
+  live.timer = setInterval(liveTick, 50);
+  if (typeof firstWords === "string" && firstWords) return liveRespond(firstWords);
+  liveSay(typeof firstWords === "string" && ambientWoke ? "Yes?" : ["At your service.", "I'm listening.", "Go ahead.", "Ready when you are."][Math.floor(Math.random() * 4)]);
+}
+
+async function liveSay(text) {
+  const sp = makeSpeaker();
+  live.speaker = sp;
+  live.state = "speaking";
+  live.barge = 0;
+  voiceState("speaking", "Speaking… talk to interrupt");
+  sp.push(text);
+  sp.finish();
+  await sp.done;
+  if (live?.speaker === sp) { live.speaker = null; liveListen(); }
+}
+
+function liveListen() {
+  if (!live) return;
+  live.state = "listening";
+  live.talk = live.quiet = 0;
+  live.heard = false;
+  voiceState("listening", "Listening…");
+  liveRecord();
+}
+
+function liveRecord() {
+  try { if (live.rec?.state === "recording") { live.rec.onstop = null; live.rec.stop(); } } catch {}
+  const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported?.(t)) ?? "";
+  const rec = new MediaRecorder(live.stream, type ? { mimeType: type } : {});
+  live.chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) live?.chunks.push(e.data); };
+  rec.start();
+  live.rec = rec;
+  live.recAt = Date.now();
+}
+
+function liveTick() {
+  if (!live) return;
+  live.analyser.getFloatTimeDomainData(live.buf);
+  let sum = 0;
+  for (const v of live.buf) sum += v * v;
+  const level = Math.sqrt(sum / live.buf.length);
+  const threshold = Math.max(0.012, live.floor * 3) * (live.state === "speaking" ? 2.4 : 1);
+  const loud = level > threshold;
+  if (!loud && live.state === "listening") live.floor = live.floor * 0.97 + level * 0.03;
+  if (live.state === "listening") {
+    if (loud) {
+      live.talk += 50;
+      live.quiet = 0;
+      live.lastVoice = Date.now();
+      if (live.talk >= 160) live.heard = true;
+      voicePulse(Math.min(1, 0.3 + level / threshold / 4));
+    } else if (live.heard) live.quiet += 50;
+    else live.talk = Math.max(0, live.talk - 25);
+    if (live.heard && live.quiet >= 750) return liveHeard();
+    // Nothing said for a while: start a fresh recording, so the next one stays short.
+    if (!live.heard && Date.now() - live.recAt > 12000) liveRecord();
+    // Ten quiet minutes: stop listening, to save battery.
+    if (Date.now() - live.lastVoice > 10 * 60000) { live.state = "idle"; try { live.rec?.stop(); } catch {} voiceState("idle", "Tap the ring to talk"); }
+  } else if (live.state === "speaking" && store.get("bargeIn", true)) {
+    live.barge = loud ? live.barge + 50 : Math.max(0, live.barge - 50);
+    if (live.barge >= 300) liveInterrupt();
+  }
+}
+
+function liveHeard() {
+  const rec = live.rec;
+  live.state = "hearing";
+  voiceState("thinking", "Thinking…");
+  rec.onstop = async () => {
+    if (!live) return;
+    const blob = new Blob(live.chunks, { type: rec.mimeType || "audio/mp4" });
+    let text = "";
+    try {
+      text = await transcribe(blob);
+    } catch (err) {
+      log(`Live voice: ${err.message}`);
+      $("voice-heard").textContent = `I couldn't make that out (${plainError(err.message)}).`;
+    }
+    if (!live) return;
+    // Whisper sometimes "hears" these in background noise.
+    if (!text || /^(thank you\.?|thanks for watching[.!]?|you\.?|bye\.?|\.+|subtitles by .*)$/i.test(text)) return liveListen();
+    liveRespond(text);
+  };
+  try { rec.stop(); } catch { liveListen(); }
+}
+
+async function transcribe(blob) {
+  const server = groqServer();
+  const form = new FormData();
+  form.append("file", blob, `speech.${/mp4|aac|m4a/.test(blob.type) ? "mp4" : /ogg/.test(blob.type) ? "ogg" : "webm"}`);
+  form.append("model", "whisper-large-v3-turbo");
+  form.append("response_format", "json");
+  form.append("temperature", "0");
+  form.append("language", (navigator.language || "en").slice(0, 2));
+  const res = await fetch(`${server.url}/v1/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${server.key}` }, body: form });
+  if (!res.ok) throw new Error(`Whisper replied ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  return ((await res.json()).text ?? "").trim();
+}
+
+async function liveRespond(text) {
+  if (!live) return;
+  $("voice-heard").textContent = text;
+  live.state = "thinking";
+  voiceState("thinking", "Thinking…");
+  while (busy) await sleep(100);
+  const sp = makeSpeaker();
+  live.speaker = sp;
+  const feed = speechFeed(sp);
+  onStream = (step, t) => {
+    if (live?.speaker !== sp) return;
+    if (live.state === "thinking") { live.state = "speaking"; live.barge = 0; voiceState("speaking", "Speaking… talk to interrupt"); }
+    feed.feed(step, t);
+  };
+  const answer = await send(text);
+  onStream = null;
+  if (!live || live.speaker !== sp) return;
+  if (!answer) { live.speaker = null; return liveListen(); }
+  if (live.state === "thinking") { live.state = "speaking"; live.barge = 0; voiceState("speaking", "Speaking… talk to interrupt"); }
+  $("voice-heard").textContent = "";
+  feed.finish(answer);
+  await sp.done;
+  if (live?.speaker === sp) { live.speaker = null; liveListen(); }
+}
+
+// Talking over her, or tapping the ring: she stops and listens.
+function liveInterrupt() {
+  if (!live) return;
+  if (live.state === "listening") return live.heard ? liveHeard() : undefined;
+  if (live.state === "hearing") return;
+  haptic();
+  quiet();
+  live.speaker = null;
+  onStream = null;
+  if (busy) try { controller?.abort(); engine?.interruptGenerate(); } catch {}
+  liveListen();
+}
+
+function liveStop() {
+  if (!live) return;
+  const l = live;
+  live = null;
+  onStream = null;
+  clearInterval(l.timer);
+  try { l.rec?.stop(); } catch {}
+  l.stream.getTracks().forEach((t) => t.stop());
+  try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch {}
+}
+
+// ---------- Spotify ----------
+// Linked with the user's own free Spotify developer app; playback control needs Spotify Premium.
+const appHome = () => location.origin + location.pathname.replace(/index\.html$/, "");
+const spotifyOn = () => !!store.get("spotify", null)?.refresh;
+
+async function linkSpotify() {
+  const id = $("spotify-id").value.trim();
+  if (!id) return ($("links-note").textContent = "Paste your Spotify app's Client ID first.");
+  store.set("spotifyId", id);
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  store.set("spotifyVerifier", verifier);
+  location.href = `https://accounts.spotify.com/authorize?${new URLSearchParams({ client_id: id, response_type: "code", redirect_uri: appHome(), state: "spotify",
+    code_challenge_method: "S256", code_challenge: challenge, scope: "user-read-playback-state user-modify-playback-state user-read-currently-playing" })}`;
+}
+
+async function spotifyLinked(code) {
+  try {
+    const res = await fetch("https://accounts.spotify.com/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: appHome(), client_id: store.get("spotifyId", ""), code_verifier: store.get("spotifyVerifier", "") }) });
+    const got = await res.json();
+    if (!got.refresh_token) throw new Error(got.error_description ?? got.error ?? `Spotify replied ${res.status}`);
+    store.set("spotify", { access: got.access_token, refresh: got.refresh_token, exp: Date.now() + (got.expires_in - 60) * 1000 });
+    setTimeout(() => sayUp("spotify-linked", "Spotify's linked. Ask me to play anything."), 1500);
+  } catch (err) {
+    alert(`Spotify didn't link: ${err.message}`);
+  }
+  renderLinks();
+}
+
+async function spotifyToken() {
+  const s = store.get("spotify", null);
+  if (s.exp > Date.now()) return s.access;
+  const res = await fetch("https://accounts.spotify.com/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: s.refresh, client_id: store.get("spotifyId", "") }) });
+  const got = await res.json();
+  if (!got.access_token) {
+    if (got.error === "invalid_grant") { store.set("spotify", null); renderLinks(); }
+    throw new Error(`Spotify sign-in failed: ${got.error_description ?? got.error}`);
+  }
+  store.set("spotify", { access: got.access_token, refresh: got.refresh_token ?? s.refresh, exp: Date.now() + (got.expires_in - 60) * 1000 });
+  return got.access_token;
+}
+
+async function spotify(path, method = "GET", body) {
+  return fetch(`https://api.spotify.com/v1${path}`, { method, headers: { Authorization: `Bearer ${await spotifyToken()}`, "Content-Type": "application/json" },
+    ...(body && { body: JSON.stringify(body) }) });
+}
+
+async function musicTool(arg) {
+  if (!spotifyOn()) return "Spotify isn't linked yet. They can link it in Settings › Links.";
+  const [first, ...rest] = arg.split("|").map((x) => x.trim());
+  let cmd = first.toLowerCase(), what = rest.join(" ");
+  const inline = first.match(/^(play|volume)\s+(.+)$/i);
+  if (inline) { cmd = inline[1].toLowerCase(); what = what || inline[2]; }
+  noteActivity("music", `${cmd} ${what}`);
+  const fail = async (res) => res.status === 403 ? "Spotify says no: controlling playback needs Spotify Premium."
+    : `Spotify replied ${res.status}: ${(await res.text()).slice(0, 120)}`;
+  // Spotify plays on whichever device was last awake. If none is, wake the first one it knows.
+  const onDevice = async (path, method, body) => {
+    let res = await spotify(path, method, body);
+    if (res.status !== 404) return res;
+    const devices = (await (await spotify("/me/player/devices")).json()).devices ?? [];
+    if (!devices.length) return null;
+    return spotify(`${path}${path.includes("?") ? "&" : "?"}device_id=${devices[0].id}`, method, body);
+  };
+  try {
+    if (cmd === "now") {
+      const res = await spotify("/me/player/currently-playing");
+      if (res.status === 204) return "Nothing's playing on Spotify.";
+      const now = await res.json();
+      return now.item ? `${now.is_playing ? "Playing" : "Paused on"} ${now.item.name} by ${now.item.artists?.map((a) => a.name).join(", ")}.` : "Nothing's playing on Spotify.";
+    }
+    const simple = { pause: ["/me/player/pause", "PUT"], stop: ["/me/player/pause", "PUT"], resume: ["/me/player/play", "PUT"], next: ["/me/player/next", "POST"],
+      skip: ["/me/player/next", "POST"], previous: ["/me/player/previous", "POST"], back: ["/me/player/previous", "POST"] }[cmd];
+    if (cmd === "volume") {
+      const n = Math.max(0, Math.min(100, Number(what.match(/\d+/)?.[0] ?? 50)));
+      const res = await onDevice(`/me/player/volume?volume_percent=${n}`, "PUT");
+      return !res ? NO_DEVICE : res.ok ? `Volume set to ${n}%. Confirm in a few words.` : await fail(res);
+    }
+    if (simple || (cmd === "play" && !what)) {
+      const [path, method] = simple ?? ["/me/player/play", "PUT"];
+      const res = await onDevice(path, method);
+      return !res ? NO_DEVICE : res.ok ? "Done. Confirm in a few words." : await fail(res);
+    }
+    if (cmd !== "play") return "Use [[music: play | what]], pause, resume, next, previous, volume or now.";
+    const type = /\bplaylist\b/i.test(what) ? "playlist" : /\balbum\b/i.test(what) ? "album" : "track,artist";
+    const q = what.replace(/\b(the\s+)?(playlist|album|by|some|music|songs?)\b/gi, " ").replace(/\s+/g, " ").trim();
+    const found = await (await spotify(`/search?type=${type}&limit=3&q=${encodeURIComponent(q)}`)).json();
+    const artist = found.artists?.items?.find((a) => a && sameThing(a.name, q) && a.name.length >= q.length - 3);
+    const pick = artist ?? found.playlists?.items?.find(Boolean) ?? found.albums?.items?.find(Boolean) ?? found.tracks?.items?.find(Boolean);
+    if (!pick) return `Spotify found nothing for "${what}".`;
+    const body = pick.type === "track" ? { uris: [pick.uri] } : { context_uri: pick.uri };
+    const res = await onDevice("/me/player/play", "PUT", body);
+    if (!res) return NO_DEVICE;
+    if (!res.ok) return await fail(res);
+    const by = pick.artists?.map((a) => a.name).join(", ") || pick.owner?.display_name || "";
+    return `Now playing ${pick.type === "artist" ? `music by ${pick.name}` : `${pick.name}${by ? ` by ${by}` : ""}`}. Confirm in a few words, like Jarvis.`;
+  } catch (err) {
+    return `The music tool failed: ${err.message}`;
+  }
+}
+const NO_DEVICE = "No Spotify device is awake. Tell them to open Spotify for a second (on the phone or a speaker), then ask again.";
+
+// ---------- Home Assistant ----------
+// Real control and real readings: Opal sees what's on, what's locked and how warm it is, not just scenes.
+const haConf = () => ({ url: store.get("haUrl", "").trim().replace(/\/+$/, ""), token: store.get("haToken", "").trim() });
+const haOn = () => !!(haConf().url && haConf().token);
+let haStates = null, haAt = 0;
+async function ha(path, init = {}) {
+  const { url, token } = haConf();
+  const res = await fetch(`${url}/api${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } });
+  if (!res.ok) throw new Error(`Home Assistant replied ${res.status}`);
+  return res.json();
+}
+async function haRefresh(force = false) {
+  if (!haOn() || (!force && Date.now() - haAt < 120000)) return;
+  haStates = await ha("/states");
+  haAt = Date.now();
+}
+const HA_CONTROLS = ["light", "switch", "lock", "climate", "cover", "fan", "media_player", "scene", "script", "vacuum", "alarm_control_panel"];
+function haContext() {
+  const lines = [];
+  for (const e of haStates ?? []) {
+    const [domain] = e.entity_id.split(".");
+    const name = e.attributes?.friendly_name ?? e.entity_id;
+    const a = e.attributes ?? {};
+    if (HA_CONTROLS.includes(domain)) {
+      const extra = domain === "climate" ? ` (now ${a.current_temperature ?? "?"}°, set to ${a.temperature ?? "?"}°)` : domain === "light" && a.brightness ? ` (${Math.round(a.brightness / 2.55)}%)` : "";
+      lines.push(`- ${name} [${e.entity_id}]: ${domain === "scene" || domain === "script" ? "run with turn_on" : e.state}${extra}`);
+    } else if ((domain === "sensor" && ["temperature", "humidity"].includes(a.device_class)) || (domain === "binary_sensor" && ["door", "window", "garage_door"].includes(a.device_class))) {
+      lines.push(`- ${name} [${e.entity_id}]: ${domain === "binary_sensor" ? (e.state === "on" ? "open" : "closed") : `${e.state}${a.unit_of_measurement ?? ""}`}`);
+    }
+  }
+  return lines.slice(0, 80).join("\n");
+}
+async function haTool(arg) {
+  if (!haOn()) return "Home Assistant isn't linked. They can link it in Settings › Links.";
+  const [service = "", entity = "", data = ""] = arg.split("|").map((x) => x.trim());
+  try {
+    if (/^state$/i.test(service)) {
+      const st = await ha(`/states/${entity}`);
+      return `${st.attributes?.friendly_name ?? entity}: ${st.state}. Details: ${JSON.stringify(st.attributes).slice(0, 400)}`;
+    }
+    const [domain, act] = service.split(".");
+    if (!act || !entity) return "Use [[ha: domain.service | entity_id]], for example [[ha: light.turn_on | light.lounge]].";
+    let extra = {};
+    if (data) try { extra = JSON.parse(data); } catch { return 'The last part must be JSON, like {"temperature": 20}.'; }
+    await ha(`/services/${domain}/${act}`, { method: "POST", body: JSON.stringify({ entity_id: entity, ...extra }) });
+    haAt = 0;
+    noteActivity("home", `${service} ${entity}`);
+    return `Done: ${service} on ${entity}. Confirm in a few words, like Jarvis.`;
+  } catch (err) {
+    return `Home Assistant didn't do it: ${err.message}. If it's a network error, their Home Assistant may need https and this app's address in cors_allowed_origins.`;
+  }
+}
+
+// ---------- Email and calendar (Google, through the mainframe) ----------
+const googleOn = () => pushOn() && store.get("googleLinked", false);
+async function googleApi(req) {
+  const res = await fetch(`${pushUrl()}/google/api`, { method: "POST", body: JSON.stringify({ token: store.get("pushToken", ""), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, ...req }) });
+  const got = await res.json().catch(() => ({ error: `the worker replied ${res.status}` }));
+  if (!res.ok) {
+    if (/isn't linked/.test(got.error ?? "")) { store.set("googleLinked", false); renderLinks(); }
+    throw new Error(got.error ?? `the worker replied ${res.status}`);
+  }
+  return got;
+}
+async function emailTool(arg) {
+  if (!googleOn()) return "Email isn't linked. They can link Google in Settings › Links.";
+  const [cmd, ...rest] = arg.split("|").map((x) => x.trim());
+  try {
+    if (/^draft$/i.test(cmd)) {
+      const [to, subject, ...body] = rest;
+      if (!to || !subject) return "Use [[email: draft | to | subject | body]].";
+      await googleApi({ op: "draft", to, subject, body: body.join(" | ") });
+      return `Saved as a draft to ${to} in Gmail, ready for them to check and send. Say so in one line.`;
+    }
+    const got = await googleApi({ op: "mail", q: rest[0] || (/^(check|show|read|unread)$/i.test(cmd) ? "" : cmd) || "is:unread newer_than:2d", max: 8 });
+    if (!got.messages.length) return "No emails match that.";
+    return `Emails (newest first):\n${got.messages.map((m) => `- From ${m.from}: "${m.subject}" (${m.date.replace(/:\d\d [+-]\d{4}.*$/, "")}). ${m.snippet}`).join("\n")}\n\nSummarise what matters; don't read them all out.`;
+  } catch (err) {
+    return `The email tool failed: ${err.message}`;
+  }
+}
+async function agendaTool(arg) {
+  if (!googleOn()) return "Google Calendar isn't linked. They can link Google in Settings › Links.";
+  const [cmd, ...rest] = arg.split("|").map((x) => x.trim());
+  try {
+    if (/^add$/i.test(cmd)) {
+      const ev = parseEvent(rest.join(" | "));
+      await googleApi({ op: "add", title: ev.title, place: ev.place, start: ev.start, end: new Date(Date.parse(ev.start) + ev.minutes * 60000).toISOString() });
+      noteActivity("agenda", ev.title);
+      return `Added "${ev.title}" to their Google Calendar for ${eventWhen(ev)}. Confirm in one line.`;
+    }
+    const days = Math.min(14, Number((rest[0] || cmd).match(/\d+/)?.[0] ?? 1));
+    const got = await googleApi({ op: "agenda", days });
+    return got.events.length ? `Their Google Calendar, next ${days} day${days > 1 ? "s" : ""}:\n${got.events.map((e) => `- ${e.title}, ${e.when}${e.place ? `, at ${e.place}` : ""}`).join("\n")}`
+      : `Nothing in their Google Calendar for the next ${days} day${days > 1 ? "s" : ""}.`;
+  } catch (err) {
+    return `The calendar tool failed: ${err.message}`;
+  }
+}
+
+// ---------- Settings: the mainframe, Hey Siri and links ----------
+function renderLinks() {
+  if (!$("links-card")) return;
+  $("mainframe-on").checked = store.get("mainframe", false);
+  $("brief-at").value = store.get("briefAt", "07:30");
+  $("wrap-at").value = store.get("wrapAt", "21:00");
+  $("mainframe-note").textContent = !pushOn() ? "Turn notifications on above first." : !groqServer() ? "This needs your Groq key in Settings › Server brain."
+    : mainframeOn() ? "Running. Your briefing and wrap-up come as notifications." : "";
+  $("siri-url").textContent = pushOn() ? `${pushUrl()}/ask?token=${store.get("pushToken", "")}` : "Turn notifications on first, and the address appears here.";
+  $("spotify-id").value = store.get("spotifyId", "");
+  $("spotify-redirect").textContent = appHome();
+  $("spotify-state").textContent = spotifyOn() ? "Linked" : "";
+  $("spotify-link").textContent = spotifyOn() ? "Link again" : "Link Spotify";
+  $("ha-url").value = store.get("haUrl", "");
+  $("ha-token").value = store.get("haToken", "");
+  $("ha-origin").textContent = location.origin;
+  $("google-state").textContent = googleOn() ? "Linked" : "";
+  $("google-link").textContent = googleOn() ? "Link again" : "Link Google";
+  $("google-redirect").textContent = pushOn() ? `${pushUrl()}/google/callback` : "your worker's address followed by /google/callback";
+  $("live-voice").checked = store.get("liveVoice", false);
+  $("barge-in").checked = store.get("bargeIn", true);
+  $("learn-on").checked = store.get("learn", true);
+  const why = store.get("groqVoiceFailed", 0) > Date.now() - 3600000 && store.get("groqVoiceWhy", "");
+  $("groq-voice-note").textContent = why ? `The Groq voice isn't working: ${why}. If it mentions terms, accept them for the voice model in the Groq console.` : "";
+  renderRoutines();
+}
+
 // ---------- Helpers ----------
 function longPress(el, fn) {
   let t, x0 = 0, y0 = 0;
@@ -5161,7 +6000,10 @@ function fillVoices() {
   const system = document.createElement("optgroup");
   system.label = "iPhone voices";
   system.append(...voices.map((v) => new Option(`${v.name} · ${v.lang}`, v.name, false, v.name === picked)));
-  $("voice-pick").replaceChildren(new Option("Automatic (best iPhone voice)", ""), ...(store.get("neuralOn", false) ? [neural] : []), system);
+  const cloud = document.createElement("optgroup");
+  cloud.label = "Groq voices (natural, fast, need your Groq key)";
+  cloud.append(...GROQ_VOICES.map(([id, name]) => new Option(name, `groq:${id}`, false, `groq:${id}` === picked)));
+  $("voice-pick").replaceChildren(new Option("Automatic (best iPhone voice)", ""), ...(groqServer() ? [cloud] : []), ...(store.get("neuralOn", false) ? [neural] : []), system);
 }
 fillVoices();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
@@ -5198,6 +6040,42 @@ $("restore-btn").onclick = () => $("restore-input").click();
 $("restore-input").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) restore(f); };
 $("debrief-on").onchange = (e) => store.set("debrief", e.target.checked);
 $("recap-on").onchange = (e) => store.set("recap", e.target.checked);
+// Mainframe, Hey Siri, links, routines and live voice.
+$("mainframe-on").onchange = (e) => { store.set("mainframe", e.target.checked); renderLinks(); syncSoon(); };
+$("brief-at").onchange = (e) => { store.set("briefAt", e.target.value || "07:30"); syncSoon(); };
+$("wrap-at").onchange = (e) => { store.set("wrapAt", e.target.value || "21:00"); syncSoon(); };
+$("copy-siri").onclick = (e) => { navigator.clipboard?.writeText($("siri-url").textContent); e.target.textContent = "Copied"; };
+$("spotify-link").onclick = linkSpotify;
+$("ha-url").onchange = (e) => { store.set("haUrl", e.target.value.trim()); haAt = 0; };
+$("ha-token").onchange = (e) => { store.set("haToken", e.target.value.trim()); haAt = 0; };
+$("ha-test").onclick = async () => {
+  store.set("haUrl", $("ha-url").value.trim());
+  store.set("haToken", $("ha-token").value.trim());
+  $("links-note").textContent = "Checking Home Assistant…";
+  try {
+    await haRefresh(true);
+    const controls = haStates.filter((e) => HA_CONTROLS.includes(e.entity_id.split(".")[0])).length;
+    $("links-note").textContent = `Home Assistant is linked: Opal can see ${controls} things she can control.`;
+  } catch (err) {
+    $("links-note").textContent = `Couldn't reach Home Assistant (${err.message}). Check the address, the token, and the cors_allowed_origins step.`;
+  }
+};
+$("google-link").onclick = () => {
+  if (!pushOn()) return ($("links-note").textContent = "Turn notifications on first: your worker keeps Google's keys.");
+  location.href = `${pushUrl()}/google/start?token=${store.get("pushToken", "")}&return=${encodeURIComponent(appHome())}`;
+};
+$("live-voice").onchange = (e) => {
+  store.set("liveVoice", e.target.checked);
+  if (e.target.checked && !groqServer()) $("groq-voice-note").textContent = "Live conversation needs a Groq server brain with your key, in Settings › Server brain.";
+};
+$("barge-in").onchange = (e) => store.set("bargeIn", e.target.checked);
+$("learn-on").onchange = (e) => store.set("learn", e.target.checked);
+$("routines-now").onclick = async (e) => {
+  e.target.textContent = "Looking…";
+  await learnRoutines(true);
+  e.target.textContent = routines.length ? "Look again" : activity.length < 30 ? "Not enough to go on yet" : "Look for patterns now";
+};
+renderLinks();
 $("recap-now").onclick = () => { if (busy) return; startRecap(); };
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
@@ -5230,6 +6108,7 @@ $("cam-mic").onclick = cameraListen;
 $("voice-end").onclick = closeVoice;
 // Tapping the ring always starts a fresh turn: it interrupts Opal, or wakes her from standby.
 $("voice-ring").onclick = () => {
+  if (live) return liveInterrupt();
   if (busy) return;
   quietTurns = 0;
   standbySince = 0;
@@ -5252,6 +6131,7 @@ $("voice-type").onsubmit = (e) => {
   recognizer = null;
   try { old?.abort(); } catch {}
   $("voice-heard").textContent = text;
+  if (live) { quiet(); live.speaker = null; return liveRespond(text); }
   respond(text);
 };
 

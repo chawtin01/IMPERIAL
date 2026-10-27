@@ -22,7 +22,7 @@ You DO have live web access through the search tool. Never say you can't access 
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home|mission|music|ha|email|agenda)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -134,7 +134,7 @@ const WEATHER_CODES = { 0: "clear", 1: "mainly clear", 2: "partly cloudy", 3: "o
 
 // The place finder only matches a town's name, so "Congleton, Cheshire" is searched as "Congleton",
 // and the rest ("Cheshire", "UK") picks the right one when several towns share the name.
-async function findPlace(place) {
+export async function findPlace(place) {
   const find = async (name) => (await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&name=${encodeURIComponent(name)}`)).json()).results ?? [];
   const [town, ...rest] = place.split(/\s*,\s*/);
   const hints = rest.join(" ").toLowerCase().replace(/\b(uk|gb|great britain)\b/g, "united kingdom england scotland wales");
