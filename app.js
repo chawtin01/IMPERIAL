@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.30.1";
-const BUILD = 90;
+const APP_VERSION = "1.30.2";
+const BUILD = 91;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -732,7 +732,9 @@ async function send(text, { hidden = false } = {}) {
       let failure = "";
       // Busy (503) or out of allowance (429): try Gemini's other models, then once more after a pause.
       const tries = [...server.models, server.models[0]];
+      const gone = new Set();
       for (const [i, model] of tries.entries()) {
+        if (gone.has(model)) continue;
         if (i === tries.length - 1) await new Promise((r) => setTimeout(r, 5000));
         try {
           await askServer({ ...server, model }, messages, (t) => { started = true; onText(t); });
@@ -742,7 +744,13 @@ async function send(text, { hidden = false } = {}) {
           if (started || err.name === "AbortError") throw err;
           log(`Long-reading brain ${model} failed: ${err.message}`);
           failure = err.message;
-          if (!/Server replied (429|5\d\d)/.test(err.message)) break;
+          // A retired model: Google names its replacement, so try that next and remember it.
+          const retired = /no longer available|not found|is not supported/i.test(err.message);
+          const instead = retired && err.message.match(/use (gemini-[\w.-]*\w)/i)?.[1];
+          if (retired) gone.add(model);
+          if (instead && !tries.includes(instead)) { tries.splice(i + 1, 0, instead); longModels = [instead, ...(longModels ?? []).filter((x) => x !== model)]; }
+          else if (retired && longModels) longModels = longModels.filter((x) => x !== model);
+          if (!retired && !/Server replied (429|5\d\d)/.test(err.message)) break;
         }
       }
       {
@@ -755,16 +763,23 @@ async function send(text, { hidden = false } = {}) {
     }
     // If the server says the request is too big for its per-minute allowance, send less of the files and chat.
     const askFitted = async (onT) => {
-      try {
-        return await askServer(server, messages, onT);
-      } catch (err) {
-        const m = err.message.match(/Request too large[\s\S]*?\(TPM\): Limit (\d+), Requested (\d+)/);
-        if (!m) throw err;
-        room = Math.max(1000, Math.floor(room * ((Number(m[1]) - serverMaxTokens - 400) / Number(m[2])) * 0.8));
-        log(`Too big for the server's per-minute allowance, retrying with ${room} characters of files`);
-        messages[0].content = systemPrompt(server.model, room, text);
-        messages.splice(1, Math.max(0, messages.length - 7));
-        return await askServer(server, messages, onT);
+      for (let tries = 0; ; tries++) {
+        try {
+          return await askServer(server, messages, onT);
+        } catch (err) {
+          // Groq calls it TPM, or ITPM when only the request counts (the reply has its own allowance then).
+          const m = err.message.match(/Request too large[\s\S]*?\((I?)TPM\): Limit (\d+), Requested (\d+)/);
+          if (!m || tries >= 2) throw err;
+          const fits = (Number(m[2]) - (m[1] ? 0 : serverMaxTokens) - 400) / Number(m[3]);
+          const size = () => messages.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 2000), 0);
+          const target = Math.floor(size() * fits * 0.85);
+          room = Math.max(1000, Math.floor(room * fits * 0.8));
+          log(`Too big for the server's per-minute allowance, retrying with ${room} characters of files`);
+          messages[0].content = systemPrompt(server.model, room, text);
+          messages.splice(1, Math.max(0, messages.length - (tries ? 3 : 7)));
+          // The files may not be what made it too big: trim the rest until it fits.
+          if (size() > target && messages.every((x) => typeof x.content === "string")) fitPhone(messages, target);
+        }
       }
     };
     if (server) {
@@ -1225,11 +1240,11 @@ async function longReaderModels(reader) {
     const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
     const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
     const pick = (re) => ids.filter((id) => re.test(id)).sort((a, b) => version(b) - version(a));
-    longModels = [...pick(/^gemini-[\d.]+-flash$/), ...pick(/^gemini-[\d.]+-flash-lite$/)];
+    longModels = [...pick(/^gemini-[\d.]+-flash$/), ...pick(/^gemini-[\d.]+-flash-lite$/), ...pick(/^gemini-[\d.]+-flash-preview[\w-]*$/)];
   } catch (err) {
     log(`Couldn't list the long-reading models: ${err.message}`);
   }
-  if (!longModels?.length) longModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+  if (!longModels?.length) longModels = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
   return longModels;
 }
 
