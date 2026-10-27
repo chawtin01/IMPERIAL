@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=81">
+  <link rel="stylesheet" href="style.css?v=82">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -382,6 +382,10 @@
         <label class="toggle"><span>Weekly recap<small>On Sundays, a look back at your week with Opal.</small></span><input type="checkbox" id="recap-on"></label>
         <label class="toggle"><span>Speak up<small>While IMPERIAL is open, Opal mentions rain on the way, things starting soon, clashes and news on what she's watching.</small></span><input type="checkbox" id="speak-up-on"></label>
         <label class="toggle"><span>Say it out loud<small>Opal says those out loud as well as showing them.</small></span><input type="checkbox" id="speak-up-aloud"></label>
+        <label class="toggle"><span>Learn my routines<small>Opal notices patterns in your days (the gym on Tuesdays, takeaway on Fridays) and uses them to see what's coming. Only kept on this iPhone, and on your worker if the mainframe is on.</small></span><input type="checkbox" id="learn-on"></label>
+        <ul id="routines" class="ticks"></ul>
+        <p id="routines-empty" class="muted">Nothing noticed yet. It takes a week or two of using IMPERIAL.</p>
+        <button id="routines-now" class="text" type="button">Look for patterns now</button>
         <label class="toggle"><span>Take the liberty<small>Opal prepares for what's coming up without being asked: research before an interview, a packing list before a trip.</small></span><input type="checkbox" id="liberty-on"></label>
         <button id="recap-now" class="text" type="button">Show this week's recap now</button>
       </div>
@@ -432,6 +436,70 @@
           <p class="muted" id="push-arrive-url"></p>
           <div class="steps-buttons"><button id="copy-arrive" class="text" type="button">Copy the address</button></div>
         </details>
+      </div>
+
+      <h3>Opal's mainframe</h3>
+      <div class="card rows">
+        <p class="muted">Let Opal think while IMPERIAL is closed, on your notification worker: a morning briefing and an evening wrap-up as notifications, a warning before rain, missions she finishes in the background, and "Hey Siri, Opal". Your Groq key and a short summary of your day (memories, plans, habits) are sent to your worker. If you set the worker up before version 1.29, copy the worker again and paste it over the old one.</p>
+        <label class="toggle"><span>Mainframe<small id="mainframe-note"></small></span><input type="checkbox" id="mainframe-on"></label>
+        <label class="slider-row"><span>Briefing at</span><input type="time" id="brief-at"></label>
+        <label class="slider-row"><span>Wrap-up at</span><input type="time" id="wrap-at"></label>
+      </div>
+
+      <h3>Hey Siri, Opal</h3>
+      <div class="card">
+        <p class="muted">Talk to Opal through Siri, from the lock screen, CarPlay or your AirPods, with the app closed. She knows your day, keeps the conversation going for a few minutes, and can set reminders, add to lists and start missions. It needs the mainframe on.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>In <strong>Shortcuts</strong>, tap <strong>+</strong> and name the shortcut <strong>Opal</strong>.</li>
+            <li>Add <strong>Dictate Text</strong>.</li>
+            <li>Add <strong>Get Contents of URL</strong> and paste the address below. Tap <strong>Show More</strong>: set Method to <strong>POST</strong>, Request Body to <strong>JSON</strong>, and add a text field called <code>q</code> set to the <strong>Dictated Text</strong>.</li>
+            <li>Add <strong>Speak Text</strong>, speaking the <strong>Contents of URL</strong>.</li>
+            <li>Say "Hey Siri, Opal", then talk. For a back-and-forth, add <strong>Run Shortcut: Opal</strong> at the end, so she listens again.</li>
+          </ol>
+          <p class="muted" id="siri-url"></p>
+          <div class="steps-buttons"><button id="copy-siri" class="text" type="button">Copy the address</button></div>
+        </details>
+      </div>
+
+      <h3>Links</h3>
+      <div class="card rows" id="links-card">
+        <p class="muted">Give Opal real hands: your music, your home and your inbox. Each one uses your own free developer account, so nothing goes through anyone else.</p>
+        <details class="steps">
+          <summary>Spotify <small id="spotify-state" class="linked"></small></summary>
+          <ol>
+            <li>At <strong>developer.spotify.com/dashboard</strong>, sign in and tap <strong>Create app</strong>. Any name works. Tick <strong>Web API</strong>.</li>
+            <li>Add this as the <strong>Redirect URI</strong>: <code id="spotify-redirect"></code></li>
+            <li>Save, open the app's <strong>Settings</strong>, copy the <strong>Client ID</strong>, paste it below and tap <strong>Link Spotify</strong>. Controlling playback needs Spotify Premium.</li>
+          </ol>
+          <input id="spotify-id" placeholder="Spotify Client ID" autocapitalize="off" autocomplete="off">
+          <div class="steps-buttons"><button id="spotify-link" class="pill" type="button">Link Spotify</button></div>
+        </details>
+        <details class="steps">
+          <summary>Home Assistant</summary>
+          <ol>
+            <li>In Home Assistant, open your profile, then <strong>Security › Long-lived access tokens</strong>, and create one called IMPERIAL.</li>
+            <li>Your Home Assistant needs an https address reachable from your phone (Nabu Casa works), and this in <code>configuration.yaml</code>, then a restart:<br><code>http:<br>&nbsp;&nbsp;cors_allowed_origins:<br>&nbsp;&nbsp;&nbsp;&nbsp;- <span id="ha-origin"></span></code></li>
+            <li>Paste the address and token below. Opal sees your lights, locks, heating and sensors, and can control them.</li>
+          </ol>
+          <input id="ha-url" type="url" placeholder="https://your-home.ui.nabu.casa" autocapitalize="off">
+          <input id="ha-token" type="password" placeholder="Long-lived access token" autocapitalize="off" autocomplete="off">
+          <div class="steps-buttons"><button id="ha-test" class="pill" type="button">Check it</button></div>
+        </details>
+        <details class="steps">
+          <summary>Gmail and Google Calendar <small id="google-state" class="linked"></small></summary>
+          <ol>
+            <li>Notifications need to be on (above), because your worker keeps Google's keys, never the app.</li>
+            <li>At <strong>console.cloud.google.com</strong>, create a project. Under <strong>APIs &amp; Services › Library</strong>, enable the <strong>Gmail API</strong> and the <strong>Google Calendar API</strong>.</li>
+            <li>Under <strong>OAuth consent screen</strong>, choose <strong>External</strong>, fill in the app name and your email, then <strong>Publish app</strong> (otherwise Google unlinks it every 7 days).</li>
+            <li>Under <strong>Credentials › Create credentials › OAuth client ID</strong>, choose <strong>Web application</strong>, and add this as an authorised redirect URI: <code id="google-redirect"></code></li>
+            <li>In your Cloudflare worker's <strong>Settings › Variables and Secrets</strong>, add two secrets: <code>GOOGLE_ID</code> (the client ID) and <code>GOOGLE_SECRET</code> (the client secret).</li>
+            <li>Tap <strong>Link Google</strong>. Google warns that the app isn't verified, because it's your own: tap <strong>Advanced</strong>, then continue. Opal can read your email and write drafts (she never sends), and read and add to your calendar.</li>
+          </ol>
+          <div class="steps-buttons"><button id="google-link" class="pill" type="button">Link Google</button></div>
+        </details>
+        <p id="links-note" class="muted"></p>
       </div>
 
       <h3>Alerts on your iPhone</h3>
@@ -497,6 +565,9 @@
         <label class="toggle"><span>Voice<small>Neural voices run on your iPhone and sound most human; the first use downloads about 90 MB. The others are your iPhone's own voices (download better ones in Settings, Accessibility, Spoken Content, Voices).</small></span></label>
         <label class="toggle"><span>Experimental neural voices<small>Human-sounding voices that run on your iPhone. Still being tested: if one can't keep up, Opal uses the iPhone voice.</small></span><input type="checkbox" id="neural-on"></label>
         <select id="voice-pick"></select>
+        <p id="groq-voice-note" class="muted"></p>
+        <label class="toggle"><span>Live conversation<small>In voice mode, Opal hears you through Groq's Whisper and starts answering at her first sentence, like a phone call. Needs your Groq key. The microphone stays on while voice mode is open.</small></span><input type="checkbox" id="live-voice"></label>
+        <label class="toggle"><span>Talk over her<small>In a live conversation, start talking and she stops to listen. Turn off if she cuts herself off on speaker.</small></span><input type="checkbox" id="barge-in"></label>
         <label class="slider-row"><span>Speed</span><input type="range" id="voice-speed" min="0.8" max="1.2" step="0.05"></label>
         <label class="slider-row"><span>Pitch</span><input type="range" id="voice-pitch" min="0.8" max="1.2" step="0.05"></label>
         <button id="voice-try" class="pill" type="button">Hear it</button>
@@ -557,6 +628,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=81"></script>
+  <script type="module" src="app.js?v=82"></script>
 </body>
 </html>

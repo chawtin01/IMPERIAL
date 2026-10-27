@@ -709,3 +709,13 @@ body[data-screen="chat"] .mini-player { bottom: calc(env(safe-area-inset-bottom)
 .speak-up .ring { margin: 0; }
 @keyframes drop-in { from { transform: translateY(-30px); opacity: 0; } }
 #scenes:empty { display: none; }
+
+/* Missions, links */
+.mission-card p { margin: 6px 0 8px; }
+.mission-state { display: flex; align-items: center; gap: 8px; }
+.mission-state .ring { margin: 0; }
+.mission-card .pill { margin-top: 10px; }
+summary .linked { margin-left: 6px; color: var(--opal-bright); font-weight: 600; }
+summary .linked:empty { display: none; }
+#links-card input { margin-top: 8px; }
+#routines:empty { display: none; }
