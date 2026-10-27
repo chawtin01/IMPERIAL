@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.6";
-const BUILD = 88;
+const APP_VERSION = "1.30.0";
+const BUILD = 89;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -892,8 +892,8 @@ async function send(text, { hidden = false } = {}) {
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
         watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running",
-        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:" }[call.name];
-      const shown = ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
+        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:" }[call.name];
+      const shown = call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
       thinkingRow = null;
@@ -927,7 +927,7 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
-      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda"].includes(call.name)) {
+      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda", "countdown"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
@@ -979,6 +979,8 @@ async function send(text, { hidden = false } = {}) {
   // Home controls run once the answer is in, so leaving for Shortcuts doesn't cut her off.
   const scene = extras.find((x) => x.kind === "home");
   if (scene) setTimeout(() => runScene(scene.scene), voiceOn ? 1800 : 500);
+  const countdown = extras.find((x) => x.kind === "countdown");
+  if (countdown && !scene) setTimeout(() => startCountdown(countdown.minutes), voiceOn ? 1800 : 500);
   attachBlocks(bubble, saved);
   addActions(bubble, saved);
   if (!voiceOn) renderNext(bubble, next);
@@ -4184,6 +4186,7 @@ async function runLifeTool(call, extras) {
     case "ha": return await haTool(arg);
     case "email": return await emailTool(arg);
     case "agenda": return await agendaTool(arg);
+    case "countdown": return countdownTool(arg, extras);
   }
   return `Unknown tool ${call.name}`;
 }
@@ -4203,6 +4206,11 @@ function showExtras(bubble, extras) {
       el.className = "pill open-translator";
       el.textContent = `Run ${x.scene} again`;
       el.onclick = () => runScene(x.scene);
+    } else if (x.kind === "countdown") {
+      el = document.createElement("button");
+      el.className = "pill open-translator";
+      el.textContent = `Start the ${countdownLabel(x.minutes)} countdown again`;
+      el.onclick = () => startCountdown(x.minutes);
     } else if (x.kind === "mission") {
       el = missionCard(x.id);
     } else if (x.kind === "translator") {
@@ -5294,6 +5302,7 @@ function jarvisContext() {
   if (haOn() && haStates) tools.push(`[[ha: domain.service | entity_id | optional JSON]] to control their Home Assistant, for example [[ha: light.turn_off | light.kitchen]] or [[ha: climate.set_temperature | climate.hall | {"temperature": 20}]], and [[ha: state | entity_id]] to check one. Their devices right now:\n${haContext()}`);
   if (googleOn()) tools.push("[[email: check | a Gmail search, such as is:unread newer_than:1d]] to read their inbox, and [[email: draft | to | subject | body]] to save a draft for them to send (you can't send it yourself). " +
     "[[agenda: show | number of days]] for their Google Calendar, and [[agenda: add | title | YYYY-MM-DD HH:MM | duration | place]] to put something straight in it.");
+  if (store.get("countdownSetUp", false)) tools.push("[[countdown: minutes | what it's for]] to start a countdown in the user's Dynamic Island (it runs as their Clock timer), for things like \"pasta's on for 12 minutes\", \"I'm leaving in 20\" or \"time my nap\". Use whole minutes, up to 1440.");
   if (tools.length) text += `\n\nMore tools, used the same way:\n${tools.join("\n")}`;
   return text;
 }
@@ -5821,6 +5830,24 @@ async function agendaTool(arg) {
   }
 }
 
+// ---------- Dynamic Island countdown ----------
+// Web apps can't use the Dynamic Island, but the Clock app's timer shows there. The "Opal Countdown"
+// Shortcut starts one for however many minutes Opal sends it.
+const countdownLabel = (m) => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}-minute`;
+function countdownTool(arg, extras) {
+  const [length = "", what = ""] = arg.split("|").map((x) => x.trim());
+  const h = Number(length.match(/(\d+(?:\.\d+)?)\s*h/i)?.[1] ?? 0);
+  const m = Number(length.match(/(\d+)\s*m/i)?.[1] ?? (h ? 0 : length.match(/\d+/)?.[0] ?? 0));
+  const minutes = Math.round(h * 60 + m);
+  if (!minutes || minutes > 1440) return "Give the countdown in minutes, from 1 to 1440, as [[countdown: 12 | pasta]].";
+  extras.push({ kind: "countdown", minutes, what });
+  noteActivity("countdown", `${minutes}m ${what}`);
+  return `Starting a ${countdownLabel(minutes)} countdown${what ? ` for ${what}` : ""} in their Dynamic Island. The app opens Shortcuts for a moment to start it. Confirm in a few words.`;
+}
+function startCountdown(minutes) {
+  location.href = `shortcuts://run-shortcut?name=${encodeURIComponent("Opal Countdown")}&input=text&text=${minutes}`;
+}
+
 // ---------- Settings: the mainframe, Hey Siri and links ----------
 function renderLinks() {
   if (!$("links-card")) return;
@@ -6106,6 +6133,9 @@ $("live-voice").onchange = (e) => {
 };
 $("barge-in").onchange = (e) => store.set("bargeIn", e.target.checked);
 $("learn-on").onchange = (e) => store.set("learn", e.target.checked);
+$("countdown-on").checked = store.get("countdownSetUp", false);
+$("countdown-on").onchange = (e) => store.set("countdownSetUp", e.target.checked);
+$("countdown-test").onclick = () => startCountdown(1);
 $("routines-now").onclick = async (e) => {
   e.target.textContent = "Looking…";
   await learnRoutines(true);

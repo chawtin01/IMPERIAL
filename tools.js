@@ -22,7 +22,7 @@ You DO have live web access through the search tool. Never say you can't access 
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home|mission|music|ha|email|agenda)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home|mission|music|ha|email|agenda|countdown)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
