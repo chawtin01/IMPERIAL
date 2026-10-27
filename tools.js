@@ -165,14 +165,48 @@ async function search(query, server) {
     return await groqSearch(query, server);
   } catch (err) {
     // Out of Groq's daily allowance, or busy: fall back to Google News, which doesn't use any of it.
-    try { return await newsSearch(query); } catch { throw err; }
+    try { return await newsSearch(query); } catch (fallback) { throw new Error(`${err.message.slice(0, 160)}; ${fallback.message}`); }
   }
 }
 
-// Google News search, read through Jina because Google doesn't let web apps fetch it directly.
+// News without Groq: Google News first, then GDELT's news index, then Wikipedia's daily current events.
 async function newsSearch(query) {
+  const failures = [];
+  for (const source of [googleNews, gdeltNews, wikipediaNews]) {
+    try { return await source(query); } catch (err) { failures.push(err.message); }
+  }
+  throw new Error(`no news source answered (${failures.join("; ")})`);
+}
+
+// GDELT indexes news sites worldwide and lets web apps ask it directly.
+async function gdeltNews(query) {
+  const q = query.replace(/\b(latest|news|today|about|headlines?)\b/gi, " ").replace(/\s+/g, " ").trim() || "world";
+  const res = await fetch(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(`${q} sourcelang:english`)}&mode=artlist&maxrecords=8&sort=datedesc&timespan=2d&format=json`, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`GDELT replied ${res.status}`);
+  const articles = (await res.json()).articles ?? [];
+  if (!articles.length) throw new Error("GDELT found nothing");
+  return `News results for "${query}" (GDELT):\n${articles.map((a) => `- ${a.title} (${a.domain}) ${a.url}`).join("\n")}`;
+}
+
+// Wikipedia's Current events page for today or yesterday: general world news, not a topic search.
+async function wikipediaNews(query) {
+  for (const back of [0, 1]) {
+    const d = new Date(Date.now() - back * 86400000);
+    const title = `Portal:Current_events/${d.getFullYear()}_${d.toLocaleString("en-GB", { month: "long" })}_${d.getDate()}`;
+    const res = await fetch(`https://en.wikipedia.org/w/api.php?action=parse&format=json&origin=*&prop=wikitext&page=${encodeURIComponent(title)}`, { signal: AbortSignal.timeout(20000) });
+    const wikitext = (await res.json()).parse?.wikitext?.["*"];
+    if (!wikitext) continue;
+    const text = wikitext.replace(/\{\{[^{}]*\}\}/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/\[https?:\/\/\S+ ([^\]]*)\]/g, "$1")
+      .replace(/'{2,3}/g, "").replace(/<[^>]+>/g, "").replace(/\n{2,}/g, "\n").trim();
+    return `Today's world news (Wikipedia current events, not specific to "${query}"):\n${text.slice(0, 3000)}`;
+  }
+  throw new Error("Wikipedia has no current events page yet");
+}
+
+// Google News search, read through Jina because Google doesn't let web apps fetch it directly.
+async function googleNews(query) {
   const feed = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-GB&gl=GB&ceid=GB:en`;
-  const res = await fetch(`https://r.jina.ai/${feed}`, { headers: { Accept: "text/plain", "X-Return-Format": "html" }, signal: AbortSignal.timeout(30000) });
+  const res = await fetch(`https://r.jina.ai/${feed}`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`news search failed (${res.status})`);
   const raw = await res.text();
   const decode = (t) => t.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();

@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.17.2";
-const BUILD = 61;
+const APP_VERSION = "1.17.3";
+const BUILD = 62;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2428,7 +2428,7 @@ async function runBrief() {
     const data = parts.join("\n\n");
     if (!parts.length) parts.push("Nothing else is set up yet: no town for the weather, no news topics and nothing on my to-do list.");
     const text = parts.length ? await askQuietly([opalSystem(server.model), { role: "user", content:
-      `Write my ${new Date().getHours() < 12 ? "morning" : "daily"} brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
+      `Write my ${new Date().getHours() < 12 ? "morning" : "daily"} brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. **Your day** is only for my to-dos, events and reminders; leave it out if there are none, and keep the weather under **Weather**. If the news couldn't be fetched, say so in one short line. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
     store.set("briefToday", { day: new Date().toDateString(), text, data });
   } catch (err) {
     store.set("briefToday", { day: new Date().toDateString(), text: `*Couldn't put the brief together: ${plainError(err.message)}*`, data: parts.join("\n\n") });
