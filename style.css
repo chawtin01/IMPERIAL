@@ -421,3 +421,6 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 @keyframes boot-scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .boot-ring, .wordmark.boot .word, .boot-line span, .boot-line::after, .msg.fresh { animation: none; } }
 .brief-head > div { flex: 1; }
+#protocols li .copy { align-self: flex-start; padding: 4px 0 0; font-size: 14px; color: var(--opal-bright); }
+.suggest .alert { margin-right: 4px; }
+.card.rows > p.muted { margin: 12px 0 4px; }

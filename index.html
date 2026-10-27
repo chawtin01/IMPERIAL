@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=63">
+  <link rel="stylesheet" href="style.css?v=64">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -230,6 +230,18 @@
       <h3>Protocols</h3>
       <div class="card">
         <p class="muted">Routines Opal runs when you say their name, by text or voice. For example, "Morning protocol": the weather, what I've got on today and three headlines.</p>
+        <details class="steps">
+          <summary>Put a protocol on your home screen</summary>
+          <ol>
+            <li>Tap <strong>Copy for Shortcuts</strong> on the protocol below.</li>
+            <li>In <strong>Shortcuts</strong>, tap <strong>+</strong> and name it after the protocol, for example <strong>Morning protocol</strong>.</li>
+            <li>Add a <strong>Text</strong> action and paste in what you copied.</li>
+            <li>Add <strong>Get Contents of URL</strong> exactly as in the Siri steps further down (same address, POST, the two headers, Request Body set to <strong>File</strong> with the Text).</li>
+            <li>Add <strong>Get Dictionary Value</strong> with the key <code>choices.1.message.content</code>, then <strong>Speak Text</strong> or <strong>Show Result</strong>.</li>
+            <li>On your home screen, press and hold, tap <strong>Edit</strong> then <strong>Add Widget</strong>, choose <strong>Shortcuts</strong>, and pick the protocol. You can also say "Hey Siri, Morning protocol".</li>
+          </ol>
+          <p class="muted">The widget runs on Groq's web search, so it can check the weather and news, but it can't see your to-dos inside IMPERIAL.</p>
+        </details>
         <ul id="protocols"></ul>
         <form id="protocol-form" class="protocol-form">
           <input id="protocol-name" placeholder="Name, e.g. Morning" autocomplete="off">
@@ -254,6 +266,24 @@
       <h3>Privacy</h3>
       <div class="card rows">
         <label class="toggle"><span>Lock with Face ID<small>Asks for Face ID when you open IMPERIAL. To lock a single chat instead, press and hold it in your chats list.</small></span><input type="checkbox" id="lock-app"></label>
+      </div>
+
+      <h3>Alerts on your iPhone</h3>
+      <div class="card rows">
+        <p class="muted">Web apps can't send notifications by themselves, so Opal hands reminders to your iPhone's Reminders app, which alerts you even when IMPERIAL is closed. You build a free Shortcut once.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>Open <strong>Shortcuts</strong>, tap <strong>+</strong>, and name it exactly <strong>Opal Reminder</strong>.</li>
+            <li>Tap the <strong>i</strong> button (or the shortcut's name) and make sure it can receive <strong>Text</strong> as input. Set "If there's no input" to <strong>Stop and Respond</strong>.</li>
+            <li>Add <strong>Split Text</strong>. Split the <strong>Shortcut Input</strong> by <strong>Custom</strong>, and type a single <code>|</code>.</li>
+            <li>Add <strong>Get Item from List</strong> set to <strong>First Item</strong>, then another set to <strong>Last Item</strong>, both from Split Text.</li>
+            <li>Add <strong>Add New Reminder</strong>. Set the reminder text to the first item. Turn on <strong>Alert</strong>, and set the date to the last item.</li>
+            <li>Come back here and turn on the switch below. Tap <strong>Test it</strong> to check.</li>
+          </ol>
+        </details>
+        <label class="toggle"><span>Use the Opal Reminder shortcut<small>Reminders and the things you say you'll do go to the Reminders app. When it's off, they go to Calendar instead.</small></span><input type="checkbox" id="reminders-shortcut"></label>
+        <button id="test-reminder" class="pill" type="button">Test it</button>
       </div>
 
       <h3>Siri and share sheet</h3>
@@ -334,6 +364,6 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
-  <script type="module" src="app.js?v=63"></script>
+  <script type="module" src="app.js?v=64"></script>
 </body>
 </html>

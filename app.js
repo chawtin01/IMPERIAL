@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.18.0";
-const BUILD = 63;
+const APP_VERSION = "1.19.0";
+const BUILD = 64;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1349,6 +1349,7 @@ function showEvents(bubble, events) {
     card.querySelector(".what small").textContent = [eventWhen(ev), length, ev.place].filter(Boolean).join(" · ");
     // iOS opens a calendar file with an "Add to Calendar" sheet.
     card.querySelector("button").onclick = () => {
+      if (ev.reminder) return alertOnPhone(ev.title, ev.start);
       const a = document.createElement("a");
       a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(eventFile(ev));
       a.download = `${ev.title}.ics`;
@@ -1774,6 +1775,7 @@ function openSheet() {
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("sounds").checked = store.get("sounds", true);
+  $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
   renderProtocols();
   $("deep").checked = store.get("deepThinking", false);
@@ -2099,10 +2101,11 @@ function renderProtocols() {
   ul.replaceChildren();
   protocols.forEach((p, i) => {
     const li = document.createElement("li");
-    li.innerHTML = `<span><strong></strong><small></small></span><button aria-label="Delete">✕</button>`;
+    li.innerHTML = `<span><strong></strong><small></small><button class="text copy" type="button">Copy for Shortcuts</button></span><button class="delete" aria-label="Delete">✕</button>`;
     li.querySelector("strong").textContent = `${p.name} protocol`;
     li.querySelector("small").textContent = p.steps;
-    li.querySelector("button").onclick = () => { protocols.splice(i, 1); store.set("protocols", protocols); renderProtocols(); };
+    li.querySelector(".copy").onclick = (e) => { navigator.clipboard?.writeText(protocolRequest(p)); e.target.textContent = "Copied"; };
+    li.querySelector(".delete").onclick = () => { protocols.splice(i, 1); store.set("protocols", protocols); renderProtocols(); };
     ul.append(li);
   });
 }
@@ -2321,7 +2324,8 @@ async function notePromises(text, chat, bubble) {
       savePromises();
       const box = document.createElement("div");
       box.className = "suggest";
-      box.innerHTML = `<span>Added to your promises: <strong></strong></span><button class="skip">Undo</button>`;
+      box.innerHTML = `<span>Added to your promises: <strong></strong></span>${due ? `<button class="save alert">Alert me</button>` : ""}<button class="skip">Undo</button>`;
+      box.querySelector(".alert")?.addEventListener("click", () => alertOnPhone(item.task, due));
       box.querySelector("strong").textContent = item.task + (due ? ` · ${dueLabel(due)}` : "");
       box.querySelector(".skip").onclick = () => { promises = promises.filter((x) => x !== item); savePromises(); box.remove(); };
       bubble.querySelector(".brain").before(box);
@@ -2647,6 +2651,31 @@ async function toggleChatLock(chat) {
 
 // ---------- Siri and the share sheet ----------
 // The request a Shortcut sends to the server brain. QUESTION is swapped for what you said or shared.
+// A protocol as a Groq request for a home-screen Shortcut. It uses a brain that can search the web, for weather and news.
+function protocolRequest(p) {
+  const known = memories.length ? `\n\nWhat you know about the user:\n${memories.map((m) => `- ${m}`).join("\n")}` : "";
+  const town = store.get("briefPlace", "");
+  const system = `You are Opal, the user's personal assistant, in the manner of J.A.R.V.I.S.: composed, crisp, with a dry wit.${known}${town ? `\nThe user lives in ${town}.` : ""}\n\nYour reply is read aloud or shown in a small window: a short spoken status report, no lists, links or markdown.`;
+  return JSON.stringify({ model: "openai/gpt-oss-120b", max_tokens: 700, tools: [{ type: "browser_search" }],
+    messages: [{ role: "system", content: system }, { role: "user", content: `Run my ${p.name} protocol. Today is ${new Date().toLocaleDateString("en-GB", { dateStyle: "full" })}, but check the real date if a step depends on it. Steps: ${p.steps}` }] });
+}
+
+// ---------- Alerts ----------
+// Web apps on iPhone can't notify by themselves, so reminders go to the Reminders app through a Shortcut,
+// or to Calendar as an event with an alert.
+function alertOnPhone(title, start) {
+  const when = new Date(start);
+  if (store.get("remindersShortcut", false)) {
+    const text = `${title}|${when.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" })}`;
+    location.href = `shortcuts://run-shortcut?name=${encodeURIComponent("Opal Reminder")}&input=text&text=${encodeURIComponent(text)}`;
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(eventFile({ title, start: when.toISOString(), minutes: 0, reminder: true }));
+  a.download = `${title}.ics`;
+  a.click();
+}
+
 function shortcutRequest() {
   const model = store.get("serverModel", "") || "llama-3.3-70b-versatile";
   const system = instructions(memories, store.get("custom", ""), model).split("\n- When the user asks for something they'll keep")[0] +
@@ -2757,6 +2786,8 @@ $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-inp
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("sounds").onchange = () => store.set("sounds", $("sounds").checked);
+$("reminders-shortcut").onchange = () => store.set("remindersShortcut", $("reminders-shortcut").checked);
+$("test-reminder").onclick = () => alertOnPhone("Test from Opal", Date.now() + 2 * 60000);
 $("auto-memory").onchange = () => store.set("autoMemory", $("auto-memory").checked);
 $("protocol-form").onsubmit = (e) => {
   e.preventDefault();
