@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.30.2";
-const BUILD = 91;
+const APP_VERSION = "1.31.0";
+const BUILD = 92;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -857,6 +857,9 @@ async function send(text, { hidden = false } = {}) {
       for (let attempt = 0; ; attempt++) {
         const awayBefore = timesAway;
         raw = "";
+        // With the mainframe on, leaving the app hands this step to it, so the answer is ready on return.
+        handoff = attempt === 0 && server && !server.long && !photo && /groq\.com/.test(server.url) && mainframeOn()
+          ? { id: crypto.randomUUID(), chat: current.id, messages, model: server.model, question: text } : null;
         try {
           await think((t) => {
             raw += t;
@@ -868,10 +871,22 @@ async function send(text, { hidden = false } = {}) {
           if (attempt > 0 || timesAway === awayBefore || err.name === "AbortError") throw err;
           log(`Answer cut off while the app was closed: ${err.message}`);
           await whenOpen();
+          const sent = handoff?.sent && handoff;
+          handoff = null;
+          const finished = sent && await collectHandoff(sent.id);
+          store.set("handoff", null);
+          if (finished) {
+            raw = finished;
+            note += "*You left while I was answering, so my mainframe finished it.*\n\n";
+            answeredBy = "mainframe";
+            show(withoutSuggestions(visible(raw)));
+            break;
+          }
           note += "*You left while I was answering, so I picked it back up.*\n\n";
           show("");
         }
       }
+      if (handoff && !handoff.sent) handoff = null;
       let call = store.get("tools", true) && step < (findProtocol(text) ? 6 : 3) ? parseToolCall(visible(raw)) : null;
       // Brains often say they can't check live information instead of using the search tool.
       // If that happens and search is available, search for the question anyway.
@@ -1016,9 +1031,47 @@ async function send(text, { hidden = false } = {}) {
   return answer;
 }
 
+// ---------- Answering while away ----------
+// The iPhone pauses IMPERIAL soon after you leave it, which cuts an answer off. With the mainframe on,
+// the question goes to it as you leave: it finishes the answer, sends a notification, and keeps it for when you're back.
+let handoff = null; // { id, chat, messages, model, question, sent }
+function handOff() {
+  const job = handoff;
+  if (!job || job.sent) return;
+  job.sent = true;
+  const messages = job.messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : m.content.find?.((c) => c.type === "text")?.text ?? "" }));
+  // A request sent as the page closes can be at most 64 KB, so trim the instructions and files if needed.
+  const size = () => JSON.stringify(messages).length;
+  while (size() > 56000 && messages.length > 3) messages.splice(1, 1);
+  if (size() > 56000) messages[0].content = messages[0].content.slice(0, Math.max(2000, messages[0].content.length - (size() - 56000)));
+  store.set("handoff", { id: job.id, chat: job.chat, at: Date.now() });
+  fetch(`${pushUrl()}/answer`, { method: "POST", keepalive: true, body: JSON.stringify({ token: store.get("pushToken", ""), id: job.id, model: job.model,
+    messages, question: job.question.slice(0, 200), tokens: serverMaxTokens }) }).catch((err) => log(`Couldn't hand the answer to the mainframe: ${err.message}`));
+}
+
+// Waits a little for the mainframe's answer, if it isn't done yet.
+async function collectHandoff(id) {
+  for (let i = 0; i < 15; i++) {
+    try {
+      const res = await fetch(`${pushUrl()}/answer?token=${store.get("pushToken", "")}&id=${id}`);
+      const job = await res.json();
+      if (job.done || job.missing) {
+        store.set("handoff", null);
+        return job.text || "";
+      }
+    } catch (err) {
+      log(`Couldn't collect the mainframe's answer: ${err.message}`);
+      return "";
+    }
+    await sleep(2000);
+  }
+  return "";
+}
+
 let timesAway = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    if (handoff) handOff();
     timesAway++;
     hiddenAt = Date.now();
     // Cover the screen straight away, so the app switcher doesn't show your chats.
@@ -1038,11 +1091,30 @@ const whenOpen = () => new Promise((resolve) => {
   document.addEventListener("visibilitychange", back);
 });
 
-// If the iPhone closed IMPERIAL completely mid-answer, the chat ends on an unanswered question. Offer to answer it.
+// If the iPhone closed IMPERIAL completely mid-answer, the chat ends on an unanswered question.
+// Pick up the mainframe's answer if it has one, otherwise offer to answer it.
+const collecting = new Set();
 function offerToFinish(chat) {
   $("finish")?.remove();
   const last = chat.messages.at(-1);
   if (busy || last?.role !== "user") return;
+  const waiting = store.get("handoff", null);
+  if (waiting?.chat === chat.id && mainframeOn() && !collecting.has(chat.id)) {
+    collecting.add(chat.id);
+    collectHandoff(waiting.id).then((text) => {
+      collecting.delete(chat.id);
+      store.set("handoff", null);
+      if (chat.messages.at(-1) !== last) return;
+      // A reply that wants a tool needs the app, so offer to answer afresh instead.
+      if (!text || parseToolCall(visible(text))) return current === chat && offerToFinish(chat);
+      const content = `*You left while I was answering, so my mainframe finished it.*\n\n${withoutSuggestions(visible(text)).trim()}`;
+      chat.messages.push({ role: "assistant", content, brain: "mainframe" });
+      chat.updated = Date.now();
+      store.set("chats", chats);
+      if (current === chat) openChat(chat);
+    });
+    return;
+  }
   const b = document.createElement("button");
   b.id = "finish";
   b.className = "pill finish";
@@ -1450,7 +1522,7 @@ function visible(raw) {
 }
 
 // Small, safe markdown: code blocks, inline code, bold, italics and links.
-const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back up)\.\*\n*)+/;
+const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back up|finished it)\.\*\n*)+/;
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const parts = text.split(/```/);

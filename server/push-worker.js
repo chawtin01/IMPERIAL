@@ -15,7 +15,7 @@ const reply = (body, status = 200) => new Response(typeof body === "string" ? bo
   { status, headers: { ...CORS, "Content-Type": typeof body === "string" ? "text/plain" : "application/json" } });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (!env.OPAL) return reply("The KV namespace isn't bound. Add it as OPAL in the worker's Settings › Bindings.", 500);
     const url = new URL(request.url);
@@ -98,6 +98,19 @@ export default {
       const said = await siri(state, q, env).catch((err) => `Something went wrong on my side: ${err.message}`);
       await save(env, state);
       return reply(said);
+    }
+
+    // An answer the app was writing when the user left it: finished here, collected when they're back.
+    if (url.pathname === "/answer") {
+      const id = String(body.id ?? url.searchParams.get("id") ?? "").slice(0, 64);
+      if (!id) return reply("No answer named.", 400);
+      if (request.method !== "POST") return reply((await env.OPAL.get(`answer:${id}`, "json")) ?? { done: false, missing: true });
+      if (!Array.isArray(body.messages) || !body.messages.length) return reply("No question sent.", 400);
+      if (!state.groqKey) return reply("My mainframe isn't switched on yet.", 400);
+      await env.OPAL.put(`answer:${id}`, JSON.stringify({ done: false, at: now() }), { expirationTtl: 86400 });
+      const job = answerAway(env, state.groqKey, { ...body, id });
+      if (ctx?.waitUntil) ctx.waitUntil(job); else await job;
+      return reply({ ok: true });
     }
 
     // Missions started from Siri or the app, checked on by the app.
@@ -363,6 +376,36 @@ async function groq(key, messages, { search = false, small = false, agent = fals
     failure = `Groq replied ${res.status}`;
   }
   throw new Error(failure);
+}
+
+// Finishes an answer the app started, with the same brain where it can, then lets the user know.
+async function answerAway(env, key, job) {
+  const messages = job.messages.slice(-30).map((m) => ({ role: m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user", content: String(m.content ?? "").slice(0, 40000) }));
+  let text = "", failure = "";
+  for (const model of [...new Set([job.model, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(Boolean))]) {
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, max_tokens: Math.min(4000, Number(job.tokens) || 1500), messages }),
+      });
+      if (res.ok) {
+        text = ((await res.json()).choices?.[0]?.message?.content ?? "").trim();
+        if (text) break;
+        failure = "an empty reply";
+      } else failure = `Groq replied ${res.status}`;
+    } catch (err) {
+      failure = err.message;
+    }
+  }
+  await env.OPAL.put(`answer:${job.id}`, JSON.stringify(text ? { done: true, text, at: now() } : { done: true, error: failure, at: now() }), { expirationTtl: 86400 });
+  if (!text) return;
+  // The notification shows the start of the answer, without reasoning, tool lines or markdown.
+  const plain = text.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\[\[[\s\S]*?\]\]/g, "").replace(/```[\s\S]*?(```|$)/g, "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
+  const state = await load(env);
+  queue(state, plain ? plain : `I've made a start on "${String(job.question ?? "your question").slice(0, 80)}". Open IMPERIAL and I'll finish it.`, "./", "Opal answered");
+  await push(env, state);
+  await save(env, state);
 }
 
 // ---------- Google: Gmail and Calendar ----------
