@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.5";
-const BUILD = 87;
+const APP_VERSION = "1.29.6";
+const BUILD = 88;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -4962,7 +4962,9 @@ function sayUp(key, text) {
   box.classList.remove("out");
   tone("listen");
   clearTimeout(box.timer);
-  box.timer = setTimeout(() => { box.classList.add("out"); setTimeout(() => (box.hidden = true), 400); }, 9000);
+  box.classList.remove("open");
+  // Long enough to read, then out of the way.
+  box.timer = setTimeout(() => { box.classList.add("out"); setTimeout(() => (box.hidden = true), 300); }, Math.min(9000, 4000 + text.length * 35));
   if (voiceOn ? $("voice").dataset.state === "standby" : store.get("speakUpAloud", true) && !busy) say(text);
 }
 const addressee = () => { const n = userName(); return n ? `, ${n}` : ""; };
@@ -6188,7 +6190,17 @@ $("scene-form").onsubmit = (e) => {
   renderScenes();
 };
 renderScenes();
-$("speak-up").onclick = () => { $("speak-up").hidden = true; };
+// Tap a cut-off note to read all of it; tap again (or swipe it up) to put it away.
+$("speak-up").onclick = () => {
+  const box = $("speak-up"), p = box.querySelector("p");
+  if (!box.classList.contains("open") && p.scrollHeight > p.clientHeight + 2) {
+    box.classList.add("open");
+    clearTimeout(box.timer);
+    box.timer = setTimeout(() => (box.hidden = true), 8000);
+  } else box.hidden = true;
+};
+$("speak-up").addEventListener("touchstart", (e) => ($("speak-up").y0 = e.touches[0].clientY), { passive: true });
+$("speak-up").addEventListener("touchmove", (e) => { if ($("speak-up").y0 - e.touches[0].clientY > 15) $("speak-up").hidden = true; }, { passive: true });
 
 // Look and feel.
 $("greet-orb").onclick = () => { if (Recognition) openVoice(); };
