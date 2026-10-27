@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=56">
+  <link rel="stylesheet" href="style.css?v=57">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -269,6 +269,15 @@
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
       </div>
 
+      <h3>Opal's voice</h3>
+      <div class="card rows">
+        <label class="toggle"><span>Voice<small>Uses the voices on your iPhone. Download better ones in Settings, Accessibility, Spoken Content, Voices.</small></span></label>
+        <select id="voice-pick"></select>
+        <label class="slider-row"><span>Speed</span><input type="range" id="voice-speed" min="0.8" max="1.2" step="0.05"></label>
+        <label class="slider-row"><span>Pitch</span><input type="range" id="voice-pitch" min="0.8" max="1.2" step="0.05"></label>
+        <button id="voice-try" class="pill" type="button">Hear it</button>
+      </div>
+
       <h3>Server brain</h3>
       <div class="card">
         <label class="toggle"><span>Use the server brain<small>Runs Opal on a bigger brain. Chats are sent to that server.</small></span><input type="checkbox" id="use-server"></label>
@@ -307,6 +316,6 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
-  <script type="module" src="app.js?v=56"></script>
+  <script type="module" src="app.js?v=57"></script>
 </body>
 </html>

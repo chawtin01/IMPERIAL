@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.15.1";
-const BUILD = 56;
+const APP_VERSION = "1.16.0";
+const BUILD = 57;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1950,8 +1950,11 @@ function hudTick() {
   setTimeout(hudTick, 15000);
 }
 
-// Pick the most natural voice the phone has for the user's language.
+// The voice the user picked in Settings, or else the most natural one the phone has for their language.
 function bestVoice() {
+  const picked = store.get("voiceName", "");
+  const chosen = picked && speechSynthesis.getVoices().find((v) => v.name === picked);
+  if (chosen) return chosen;
   const lang = (navigator.language || "en-GB").toLowerCase();
   const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
   const score = (v) => (/premium/i.test(v.name) ? 4 : /enhanced/i.test(v.name) ? 3 : 0) + (v.lang.toLowerCase() === lang ? 1 : 0);
@@ -1972,6 +1975,8 @@ function say(text, then = () => {}) {
   const utterance = new SpeechSynthesisUtterance(plain);
   const voice = bestVoice();
   if (voice) utterance.voice = voice;
+  utterance.rate = store.get("voiceSpeed", 1);
+  utterance.pitch = store.get("voicePitch", 1);
   utterance.onend = then;
   utterance.onerror = then;
   speechSynthesis.speak(utterance);
@@ -2579,6 +2584,27 @@ $("composer").onsubmit = (e) => {
 $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-input").value); $("memory-input").value = ""; };
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
+
+// Voice settings: every voice for the user's language, best quality first. iOS loads its voices late, so fill the list again when they arrive.
+function fillVoices() {
+  if (!window.speechSynthesis) return ($("voice-pick").disabled = true);
+  const lang = (navigator.language || "en-GB").slice(0, 2).toLowerCase();
+  const quality = (v) => (/premium/i.test(v.name) ? 2 : /enhanced/i.test(v.name) ? 1 : 0);
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang))
+    .sort((a, b) => quality(b) - quality(a) || a.name.localeCompare(b.name));
+  const picked = store.get("voiceName", "");
+  $("voice-pick").replaceChildren(new Option("Automatic (best available)", ""),
+    ...voices.map((v) => new Option(`${v.name} · ${v.lang}`, v.name, false, v.name === picked)));
+}
+fillVoices();
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
+$("voice-pick").onfocus = fillVoices;
+$("voice-pick").onchange = () => store.set("voiceName", $("voice-pick").value);
+$("voice-speed").value = store.get("voiceSpeed", 1);
+$("voice-pitch").value = store.get("voicePitch", 1);
+$("voice-speed").onchange = () => store.set("voiceSpeed", Number($("voice-speed").value));
+$("voice-pitch").onchange = () => store.set("voicePitch", Number($("voice-pitch").value));
+$("voice-try").onclick = () => say("Good evening. All systems are running, and I'm at your service.");
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
 $("project-back").onclick = closeProject;

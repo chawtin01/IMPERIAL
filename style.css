@@ -15,7 +15,7 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
   font: 17px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-input, textarea { font: inherit; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 14px;
+input, textarea, select { font: inherit; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 14px;
   padding: 10px 14px; outline: none; width: 100%; }
 input:focus, textarea:focus { border-color: var(--opal-deep); }
 ::placeholder { color: var(--muted); }
@@ -382,3 +382,6 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .voice-status { letter-spacing: 0.04em; }
 @keyframes hud-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .hud-rings circle { animation: none !important; } }
+#voice-pick { width: 100%; padding: 12px 14px; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.slider-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
+.slider-row input { accent-color: var(--opal); width: 55%; border: 0; background: none; padding: 0; }
