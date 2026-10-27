@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.3";
-const BUILD = 85;
+const APP_VERSION = "1.29.4";
+const BUILD = 86;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -869,14 +869,15 @@ async function send(text, { hidden = false } = {}) {
       // Or they try to draw one themselves as a page of SVG or HTML, which usually runs out of room.
       const recent = current.messages.filter((m) => m.role === "user").slice(-3).map((m) => m.content).join(" ");
       // Brains like typographic hyphens ("mock‑up"), so plain ones are used for checking.
-      // The titles of code blocks count too: a reply can be nothing but "Imperial Suit Mock-up" and its code.
-      const prose = visible(raw).replace(/```[\w-]*[ \t]*([^\n]*)[\s\S]*?(```|$)/g, " $1 ").replace(/[\u2010-\u2015]/g, "-");
+      // The titles of code blocks count too (on the fence line, or an artifact's first line):
+      // a reply can be nothing but "Imperial Suit Mock-up" and its code.
+      const prose = visible(raw).replace(/```[\w-]*[ \t]*([^\n]*)\n?([^\n<]*)[\s\S]*?(```|$)/g, " $1 $2 ").replace(/[\u2010-\u2015]/g, "-");
       const handDrawn = /```/.test(visible(raw)) && (PICTURE_TALK.test(recent) || PICTURE_TALK.test(prose) || CLAIMS_IMAGE.test(prose)) && !WANTS_ARTIFACT.test(text) && !/\b(code|svg|html|app|web ?page|website)\b/i.test(text);
       if (!call && !images.length && store.get("tools", true) && step < 3 &&
           ((!photo && WANTS_IMAGE.test(text)) || CLAIMS_IMAGE.test(prose) || handDrawn)) {
         log(`Brain ${handDrawn ? "tried to draw a picture in code" : "talked about a picture without drawing it"}, so drawing it with the image tool`);
         // Describe it from this reply (without any code) and, for a follow-up like "show me", from Opal's last answer.
-        const said = (raw) => raw.replace(/```[\w-]*[ \t]*([^\n]*)[\s\S]*?(```|$)/g, " $1 ").replace(/\bhere(?:['’]s| is| are)\s+/i, "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
+        const said = (raw) => raw.replace(/```[\w-]*[ \t]*([^\n]*)\n?([^\n<]*)[\s\S]*?(```|$)/g, " $1 $2 ").replace(/\bhere(?:['’]s| is| are)\s+/i, "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
         const before = current.messages.filter((m) => m.role === "assistant").at(-1)?.content ?? "";
         const described = [said(visible(raw)), handDrawn || said(visible(raw)).length < 80 ? said(before).slice(0, 400) : ""].filter(Boolean).join(" ");
         call = { name: "image", arg: `${text}. ${described}`.slice(0, 800) };
