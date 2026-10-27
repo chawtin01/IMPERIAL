@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.4";
-const BUILD = 71;
+const APP_VERSION = "1.22.5";
+const BUILD = 72;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1230,7 +1230,16 @@ let serverMaxTokens = 800;
 // runs out, it rests until its allowance comes back and the next best brain on the server answers.
 // Behind-the-scenes jobs (summaries, spotting promises) use a small brain with its own daily allowance,
 // so they don't eat into the main brain's.
-const HELPER_BRAIN = "llama-3.1-8b-instant";
+// Groq retires models over time, so pick the first small one the account actually lists.
+const HELPER_BRAINS = ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b"];
+async function helperBrain(server) {
+  if (!/groq\.com/.test(server.url)) return server.model;
+  try {
+    serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
+      .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
+  } catch {}
+  return HELPER_BRAINS.find((id) => serverModels?.includes(id) && id !== server.model && !resting(id)) ?? server.model;
+}
 const BACKUP_BRAINS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2", "meta-llama/llama-4-maverick",
   "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 let serverModels = null;
@@ -1388,7 +1397,7 @@ async function summarise(chat) {
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 1500)}`).join("\n\n");
   let out = "";
   try {
-    const helper = /groq\.com/.test(server.url) && !store.get("noHelper", false) ? HELPER_BRAIN : server.model;
+    const helper = await helperBrain(server);
     const ask = (model) => askServer({ ...server, model }, [
       { role: "system", content: "You keep a running summary of a chat between a user and their assistant, Opal. Keep every fact, decision, name, number and open question. Write at most 150 words of plain notes. Reply with only the summary." },
       { role: "user", content: `Summary so far:\n${chat.summary || "(none)"}\n\nNew messages to fold in:\n${fresh}${/qwen/i.test(server.model) ? " /no_think" : ""}` },
@@ -1398,7 +1407,6 @@ async function summarise(chat) {
     } catch (err) {
       // Some Groq accounts don't have the small brain; use the main one from now on.
       if (helper === server.model || !/Server replied 404/.test(err.message)) throw err;
-      store.set("noHelper", true);
       out = "";
       await ask(server.model);
     }
@@ -2602,7 +2610,7 @@ async function askQuietly(messages, { prefer, helper } = {}) {
   const order = [];
   const big = await builder();
   const server = serverBrain();
-  if (helper && server && /groq\.com/.test(server.url) && !store.get("noHelper", false)) order.push({ ...server, model: HELPER_BRAIN });
+  if (helper && server) { const small = await helperBrain(server); if (small !== server.model) order.push({ ...server, model: small }); }
   if (prefer === "gemini" && big) order.push(...big.models.map((model) => ({ ...big, model })));
   if (server) order.push(server);
   if (prefer !== "gemini" && big) order.push({ ...big, model: big.models[0] });
