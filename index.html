@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=88">
+  <link rel="stylesheet" href="style.css?v=89">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -502,6 +502,23 @@
         <p id="links-note" class="muted"></p>
       </div>
 
+      <h3>Dynamic Island</h3>
+      <div class="card rows">
+        <p class="muted">Web apps can't use the Dynamic Island, but your Clock timer can. Say "pasta's on for 12 minutes" or "I'm leaving in 20" and Opal starts a countdown there through a Shortcut you make once.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>In <strong>Shortcuts</strong>, tap <strong>+</strong> and name the shortcut exactly <strong>Opal Countdown</strong>.</li>
+            <li>Tap the <strong>i</strong> button and make sure it can receive <strong>Text</strong> as input. Set "If there's no input" to <strong>Stop and Respond</strong>.</li>
+            <li>Add <strong>Get Numbers from Input</strong>, using the <strong>Shortcut Input</strong>.</li>
+            <li>Add <strong>Start Timer</strong>. Tap its duration, choose the <strong>Numbers</strong> variable, and set the unit to <strong>minutes</strong>.</li>
+            <li>Turn on the switch below and tap <strong>Test it</strong>: a one-minute timer should appear in your Dynamic Island. Swipe back to IMPERIAL afterwards.</li>
+          </ol>
+        </details>
+        <label class="toggle"><span>Countdowns in the Dynamic Island<small>Opal can start timers there when you mention one.</small></span><input type="checkbox" id="countdown-on"></label>
+        <button id="countdown-test" class="pill" type="button">Test it</button>
+      </div>
+
       <h3>Alerts on your iPhone</h3>
       <div class="card rows">
         <p class="muted">Web apps can't send notifications by themselves, so Opal hands reminders to your iPhone's Reminders app, which alerts you even when IMPERIAL is closed. You build a free Shortcut once.</p>
@@ -628,6 +645,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=88"></script>
+  <script type="module" src="app.js?v=89"></script>
 </body>
 </html>
