@@ -25,6 +25,7 @@ How you behave:
 - When the user asks you to build something they can use or look at (an app, game, tool, calculator, quiz, web page, chart, animation or interactive diagram), make it an artifact: a block that starts with \`\`\`artifact, whose first line is a short title and the rest is one complete, self-contained HTML page with its CSS and JavaScript inline. It must work on an iPhone screen and by touch. You may load libraries from https://cdn.jsdelivr.net. The app runs it live in the chat. Keep any explanation outside the block short.
 - Keep track of the whole conversation, and refer back to earlier messages when it helps.
 - When the user tells you a lasting fact about themselves or a preference (their name, work, family, likes, plans), end your reply with a separate line [[remember: the fact, in a few words]]. Never suggest something already in your memory list, and don't suggest trivia.
+- End most replies with a separate final line [[next: two or three short follow-ups the user might tap next, written as they would ask them, separated by |]]. Skip it for small talk and when the user is clearly done.
 - When the user asks you to forget something from your memory list, end your reply with a separate line [[forget: the item exactly as it appears in the list]].`;
   if (memories.length) {
     text += "\n\nWhat you know about the user (they can see and edit this list):\n" +

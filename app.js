@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.19.0";
-const BUILD = 64;
+const APP_VERSION = "1.20.0";
+const BUILD = 65;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -185,8 +185,11 @@ async function startup() {
   }
   if (serverBrain()) {
     modelName = "server";
-    // Let the boot sequence finish playing before the chats appear.
-    if (!reduceMotion) await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
+    // The full boot sequence plays on the first launch of the day; other launches open straight away.
+    if (!reduceMotion && store.get("bootDay", "") !== new Date().toDateString()) {
+      store.set("bootDay", new Date().toDateString());
+      await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
+    }
     home();
     return;
   }
@@ -296,6 +299,10 @@ function home() {
     return;
   }
   if (briefDue()) return requestAnimationFrame(runBrief);
+  // Pick up where the user left off, if they were in a chat in the last two hours.
+  const last = store.get("lastChat", null);
+  const chat = last && Date.now() - last.at < 2 * 3600000 && chats.find((c) => c.id === last.id && c.messages.length);
+  if (chat && !chat.locked) return openChat(chat);
   if (chats.every((c) => c.messages.length === 0)) requestAnimationFrame(newChat);
 }
 
@@ -433,6 +440,7 @@ function newChat() {
 
 // A chat with nothing in it isn't worth keeping.
 function leaveChat() {
+  store.set("lastChat", null);
   if (current && current.messages.length === 0) {
     chats = chats.filter((x) => x !== current);
     store.set("chats", chats);
@@ -449,16 +457,20 @@ function openChat(chat) {
   chat.messages.forEach((m) => {
     if (m.hidden) return;
     const div = addBubble(m.role, m.content, m.brain, m.photo, m.files);
+    div.msgRef = m;
     attachBlocks(div, m);
     if (m.role === "assistant") addActions(div, m);
     if (m.events) showEvents(div, m.events);
     if (m.images) showImages(div, m.images);
   });
+  const last = chat.messages.at(-1);
+  if (last?.next && last.role === "assistant") renderNext($("messages").lastElementChild, last.next);
   updateEmpty();
   renderStudio();
   offerToFinish(chat);
+  store.set("lastChat", { id: chat.id, at: Date.now() });
   show("chat");
-  scrollDown();
+  scrollDown(true);
 }
 
 function updateEmpty() {
@@ -477,17 +489,25 @@ function addBubble(role, text, brain = "", photo = null, files = []) {
       img.alt = "Photo";
       div.prepend(img);
     }
-    longPress(div, () => {
-      if (confirm("Remember this?\n\n" + text)) addMemory(text);
-    });
+    longPress(div, (x, y) => openRadial(x, y, [
+      { icon: "i-copy", label: "Copy", run: () => navigator.clipboard?.writeText(text) },
+      { icon: "i-new", label: "Edit", run: () => div.msgRef && editMessage(div.msgRef) },
+      { icon: "i-spark", label: "Remember", run: () => addMemory(text) },
+      { icon: "i-share", label: "Share", run: () => navigator.share?.({ text }).catch(() => {}) },
+    ]));
+    swipeMessage(div, "i-new", () => div.msgRef && editMessage(div.msgRef));
   } else {
     div.innerHTML = `<div class="ring tiny"></div><div><div class="body"></div><div class="brain"></div></div>`;
-    // Long-press a reply to share it, e.g. into Messages or Notes.
-    longPress(div.querySelector(".body"), () => {
-      const text = div.querySelector(".body").innerText;
-      if (navigator.share) navigator.share({ text }).catch(() => {});
-      else navigator.clipboard?.writeText(text);
-    });
+    // Press and hold a reply for the radial menu; swipe it left for a different answer.
+    const plain = () => div.querySelector(".body").innerText;
+    longPress(div.querySelector(".body"), (x, y) => openRadial(x, y, [
+      { icon: "i-copy", label: "Copy", run: () => navigator.clipboard?.writeText(plain()) },
+      { icon: "i-share", label: "Share", run: () => navigator.share?.({ text: plain() }).catch(() => {}) },
+      { icon: "i-speaker", label: "Read aloud", run: () => say(plain()) },
+      { icon: "i-check", label: "Fact-check", run: () => div.msgRef && factCheck(div, div.msgRef) },
+      { icon: "i-refresh", label: "Redo", run: () => div.msgRef && redoAnswer(div.msgRef) },
+    ]));
+    swipeMessage(div, "i-refresh", () => div.msgRef && redoAnswer(div.msgRef));
     div.querySelector(".body").innerHTML = render(text);
     div.querySelector(".brain").textContent = brain;
   }
@@ -495,9 +515,12 @@ function addBubble(role, text, brain = "", photo = null, files = []) {
   return div;
 }
 
-function scrollDown() {
+// Follows the newest message only while the user is at the bottom, so they can scroll up and read while Opal writes.
+let stick = true;
+function scrollDown(force = false) {
   const box = $("messages");
-  box.scrollTop = box.scrollHeight;
+  if (force) stick = true;
+  if (stick) box.scrollTop = box.scrollHeight;
 }
 
 // Opal's instructions for this answer, including today's date and her tools.
@@ -552,7 +575,13 @@ async function send(text, { hidden = false } = {}) {
     current.title = text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
-  if (!hidden) { addBubble("user", text, "", photo?.thumb, files.map((f) => f.name)).classList.add("fresh"); tone("send"); }
+  document.querySelectorAll("#messages .next-chips").forEach((n) => n.remove());
+  if (!hidden) {
+    const mine = addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
+    mine.classList.add("fresh");
+    mine.msgRef = current.messages.at(-1);
+    tone("send");
+  }
   updateEmpty();
   renderStudio();
   // Save the question straight away, so it survives if the iPhone closes the app mid-answer.
@@ -564,8 +593,21 @@ async function send(text, { hidden = false } = {}) {
   const ring = bubble.querySelector(".ring");
   const body = bubble.querySelector(".body");
   ring.classList.add("pulse");
+  ring.dataset.state = "thinking";
+  // The thought trail: what Opal is doing right now, step by step, above her answer.
+  const trail = document.createElement("div");
+  trail.className = "trail";
+  body.before(trail);
+  const trailStep = (label) => {
+    const row = document.createElement("div");
+    row.className = "step live";
+    row.textContent = label;
+    trail.append(row);
+    return row;
+  };
+  let thinkingRow = trailStep(store.get("deepThinking", false) ? "Thinking deeply" : "Thinking");
   setSendMode(true);
-  scrollDown();
+  scrollDown(true);
 
   const deep = store.get("deepThinking", false);
   let server = serverBrain();
@@ -601,13 +643,20 @@ async function send(text, { hidden = false } = {}) {
   let answer = "";
   let answeredBy = "";
   let suggestions = [];
+  let next = [];
   const events = [];
   const images = [];
   let wasLimited = false; // the free allowance ran out and the phone brain answered
   // Text flows in at a steady pace instead of jumping in chunks as it arrives.
   let target = "", shownLen = 0, frame = 0;
+  let lastBeat = 0;
   const paint = () => {
     frame = 0;
+    // The orb pulses with the words as they arrive.
+    if (performance.now() - lastBeat > 160) {
+      lastBeat = performance.now();
+      ring.animate([{ transform: "scale(1)" }, { transform: "scale(1.4)" }, { transform: "scale(1)" }], { duration: 280, easing: "ease-out" });
+    }
     const gap = target.length - shownLen;
     shownLen += Math.max(2, Math.ceil(gap / 12));
     body.innerHTML = render(target.slice(0, shownLen));
@@ -615,10 +664,15 @@ async function send(text, { hidden = false } = {}) {
     if (shownLen < target.length) frame = requestAnimationFrame(paint);
   };
   const show = (text) => {
-    const next = note + steps + text;
+    if (text.trim() && !text.startsWith("*")) {
+      thinkingRow?.remove();
+      thinkingRow = null;
+      ring.dataset.state = "writing";
+    }
+    const upcoming = note + steps + text;
     let same = 0;
-    while (same < shownLen && same < next.length && next[same] === target[same]) same++;
-    target = next;
+    while (same < shownLen && same < upcoming.length && upcoming[same] === target[same]) same++;
+    target = upcoming;
     shownLen = same;
     if (reduceMotion || document.hidden) { shownLen = target.length; body.innerHTML = render(target); return scrollDown(); }
     body.classList.add("streaming");
@@ -766,7 +820,7 @@ async function send(text, { hidden = false } = {}) {
       }
       if (!call) {
         answer = visible(raw).trim();
-        ({ text: answer, facts: suggestions } = takeSuggestions(answer));
+        ({ text: answer, facts: suggestions, next } = takeSuggestions(answer));
         break;
       }
       log(`Tool: ${call.name}(${call.arg})`);
@@ -774,7 +828,11 @@ async function send(text, { hidden = false } = {}) {
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing" }[call.name];
       const shown = ["event", "remind"].includes(call.name) ? call.arg.split("|")[0].trim() : call.arg.slice(0, 80);
-      show(`*${label} ${shown}…*`);
+      thinkingRow?.remove();
+      thinkingRow = null;
+      const stepRow = trailStep(`${label} ${shown}`);
+      ring.dataset.state = "tool";
+      show("");
       let result;
       if (call.name === "event") {
         try {
@@ -810,7 +868,9 @@ async function send(text, { hidden = false } = {}) {
       }
       // The phone brain has little room, so give it only the start of long results.
       if (!server && result.length > 1200) result = result.slice(0, 1200) + "\n[cut short]";
-      steps += `*${label} ${shown}* ✓\n\n`;
+      stepRow.classList.replace("live", "done");
+      thinkingRow = trailStep("Thinking");
+      ring.dataset.state = "thinking";
       messages.push(
         { role: "assistant", content: visible(raw).trim() },
         { role: "user", content: `Tool result:\n${result}\n\nNow answer my original question.` },
@@ -826,16 +886,21 @@ async function send(text, { hidden = false } = {}) {
   const reply = (note + steps + answer).trim();
   cancelAnimationFrame(frame);
   body.classList.remove("streaming");
+  thinkingRow?.remove();
+  if (!trail.children.length) trail.remove();
+  delete ring.dataset.state;
   body.innerHTML = render(reply);
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }) };
+  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }), ...(next.length && { next }) };
+  bubble.msgRef = saved;
   showImages(bubble, images);
   current.messages.push(saved);
   showEvents(bubble, events);
   attachBlocks(bubble, saved);
   addActions(bubble, saved);
+  if (!voiceOn) renderNext(bubble, next);
   if (wasLimited && answer) offerLater(bubble, text, current);
   if (!hidden) notePromises(text, current, bubble);
   renderStudio();
@@ -892,6 +957,7 @@ function offerToFinish(chat) {
 function setSendMode(generating) {
   $("send-btn").innerHTML = `<svg><use href="#i-${generating ? "stop" : "send"}"/></svg>`;
   $("send-btn").setAttribute("aria-label", generating ? "Stop" : "Send");
+  $("jump").classList.toggle("busy", generating);
 }
 
 const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|scores?)|knowledge cut-?off|(don't|do not|can't|cannot|unable to) (have )?(access|browse|check|look up|search)|up-to-date information|latest (news|results|information)|as of my (last|latest) (update|training)/i;
@@ -1681,9 +1747,12 @@ async function editCanvas(instruction) {
 const SUGGESTION = /\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi;
 const FORGET = /\[\[\s*forget\s*:\s*([^\]]+?)\s*\]\]/gi;
 
+const NEXT = /\[\[\s*next\s*:\s*([^\]]+?)\s*\]\]/gi;
+
 function withoutSuggestions(text) {
-  const cut = text.search(/\[\[\s*(rem|forg)/i);
-  return cut === -1 ? text : text.slice(0, cut);
+  const cut = text.search(/\[\[\s*(rem|forg|next)/i);
+  // Also hide a line that has only just started to become one, so it never flickers into view.
+  return (cut === -1 ? text : text.slice(0, cut)).replace(/\n\s*\[\[?\s*[a-z]{0,7}$/i, "");
 }
 
 // When the user asks Opal to forget something, she names it with [[forget: …]] and it's removed.
@@ -1696,7 +1765,8 @@ function takeSuggestions(text) {
   }
   const facts = [...text.matchAll(SUGGESTION)].map((m) => m[1].trim())
     .filter((f) => !memories.some((m) => m.toLowerCase() === f.toLowerCase()));
-  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").trim(), facts };
+  const next = [...text.matchAll(NEXT)].flatMap((m) => m[1].split("|")).map((q) => q.trim()).filter(Boolean).slice(0, 3);
+  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").trim(), facts, next };
 }
 
 function offerToRemember(bubble, facts) {
@@ -1775,6 +1845,7 @@ function openSheet() {
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("sounds").checked = store.get("sounds", true);
+  $("haptics").checked = store.get("haptics", true);
   $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
   renderProtocols();
@@ -2061,6 +2132,127 @@ function say(text, then = () => {}) {
 function speak(text) {
   if (voiceOn || !store.get("speak", false)) return;
   say(text);
+}
+
+// ---------- Feel: haptics, radial menu, message gestures, next steps ----------
+// Safari has no vibration API, but toggling a native iOS switch makes the phone tap. It only works during a touch.
+function haptic() {
+  if (!store.get("haptics", true)) return;
+  try {
+    if (navigator.vibrate) return navigator.vibrate(8);
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    label.append(input);
+    label.style.display = "none";
+    document.head.append(label);
+    label.click();
+    label.remove();
+  } catch {}
+}
+document.addEventListener("click", (e) => {
+  if (e.isTrusted && e.target.closest?.("button, .item, label.toggle, .starters button")) haptic();
+}, true);
+
+// A circle of actions around the finger, like a heads-up display.
+function openRadial(x, y, items) {
+  const box = $("radial");
+  box.querySelectorAll(".radial-item").forEach((n) => n.remove());
+  const r = 84;
+  const cx = Math.min(Math.max(x, r + 40), innerWidth - r - 40);
+  const cy = Math.min(Math.max(y, r + 70), innerHeight - r - 70);
+  box.style.setProperty("--x", `${cx}px`);
+  box.style.setProperty("--y", `${cy}px`);
+  items.forEach((item, i) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / items.length;
+    const b = document.createElement("button");
+    b.className = "radial-item";
+    b.style.setProperty("--dx", `${Math.cos(angle) * r}px`);
+    b.style.setProperty("--dy", `${Math.sin(angle) * r}px`);
+    b.style.setProperty("--i", i);
+    b.innerHTML = `<span class="orb"><svg><use href="#${item.icon}"/></svg></span><small></small>`;
+    b.querySelector("small").textContent = item.label;
+    b.onclick = (e) => { e.stopPropagation(); closeRadial(); item.run(); };
+    box.append(b);
+  });
+  box.hidden = false;
+  window.getSelection?.().removeAllRanges();
+}
+function closeRadial() { $("radial").hidden = true; }
+
+// Swipe a message left: your own to edit and resend it, Opal's to get a different answer.
+function swipeMessage(div, icon, action) {
+  const hint = document.createElement("span");
+  hint.className = "swipe-hint";
+  hint.innerHTML = `<svg><use href="#${icon}"/></svg>`;
+  div.append(hint);
+  let x0 = 0, y0 = 0, dx = 0, decided = false, dragging = false;
+  div.addEventListener("touchstart", (e) => {
+    if (busy || e.target.closest("pre, .artifact, iframe, .chips, .event-card, .code")) { decided = true; dragging = false; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; decided = false; dragging = false;
+  }, { passive: true });
+  div.addEventListener("touchmove", (e) => {
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!decided && (Math.abs(mx) > 10 || Math.abs(my) > 10)) { decided = true; dragging = mx < 0 && Math.abs(mx) > Math.abs(my) * 1.5; }
+    if (!dragging) return;
+    dx = Math.max(-110, Math.min(0, mx));
+    div.style.transform = `translateX(${dx}px)`;
+    div.style.setProperty("--pull", Math.min(1, -dx / 80));
+    div.classList.toggle("armed", dx < -80);
+  }, { passive: true });
+  div.addEventListener("touchend", () => {
+    if (!dragging) return;
+    dragging = false;
+    div.style.transition = "transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)";
+    div.style.transform = "";
+    setTimeout(() => { div.style.transition = ""; div.classList.remove("armed"); div.style.removeProperty("--pull"); }, 260);
+    if (dx < -80) { haptic(); action(); }
+  });
+}
+
+// Removes a message and everything after it.
+function rewindTo(msg) {
+  const i = current.messages.indexOf(msg);
+  if (i < 0) return false;
+  current.messages.splice(i);
+  if ((current.summarised ?? 0) > i) { current.summary = ""; current.summarised = 0; }
+  current.updated = Date.now();
+  store.set("chats", chats);
+  openChat(current);
+  return true;
+}
+
+function editMessage(msg) {
+  if (busy) return;
+  const text = msg.content;
+  if (!rewindTo(msg)) return;
+  $("input").value = text;
+  autosize();
+  $("input").focus();
+}
+
+function redoAnswer(msg) {
+  if (busy) return;
+  const i = current.messages.indexOf(msg);
+  const asked = current.messages.slice(0, i).reverse().find((m) => m.role === "user" && !m.hidden);
+  if (!asked || !rewindTo(asked)) return;
+  send(asked.content);
+}
+
+// Tap-to-ask follow-ups under Opal's latest answer.
+function renderNext(bubble, questions) {
+  if (!questions?.length || !bubble) return;
+  const row = document.createElement("div");
+  row.className = "chips next-chips";
+  for (const q of questions) {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = q;
+    b.onclick = () => send(q);
+    row.append(b);
+  }
+  (bubble.querySelector(".actions") ?? bubble.querySelector(".brain")).after(row);
 }
 
 // ---------- Sounds ----------
@@ -2685,10 +2877,16 @@ function shortcutRequest() {
 
 // ---------- Helpers ----------
 function longPress(el, fn) {
-  let t;
-  el.addEventListener("touchstart", () => { t = setTimeout(fn, 550); }, { passive: true });
-  ["touchend", "touchmove", "touchcancel"].forEach((ev) => el.addEventListener(ev, () => clearTimeout(t)));
-  el.addEventListener("contextmenu", (e) => { e.preventDefault(); fn(); });
+  let t, x0 = 0, y0 = 0;
+  el.addEventListener("touchstart", (e) => {
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    t = setTimeout(() => fn(x0, y0), 500);
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (Math.hypot(e.touches[0].clientX - x0, e.touches[0].clientY - y0) > 10) clearTimeout(t);
+  }, { passive: true });
+  ["touchend", "touchcancel"].forEach((ev) => el.addEventListener(ev, () => clearTimeout(t)));
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); fn(e.clientX, e.clientY); });
 }
 
 function autosize() {
@@ -2786,6 +2984,50 @@ $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-inp
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("sounds").onchange = () => store.set("sounds", $("sounds").checked);
+$("haptics").onchange = () => store.set("haptics", $("haptics").checked);
+$("radial").onclick = closeRadial;
+
+// Jump to the latest message, with a turning ring while Opal is still writing.
+$("messages").addEventListener("scroll", () => {
+  const box = $("messages");
+  stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  $("jump").hidden = stick;
+  $("jump").classList.toggle("busy", busy);
+}, { passive: true });
+$("jump").onclick = () => {
+  stick = true;
+  $("messages").scrollTo({ top: $("messages").scrollHeight, behavior: reduceMotion ? "auto" : "smooth" });
+};
+
+// Pull down on the chats list to talk to Opal.
+{
+  const list = $("chats"), pull = $("pull");
+  let y0 = null, dy = 0;
+  list.addEventListener("touchstart", (e) => { y0 = list.scrollTop <= 0 && !openRow ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  list.addEventListener("touchmove", (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    const p = Math.max(0, Math.min(1, dy / 110));
+    pull.style.setProperty("--p", p);
+    pull.classList.toggle("ready", p >= 1);
+    pull.querySelector("span").textContent = p >= 1 ? "Release to talk" : "Pull to talk";
+  }, { passive: true });
+  list.addEventListener("touchend", () => {
+    if (y0 === null) return;
+    y0 = null;
+    pull.style.setProperty("--p", 0);
+    pull.classList.remove("ready");
+    if (dy > 110 && Recognition) { haptic(); openVoice(); }
+  });
+}
+
+// The background aurora is brightest in the day and dims late at night.
+function setAurora() {
+  const h = new Date().getHours();
+  document.documentElement.style.setProperty("--aurora", h >= 23 || h < 6 ? 0.12 : h >= 19 ? 0.2 : 0.28);
+}
+setAurora();
+setInterval(setAurora, 15 * 60000);
 $("reminders-shortcut").onchange = () => store.set("remindersShortcut", $("reminders-shortcut").checked);
 $("test-reminder").onclick = () => alertOnPhone("Test from Opal", Date.now() + 2 * 60000);
 $("auto-memory").onchange = () => store.set("autoMemory", $("auto-memory").checked);
