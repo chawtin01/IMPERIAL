@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=80">
+  <link rel="stylesheet" href="style.css?v=81">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -192,6 +192,12 @@
   <!-- Voice conversation -->
   <section id="voice" class="screen center" hidden>
     <div class="hud-top"><span id="hud-time"></span><span id="hud-brain"></span></div>
+    <div class="hud-pods" aria-label="Status">
+      <div id="pod-weather" class="pod"><small>Weather</small><span></span></div>
+      <div id="pod-next" class="pod right"><small>Next</small><span></span></div>
+      <div id="pod-habits" class="pod"><small>Habits</small><span></span></div>
+      <div id="pod-money" class="pod right"><small>Budget</small><span></span></div>
+    </div>
     <div class="hud">
       <svg class="hud-rings" viewBox="0 0 200 200" aria-hidden="true">
         <circle class="r1" cx="100" cy="100" r="97"/>
@@ -374,7 +380,25 @@
       <div class="card rows">
         <label class="toggle"><span>Evening debrief<small>After 7pm, Opal offers to go over your day and set up tomorrow.</small></span><input type="checkbox" id="debrief-on"></label>
         <label class="toggle"><span>Weekly recap<small>On Sundays, a look back at your week with Opal.</small></span><input type="checkbox" id="recap-on"></label>
+        <label class="toggle"><span>Speak up<small>While IMPERIAL is open, Opal mentions rain on the way, things starting soon, clashes and news on what she's watching.</small></span><input type="checkbox" id="speak-up-on"></label>
+        <label class="toggle"><span>Say it out loud<small>Opal says those out loud as well as showing them.</small></span><input type="checkbox" id="speak-up-aloud"></label>
+        <label class="toggle"><span>Take the liberty<small>Opal prepares for what's coming up without being asked: research before an interview, a packing list before a trip.</small></span><input type="checkbox" id="liberty-on"></label>
         <button id="recap-now" class="text" type="button">Show this week's recap now</button>
+      </div>
+
+      <h3>Home</h3>
+      <div class="card">
+        <p class="muted">Ask Opal to run your smart home: "lights off", "movie time", "heating to 20". Each one is a Shortcut you make once, and Opal runs it by name.</p>
+        <details class="steps">
+          <summary>Show the steps</summary>
+          <ol>
+            <li>In <strong>Shortcuts</strong>, tap <strong>+</strong> and add <strong>Control Home</strong> (or <strong>Set Scene</strong>). Pick the scene or devices and what they should do.</li>
+            <li>Name the shortcut what you'll say, for example <strong>Lights off</strong>.</li>
+            <li>Add the same name below. Opal opens Shortcuts to run it, then you swipe back.</li>
+          </ol>
+        </details>
+        <ul id="scenes" class="ticks"></ul>
+        <form id="scene-form" class="life-add"><input id="scene-name" placeholder="Shortcut name, e.g. Lights off" autocomplete="off"><button class="text" type="submit">Add</button></form>
       </div>
 
       <h3>Notifications</h3>
@@ -464,6 +488,7 @@
         <label class="toggle"><span>Sounds<small>Quiet interface tones. Follows your iPhone's silent switch.</small></span><input type="checkbox" id="sounds"></label>
         <label class="toggle"><span>Use tools<small>Calculator, Wikipedia, weather and web search. Lookups go to those services.</small></span><input type="checkbox" id="tools"></label>
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
+        <label class="toggle"><span>Always listening<small>While IMPERIAL is open, say "Opal" on any screen and she answers. Your iPhone shows the microphone is in use.</small></span><input type="checkbox" id="always-listen"></label>
         <label class="toggle"><span>Use my location<small>While IMPERIAL is open, Opal knows which town you're in, for local weather and "nearest pharmacy open now". Places come from OpenStreetMap.<span id="location-note" class="block"></span></small></span><input type="checkbox" id="use-location"></label>
       </div>
 
@@ -520,6 +545,9 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
+  <!-- Opal speaking up unprompted -->
+  <div id="speak-up" class="speak-up" role="status" hidden><span class="ring tiny"></span><p></p></div>
+
   <!-- Listen later, playing while you're elsewhere in the app -->
   <div id="mini-player" class="mini-player" hidden>
     <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -529,6 +557,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=80"></script>
+  <script type="module" src="app.js?v=81"></script>
 </body>
 </html>
