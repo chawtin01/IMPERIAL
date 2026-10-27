@@ -11,13 +11,14 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=58">
+  <link rel="stylesheet" href="style.css?v=59">
 </head>
 <body>
   <!-- Shown while the app starts -->
   <section id="splash" class="screen center">
-    <div class="ring pulse big"></div>
-    <h1 class="wordmark"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
+    <div class="boot-ring"><div class="ring pulse big"></div></div>
+    <h1 class="wordmark boot"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
+    <p class="boot-line"><span>Initialising Opal</span></p>
     <p id="splash-note" class="muted" hidden>Still starting. Check you're online.</p>
   </section>
   <script>setTimeout(() => { const n = document.getElementById("splash-note"); if (n) n.hidden = false; }, 15000);</script>
@@ -71,6 +72,7 @@
     <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search chats"></label>
     <div id="projects" class="chips"></div>
     <p id="project-hint" class="muted hint-small" hidden>Tap the project again to edit its instructions and files.</p>
+    <div id="greeting" class="greeting"><p id="greet-hello" class="greet-hello"></p><p id="greet-status" class="greet-status"></p></div>
     <div id="banners"></div>
     <ul id="chats"></ul>
     <div id="no-chats" class="center" hidden>
@@ -217,9 +219,21 @@
     <div class="sheet-body">
       <h3>Memory</h3>
       <div class="card">
-        <p class="muted">Everything Opal remembers, and nothing else. Tap an item to edit it. Opal may offer to remember things; nothing is saved unless you tap Save.</p>
+        <p class="muted">Everything Opal remembers, and nothing else. Tap an item to edit it, or ask Opal to forget something.</p>
+        <label class="toggle"><span>Remember automatically<small>Opal saves lasting facts you tell her straight away, with an Undo. Turn off to approve each one.</small></span><input type="checkbox" id="auto-memory"></label>
         <form id="memory-form"><input id="memory-input" placeholder="Add something Opal should know"><button>Add</button></form>
         <ul id="memories"></ul>
+      </div>
+
+      <h3>Protocols</h3>
+      <div class="card">
+        <p class="muted">Routines Opal runs when you say their name, by text or voice. For example, "Morning protocol": the weather, what I've got on today and three headlines.</p>
+        <ul id="protocols"></ul>
+        <form id="protocol-form" class="protocol-form">
+          <input id="protocol-name" placeholder="Name, e.g. Morning" autocomplete="off">
+          <textarea id="protocol-steps" rows="2" placeholder="What Opal should do, step by step"></textarea>
+          <button class="pill" type="submit">Add protocol</button>
+        </form>
       </div>
 
       <h3>Promises</h3>
@@ -266,6 +280,7 @@
       <h3>Settings</h3>
       <div class="card rows">
         <label class="toggle"><span>Read replies aloud</span><input type="checkbox" id="speak"></label>
+        <label class="toggle"><span>Sounds<small>Quiet interface tones. Follows your iPhone's silent switch.</small></span><input type="checkbox" id="sounds"></label>
         <label class="toggle"><span>Use tools<small>Calculator, Wikipedia, weather and web search. Lookups go to those services.</small></span><input type="checkbox" id="tools"></label>
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
       </div>
@@ -317,6 +332,6 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
-  <script type="module" src="app.js?v=58"></script>
+  <script type="module" src="app.js?v=59"></script>
 </body>
 </html>

@@ -385,3 +385,38 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #voice-pick { width: 100%; padding: 12px 14px; font-size: 16px; -webkit-appearance: none; appearance: none; }
 .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
 .slider-row input { accent-color: var(--opal); width: 55%; border: 0; background: none; padding: 0; }
+
+/* Greeting at the top of the chats list */
+.greeting { padding: 4px 20px 12px; }
+.greet-hello { margin: 0; font-size: 24px; font-weight: 300; letter-spacing: 0.01em; }
+.greet-status { margin: 4px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.03em; text-transform: uppercase; }
+.greet-status:empty { display: none; }
+
+/* Protocols */
+#protocols { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+#protocols li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--raised); }
+#protocols li span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+#protocols li small { color: var(--muted); font-size: 13px; }
+#protocols li button { color: var(--muted); }
+.protocol-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.protocol-form input, .protocol-form textarea { padding: 12px 14px; font-size: 16px; }
+
+/* Smoother chat: new messages rise in, and a soft cursor shows while Opal is writing */
+.msg.fresh { animation: rise 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.body.streaming > :last-child::after, .body.streaming:not(:has(> *))::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 6px;
+  border-radius: 50%; background: var(--opal-bright); box-shadow: 0 0 10px var(--opal); vertical-align: middle; animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+
+/* Boot sequence on the splash screen */
+.boot-ring { animation: boot-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.wordmark.boot .word { animation: boot-word 1.2s 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.boot-line { margin: 0; font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted); position: relative; overflow: hidden; padding-bottom: 8px; }
+.boot-line span { animation: boot-fade 0.6s 0.6s both; }
+.boot-line::after { content: ""; position: absolute; left: 0; bottom: 0; height: 1px; width: 100%; background: linear-gradient(90deg, transparent, var(--opal-bright), transparent);
+  animation: boot-scan 1.4s 0.6s ease-in-out infinite; }
+@keyframes boot-in { from { opacity: 0; transform: scale(0.6); filter: blur(6px); } }
+@keyframes boot-word { from { opacity: 0; letter-spacing: 0.6em; filter: blur(4px); } }
+@keyframes boot-fade { from { opacity: 0; } }
+@keyframes boot-scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .boot-ring, .wordmark.boot .word, .boot-line span, .boot-line::after, .msg.fresh { animation: none; } }

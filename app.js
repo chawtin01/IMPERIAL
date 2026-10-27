@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.16.1";
-const BUILD = 58;
+const APP_VERSION = "1.17.0";
+const BUILD = 59;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -184,6 +184,8 @@ async function startup() {
   }
   if (serverBrain()) {
     modelName = "server";
+    // Let the boot sequence finish playing before the chats appear.
+    if (!reduceMotion) await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
     home();
     return;
   }
@@ -513,6 +515,8 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   }
   if (project) text += projectContext(project, room);
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
+  if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
+    protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -546,7 +550,7 @@ async function send(text, { hidden = false } = {}) {
     current.title = text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
-  if (!hidden) addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
+  if (!hidden) { addBubble("user", text, "", photo?.thumb, files.map((f) => f.name)).classList.add("fresh"); tone("send"); }
   updateEmpty();
   renderStudio();
   // Save the question straight away, so it survives if the iPhone closes the app mid-answer.
@@ -554,6 +558,7 @@ async function send(text, { hidden = false } = {}) {
   store.set("chats", chats);
 
   const bubble = addBubble("assistant", "");
+  bubble.classList.add("fresh");
   const ring = bubble.querySelector(".ring");
   const body = bubble.querySelector(".body");
   ring.classList.add("pulse");
@@ -596,9 +601,25 @@ async function send(text, { hidden = false } = {}) {
   const events = [];
   const images = [];
   let wasLimited = false; // the free allowance ran out and the phone brain answered
-  const show = (text) => {
-    body.innerHTML = render(note + steps + text);
+  // Text flows in at a steady pace instead of jumping in chunks as it arrives.
+  let target = "", shownLen = 0, frame = 0;
+  const paint = () => {
+    frame = 0;
+    const gap = target.length - shownLen;
+    shownLen += Math.max(2, Math.ceil(gap / 12));
+    body.innerHTML = render(target.slice(0, shownLen));
     scrollDown();
+    if (shownLen < target.length) frame = requestAnimationFrame(paint);
+  };
+  const show = (text) => {
+    const next = note + steps + text;
+    let same = 0;
+    while (same < shownLen && same < next.length && next[same] === target[same]) same++;
+    target = next;
+    shownLen = same;
+    if (reduceMotion || document.hidden) { shownLen = target.length; body.innerHTML = render(target); return scrollDown(); }
+    body.classList.add("streaming");
+    if (!frame) frame = requestAnimationFrame(paint);
   };
 
   // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
@@ -718,7 +739,7 @@ async function send(text, { hidden = false } = {}) {
           show("");
         }
       }
-      let call = store.get("tools", true) && step < 3 ? parseToolCall(visible(raw)) : null;
+      let call = store.get("tools", true) && step < (findProtocol(text) ? 6 : 3) ? parseToolCall(visible(raw)) : null;
       // Brains often say they can't check live information instead of using the search tool.
       // If that happens and search is available, search for the question anyway.
       if (!call && step === 0 && store.get("tools", true) && canSearch() && SAYS_NO_LIVE_INFO.test(visible(raw))) {
@@ -785,6 +806,8 @@ async function send(text, { hidden = false } = {}) {
     answer += `\n\`\`\`\n\n*This was cut short by the free brain's reply limit.${longReader() ? " Ask me to continue." : " Add a Gemini key in Settings › Long reading for bigger builds."}*`;
   }
   const reply = (note + steps + answer).trim();
+  cancelAnimationFrame(frame);
+  body.classList.remove("streaming");
   body.innerHTML = render(reply);
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
@@ -804,6 +827,7 @@ async function send(text, { hidden = false } = {}) {
   log("Answer finished");
   busy = false;
   setSendMode(false);
+  if (!voiceOn && !document.hidden) tone("done");
   speak(answer);
   summarise(current);
   return answer;
@@ -1633,19 +1657,43 @@ async function editCanvas(instruction) {
 // Opal can suggest a memory by ending her reply with [[remember: fact]]. Nothing is saved
 // until the user taps Save, so nothing is ever remembered behind their back.
 const SUGGESTION = /\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi;
+const FORGET = /\[\[\s*forget\s*:\s*([^\]]+?)\s*\]\]/gi;
 
 function withoutSuggestions(text) {
-  const cut = text.search(/\[\[\s*rem/i);
+  const cut = text.search(/\[\[\s*(rem|forg)/i);
   return cut === -1 ? text : text.slice(0, cut);
 }
 
+// When the user asks Opal to forget something, she names it with [[forget: …]] and it's removed.
 function takeSuggestions(text) {
+  for (const [, item] of text.matchAll(FORGET)) {
+    const want = item.trim().toLowerCase();
+    const i = memories.findIndex((m) => m.toLowerCase() === want) >= 0 ? memories.findIndex((m) => m.toLowerCase() === want)
+      : memories.findIndex((m) => m.toLowerCase().includes(want) || want.includes(m.toLowerCase()));
+    if (i >= 0) { log(`Forgot: ${memories[i]}`); memories.splice(i, 1); store.set("memories", memories); }
+  }
   const facts = [...text.matchAll(SUGGESTION)].map((m) => m[1].trim())
     .filter((f) => !memories.some((m) => m.toLowerCase() === f.toLowerCase()));
-  return { text: text.replace(SUGGESTION, "").trim(), facts };
+  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").trim(), facts };
 }
 
 function offerToRemember(bubble, facts) {
+  if (store.get("autoMemory", true)) {
+    for (const fact of facts) {
+      addMemory(fact);
+      const box = document.createElement("div");
+      box.className = "suggest";
+      box.innerHTML = `<span class="muted">Remembered: <strong></strong></span><button class="save">Undo</button>`;
+      box.querySelector("strong").textContent = fact;
+      box.querySelector(".save").onclick = () => {
+        const i = memories.lastIndexOf(fact);
+        if (i >= 0) { memories.splice(i, 1); store.set("memories", memories); renderMemories(); }
+        box.remove();
+      };
+      bubble.querySelector(".brain").before(box);
+    }
+    return;
+  }
   for (const fact of facts) {
     const box = document.createElement("div");
     box.className = "suggest";
@@ -1704,6 +1752,9 @@ function openSheet() {
   $("brief-topics").value = store.get("briefTopics", "");
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
+  $("sounds").checked = store.get("sounds", true);
+  $("auto-memory").checked = store.get("autoMemory", true);
+  renderProtocols();
   $("deep").checked = store.get("deepThinking", false);
   $("tools").checked = store.get("tools", true);
   const server = serverBrain();
@@ -1809,10 +1860,11 @@ function openVoice() {
   voiceBlocked = "";
   $("voice-input").value = "";
   hudTick();
-  // iOS only lets a page talk after a tap, so say nothing now to unlock speech for later.
-  try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
   show("voice");
-  listen();
+  // Speaking during the tap also unlocks speech on iOS for the rest of the conversation.
+  const hello = ["At your service.", "I'm listening.", "Go ahead.", "Ready when you are."][Math.floor(Math.random() * 4)];
+  voiceState("speaking", hello);
+  say(hello, listen);
 }
 
 function closeVoice() {
@@ -1864,6 +1916,7 @@ function listen() {
   let heard = "";
   $("voice-heard").textContent = "";
   voiceState("listening", "Listening…");
+  tone("listen");
   recognizer = new Recognition();
   recognizer.interimResults = true;
   recognizer.lang = navigator.language || "en-GB";
@@ -1985,6 +2038,90 @@ function say(text, then = () => {}) {
 function speak(text) {
   if (voiceOn || !store.get("speak", false)) return;
   say(text);
+}
+
+// ---------- Sounds ----------
+// Soft tones made on the fly, so there are no sound files to download. iOS mutes them with the silent switch.
+let audio = null;
+function tone(kind) {
+  if (!store.get("sounds", true)) return;
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    const notes = { send: [[660, 0, 0.07]], done: [[880, 0, 0.09], [1320, 0.08, 0.14]], listen: [[520, 0, 0.08], [780, 0.07, 0.1]] }[kind];
+    for (const [freq, at, length] of notes) {
+      const osc = audio.createOscillator(), gain = audio.createGain();
+      const t = audio.currentTime + at;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.06, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(t);
+      osc.stop(t + length + 0.02);
+    }
+  } catch {}
+}
+
+// ---------- Protocols ----------
+// Named routines, like Jarvis's. They live in Opal's instructions, so saying the name by text or voice runs them.
+let protocols = store.get("protocols", []); // [{name, steps}]
+const protocolKey = (t) => t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\b(opal|run|start|engage|initiate|activate|begin|the|my|protocol|please)\b/g, " ").replace(/\s+/g, " ").trim();
+function findProtocol(text) {
+  const key = protocolKey(text);
+  return key && protocols.find((p) => protocolKey(p.name) === key || (key.split(" ").length <= 4 && key.includes(protocolKey(p.name))));
+}
+
+function renderProtocols() {
+  const ul = $("protocols");
+  ul.replaceChildren();
+  protocols.forEach((p, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span><strong></strong><small></small></span><button aria-label="Delete">✕</button>`;
+    li.querySelector("strong").textContent = `${p.name} protocol`;
+    li.querySelector("small").textContent = p.steps;
+    li.querySelector("button").onclick = () => { protocols.splice(i, 1); store.set("protocols", protocols); renderProtocols(); };
+    ul.append(li);
+  });
+}
+
+// ---------- Greeting ----------
+// The top of the chats list greets the user like Jarvis would, with a one-line status.
+function userName() {
+  for (const m of memories) {
+    const hit = m.match(/\b(?:name is|named|called|name:)\s+([A-Z][a-z]+)/i) || m.match(/^(?:user'?s? )?name\W+([A-Z][a-z]+)/i);
+    if (hit) return hit[1].charAt(0).toUpperCase() + hit[1].slice(1);
+  }
+  return "";
+}
+
+async function greetWeather() {
+  const place = store.get("briefPlace", "");
+  if (!place) return "";
+  const cached = store.get("greetWeather", null);
+  if (cached?.place === place && Date.now() - cached.at < 30 * 60000) return cached.text;
+  try {
+    const report = await runTool({ name: "weather", arg: place });
+    const now = report.match(/Now: ([^,]+), ([\d.-]+)°C/);
+    const text = now ? `${Math.round(Number(now[2]))}° and ${now[1]} in ${place}` : "";
+    store.set("greetWeather", { place, at: Date.now(), text });
+    return text;
+  } catch { return cached?.text ?? ""; }
+}
+
+async function renderGreeting() {
+  const h = new Date().getHours();
+  const part = h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  const name = userName();
+  $("greet-hello").textContent = `${part}${name ? `, ${name}` : ""}.`;
+  const endOfToday = startOfDay(Date.now()) + 86400000;
+  const due = promises.filter((p) => !p.done && p.due && p.due < endOfToday).length;
+  const bits = [due ? `${due} thing${due > 1 ? "s" : ""} due today` : "Nothing due today",
+    serverBrain() ? "All systems online" : "Running on this iPhone"];
+  $("greet-status").textContent = bits.join(" · ");
+  const weather = await greetWeather();
+  if (weather) $("greet-status").textContent = [weather, ...bits].join(" · ");
 }
 
 // ---------- Quiet answers ----------
@@ -2183,6 +2320,7 @@ function dueLabel(time) {
 
 // Promises due today or overdue, and answers to saved questions, shown at the top of the chat list.
 function renderBanners() {
+  renderGreeting();
   const box = $("banners");
   box.replaceChildren();
   const endOfToday = startOfDay(Date.now()) + 86400000;
@@ -2564,6 +2702,9 @@ $("first-chat").onclick = newChat;
 // Anywhere on a chat, except code blocks that scroll sideways.
 edgeSwipe($("chat"), false, 1, () => $("back-btn").click(), (e) => e.target.closest?.("pre, .chips"));
 edgeSwipe($("sheet"), false, -1, () => $("close-sheet").click());
+edgeSwipe($("project"), true, 1, () => $("project-back").click());
+edgeSwipe($("canvas"), true, 1, () => $("canvas-back").click());
+edgeSwipe($("brief"), true, 1, () => $("brief-close").click());
 // On the chats list, swipe right for settings and left for a new chat.
 // A left swipe that starts on a chat shows its Delete button instead, unless it starts at the screen's right edge.
 const RIGHT_EDGE = 28;
@@ -2584,6 +2725,18 @@ $("composer").onsubmit = (e) => {
 $("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-input").value); $("memory-input").value = ""; };
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
+$("sounds").onchange = () => store.set("sounds", $("sounds").checked);
+$("auto-memory").onchange = () => store.set("autoMemory", $("auto-memory").checked);
+$("protocol-form").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $("protocol-name").value.replace(/\s*protocol\s*$/i, "").trim();
+  const steps = $("protocol-steps").value.trim();
+  if (!name || !steps) return;
+  protocols = [...protocols.filter((p) => protocolKey(p.name) !== protocolKey(name)), { name, steps }];
+  store.set("protocols", protocols);
+  $("protocol-name").value = $("protocol-steps").value = "";
+  renderProtocols();
+};
 
 // Voice settings: every voice for the user's language, best quality first. iOS loads its voices late, so fill the list again when they arrive.
 function fillVoices() {
