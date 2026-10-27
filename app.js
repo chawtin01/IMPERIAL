@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.1";
-const BUILD = 68;
+const APP_VERSION = "1.22.2";
+const BUILD = 69;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2289,6 +2289,7 @@ function loadKokoro(onProgress) {
     let KokoroTTS;
     try { ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js")); }
     catch (err) { log(`Neural voice: web build failed (${err.message}), trying another`); ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm")); }
+    log("Neural voice: code loaded, opening the voice model");
     const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "wasm",
       progress_callback: (e) => {
         if (e.status !== "progress" || !/onnx/.test(e.file ?? "")) return;
@@ -2337,6 +2338,7 @@ async function sayNeural(plain, voice, then, onProgress) {
     const parts = (plain.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) ?? [plain]).map((p) => p.trim()).filter(Boolean)
       .reduce((out, p) => { if (out.length && out.at(-1).length < 60) out[out.length - 1] += " " + p; else out.push(p); return out; }, []);
     const speed = store.get("voiceSpeed", 1);
+    log(`Neural voice: speaking ${parts.length} part(s) with ${voice}`);
     let next = tts.generate(parts[0], { voice, speed });
     for (let i = 0; i < parts.length; i++) {
       // A slow phone shouldn't leave the user waiting in silence.
@@ -3475,6 +3477,11 @@ $("voice-speed").onchange = () => store.set("voiceSpeed", Number($("voice-speed"
 $("voice-pitch").onchange = () => store.set("voicePitch", Number($("voice-pitch").value));
 $("voice-try").onclick = () => {
   const button = $("voice-try");
+  if (store.get("voiceName", "").startsWith("kokoro:") && !kokoro) {
+    button.textContent = "Loading voice…";
+    // Loading from storage can be slow on a phone; if it takes too long, say so rather than doing nothing.
+    setTimeout(() => { if (!kokoro && button.textContent === "Loading voice…") button.textContent = "Still loading. Check Code details if this stays"; }, 25000);
+  }
   say("Good evening. All systems are running, and I'm at your service.", () => (button.textContent = "Hear it"),
     (f) => {
       button.textContent = f < 0 ? "Couldn't load the voice. Tap to retry" : f < 1 ? `Downloading voice ${Math.round(f * 100)}%` : "Hear it";
