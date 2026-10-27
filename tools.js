@@ -11,7 +11,7 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[remind: what to remember | YYYY-MM-DD HH:MM]] when the user asks to be reminded of something. Their phone alerts them at that time.
 [[recall: what to look for]] to search the user's earlier chats with you by meaning, when they mention a past conversation or something they told you before.
 [[image: a detailed description of the picture]] when the user asks you to draw, make or generate an image. Describe the subject, style, colours and setting in English.
-You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead.
+You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead. Don't search for questions about yourself, your feelings or opinions, the IMPERIAL app, or the user's own life and chats: answer those from what you know, or use recall. If a search result turns out to be irrelevant, just answer without it and never mention it.
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.

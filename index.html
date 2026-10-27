@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=77">
+  <link rel="stylesheet" href="style.css?v=78">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -234,6 +234,10 @@
         <ul id="memories"></ul>
         <p class="muted notes-head">Opal's own notes: running jokes, opinions she's shared and your history together.</p>
         <ul id="opal-notes"></ul>
+        <label class="toggle"><span>Remember why<small>When a chat goes quiet, Opal notes each decision you made in it and the reason, and brings them back in later chats on the same subject.</small></span><input type="checkbox" id="why-memory"></label>
+        <p class="muted notes-head">Decisions Opal remembers, newest first.</p>
+        <p id="decisions-empty" class="muted hint-small">None yet. They appear about 15 minutes after a chat goes quiet.</p>
+        <ul id="decisions"></ul>
       </div>
 
       <h3>Protocols</h3>
@@ -420,6 +424,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=77"></script>
+  <script type="module" src="app.js?v=78"></script>
 </body>
 </html>

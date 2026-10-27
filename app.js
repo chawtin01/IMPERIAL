@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.24.0";
-const BUILD = 77;
+const APP_VERSION = "1.25.0";
+const BUILD = 78;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -548,9 +548,10 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   text += feelingsContext();
+  text += decisionsContext(query);
   text += conversationCues();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
-  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
+  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -924,6 +925,7 @@ async function send(text, { hidden = false } = {}) {
   speak(answer);
   summarise(current);
   setTimeout(() => indexMemories(), 4000);
+  setTimeout(() => catchUpDecisions(), 9000);
   return answer;
 }
 
@@ -1937,6 +1939,80 @@ function renderMemories() {
   });
 }
 
+// ---------- Why memory ----------
+// When a chat has gone quiet, a small brain notes each decision in it and the reason behind it.
+// Matching notes come back to Opal in later chats, so she remembers why, not just what.
+let decisions = store.get("decisions", []);
+const whyWords = (t) => new Set((t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).map((w) => w.slice(0, 6)));
+const WHY_SKIP = new Set(["that", "this", "with", "have", "what", "will", "your", "from", "they", "been", "were", "would", "could", "should", "about", "there", "their", "which", "when", "because", "user", "opal", "want", "just", "like", "make", "made"].map((w) => w.slice(0, 6)));
+
+async function noteDecisions(chat) {
+  const server = serverBrain();
+  if (!server) return;
+  const done = chat.decided ?? 0;
+  const fresh = chat.messages.slice(done).filter((m) => !m.hidden && m.content)
+    .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 1200)}`).join("\n\n").slice(-7000);
+  let out = "";
+  try {
+    const helper = await helperBrain(server);
+    await askServer({ ...server, model: helper }, [
+      { role: "system", content: "You read a chat between a user and their assistant, Opal, and note the decisions the user made or settled on, each with the reason behind it. Decisions include choices about their projects and apps, plans, purchases, health, work and how they want things done. Write one per line as: decision, because reason. Use the user's own words for names. At most 6 lines, no bullets. Skip anything that wasn't actually decided. If nothing was decided, reply with only NONE." },
+      { role: "user", content: `${done && chat.summary ? `Earlier in the chat (summary): ${chat.summary}\n\n` : ""}Chat "${chat.title}":\n${fresh}${/qwen/i.test(helper) ? " /no_think" : ""}` },
+    ], (t) => (out += t));
+    chat.decided = chat.messages.length;
+    store.set("chats", chats);
+    const lines = visible(out).split("\n").map((l) => l.replace(/^[-*\d.)\s]+/, "").trim()).filter((l) => l.length > 12 && !/^none\b/i.test(l)).slice(0, 6);
+    for (const text of lines) {
+      if (decisions.some((d) => d.text.toLowerCase() === text.toLowerCase())) continue;
+      decisions.push({ id: crypto.randomUUID(), at: Date.now(), chat: chat.id, title: chat.title, text: text.slice(0, 240) });
+    }
+    decisions = decisions.slice(-250);
+    store.set("decisions", decisions);
+    if (lines.length) log(`Noted ${lines.length} decisions from "${chat.title}"`);
+  } catch (err) {
+    log(`Decision notes skipped: ${err.message}`);
+  }
+}
+
+// One quiet chat at a time, so it barely touches the free allowance.
+let noting = false;
+async function catchUpDecisions() {
+  if (noting || !store.get("whyMemory", true)) return;
+  const chat = chats.find((c) => c !== current && !c.locked && Date.now() - (c.updated ?? 0) > 15 * 60000 &&
+    c.messages.filter((m) => !m.hidden).length - (c.decided ?? 0) >= 4);
+  if (!chat) return;
+  noting = true;
+  try { await noteDecisions(chat); } finally { noting = false; }
+}
+
+// The decisions that share the most words with what the user is talking about now.
+function decisionsContext(query) {
+  if (!decisions.length || !store.get("whyMemory", true)) return "";
+  const recent = (current?.messages ?? []).filter((m) => m.role === "user" && !m.hidden).slice(-3).map((m) => m.content).join(" ");
+  const want = [...whyWords(`${query} ${query} ${recent} ${current?.title ?? ""}`)].filter((w) => !WHY_SKIP.has(w));
+  if (!want.length) return "";
+  const hits = decisions.filter((d) => d.chat !== current?.id).map((d) => {
+    const have = whyWords(d.text);
+    return { d, score: want.reduce((n, w) => n + (have.has(w) ? 1 : 0), 0) };
+  }).filter((h) => h.score >= 2).sort((a, b) => b.score - a.score || b.d.at - a.d.at).slice(0, 5);
+  if (!hits.length) return "";
+  return "\n\nDecisions the user made in earlier chats that may bear on this, with their reasons (bring them up when relevant, and don't contradict them without saying why):\n" +
+    hits.map(({ d }) => `- ${d.text} (${new Date(d.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, "${d.title}")`).join("\n");
+}
+
+function renderDecisions() {
+  const ul = $("decisions");
+  ul.replaceChildren();
+  [...decisions].reverse().forEach((d) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button aria-label="Delete">✕</button>`;
+    li.querySelector("span").textContent = d.text;
+    li.querySelector("button").onclick = () => { decisions = decisions.filter((x) => x !== d); store.set("decisions", decisions); renderDecisions(); };
+    ul.append(li);
+  });
+  $("decisions-empty").hidden = decisions.length > 0;
+}
+
 function renderOpalNotes() {
   const ul = $("opal-notes");
   ul.replaceChildren();
@@ -1964,6 +2040,7 @@ function openSheet() {
   $("debrief-on").checked = store.get("debrief", true);
   $("recap-on").checked = store.get("recap", true);
   renderOpalNotes();
+  renderDecisions();
   renderBackupNote();
   renderSyncNote();
   $("deep-memory").checked = store.get("deepMemory", true);
@@ -2917,7 +2994,8 @@ async function indexMemories(limit = 48) {
 }
 
 async function deepRecall(query, except) {
-  const keyword = recallChats(query, except);
+  const why = decisionsContext(query).replace(/^\n\n[^\n]*\n/, "");
+  const keyword = (why ? `Decisions you noted, with their reasons:\n${why}\n\n` : "") + recallChats(query, except);
   if (!store.get("deepMemory", true)) return keyword;
   try {
     const [q] = await embed([query]);
@@ -3590,6 +3668,9 @@ function setAurora() {
 }
 setAurora();
 showFeeling();
+setTimeout(() => catchUpDecisions(), 8000);
+$("why-memory").checked = store.get("whyMemory", true);
+$("why-memory").onchange = (e) => store.set("whyMemory", e.target.checked);
 setInterval(setAurora, 15 * 60000);
 $("reminders-shortcut").onchange = () => store.set("remindersShortcut", $("reminders-shortcut").checked);
 $("test-reminder").onclick = () => alertOnPhone("Test from Opal", Date.now() + 2 * 60000);
