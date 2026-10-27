@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.0";
-const BUILD = 82;
+const APP_VERSION = "1.29.1";
+const BUILD = 83;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -864,6 +864,14 @@ async function send(text, { hidden = false } = {}) {
         log("Brain said it couldn't check live information, so searching anyway");
         call = { name: "search", arg: text };
       }
+      // Brains sometimes describe a picture ("Here's an illustration…") without asking for one.
+      // If the user wanted a picture, or the reply says there is one, draw it anyway.
+      if (!call && !images.length && store.get("tools", true) && step < 3 &&
+          ((!photo && WANTS_IMAGE.test(text)) || CLAIMS_IMAGE.test(visible(raw)))) {
+        log("Brain talked about a picture without drawing it, so drawing it anyway");
+        const described = visible(raw).replace(/\bhere(?:['’]s| is| are)\s+/i, "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
+        call = { name: "image", arg: `${text}. ${described}`.slice(0, 700) };
+      }
       if (!call) {
         answer = visible(raw).trim();
         ({ text: answer, facts: suggestions, next } = takeSuggestions(answer));
@@ -1027,6 +1035,8 @@ function setSendMode(generating) {
   $("jump").classList.toggle("busy", generating);
 }
 
+const WANTS_IMAGE = /\b(draw|sketch|paint|illustrate|doodle)\b|\b(generate|create|make|design|render|produce|give me)\b[\s\S]{0,60}\b(image|picture|pic|drawing|illustration|sketch|painting|portrait|logo|artwork|concept art|render|wallpaper|poster)\b/i;
+const CLAIMS_IMAGE = /\bhere(?:['’]s| is| are)\b[^.\n]{0,50}\b(image|picture|illustration|drawing|sketch|render(?:ing)?|artwork|concept art|visual|mock-?up|design)s?\b[^.\n:]*[.:—-]?/i;
 const SAYS_NO_LIVE_INFO = /real[- ]time|live (web|data|results|information|scores?)|knowledge cut-?off|(don't|do not|can't|cannot|unable to) (have )?(access|browse|check|look up|search)|up-to-date information|latest (news|results|information)|as of my (last|latest) (update|training)/i;
 
 function canSearch() {
