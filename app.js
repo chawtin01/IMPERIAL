@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.3";
-const BUILD = 70;
+const APP_VERSION = "1.22.4";
+const BUILD = 71;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1388,10 +1388,20 @@ async function summarise(chat) {
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 1500)}`).join("\n\n");
   let out = "";
   try {
-    await askServer({ ...server, model: /groq\.com/.test(server.url) ? HELPER_BRAIN : server.model }, [
+    const helper = /groq\.com/.test(server.url) && !store.get("noHelper", false) ? HELPER_BRAIN : server.model;
+    const ask = (model) => askServer({ ...server, model }, [
       { role: "system", content: "You keep a running summary of a chat between a user and their assistant, Opal. Keep every fact, decision, name, number and open question. Write at most 150 words of plain notes. Reply with only the summary." },
       { role: "user", content: `Summary so far:\n${chat.summary || "(none)"}\n\nNew messages to fold in:\n${fresh}${/qwen/i.test(server.model) ? " /no_think" : ""}` },
     ], (t) => (out += t));
+    try {
+      await ask(helper);
+    } catch (err) {
+      // Some Groq accounts don't have the small brain; use the main one from now on.
+      if (helper === server.model || !/Server replied 404/.test(err.message)) throw err;
+      store.set("noHelper", true);
+      out = "";
+      await ask(server.model);
+    }
     out = visible(out).trim();
     if (!out) return;
     chat.summary = out;
@@ -2294,7 +2304,10 @@ function loadKokoro(onProgress) {
     try { ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js")); }
     catch (err) { log(`Neural voice: web build failed (${err.message}), trying another`); ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm")); }
     log("Neural voice: code loaded, opening the voice model");
-    const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "wasm",
+    // On the phone's processor one sentence takes over ten seconds, so use the graphics chip where Safari allows it.
+    const gpu = Boolean(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+    log(`Neural voice: using the ${gpu ? "graphics chip" : "processor"}`);
+    const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: gpu ? "fp32" : "q8", device: gpu ? "webgpu" : "wasm",
       progress_callback: (e) => {
         if (e.status !== "progress" || !/onnx/.test(e.file ?? "")) return;
         kokoroProgress = e.progress / 100;
@@ -2302,6 +2315,7 @@ function loadKokoro(onProgress) {
       } });
     log("Neural voice: ready");
     kokoroListeners.forEach((fn) => fn(1));
+    kokoroListeners.clear();
     return (kokoro = tts);
   })().catch((err) => { log(`Neural voice: couldn't load (${err.message})`); kokoroLoading = null; kokoroListeners.forEach((fn) => fn(-1)); throw err; });
   return kokoroLoading;
@@ -2346,7 +2360,9 @@ async function sayNeural(plain, voice, then, onProgress) {
     let next = tts.generate(parts[0], { voice, speed });
     for (let i = 0; i < parts.length; i++) {
       // A slow phone shouldn't leave the user waiting in silence.
-      const raw = await Promise.race([next, new Promise((r) => setTimeout(() => r(null), i ? 20000 : 10000))]);
+      const started = performance.now();
+      const raw = await Promise.race([next, new Promise((r) => setTimeout(() => r(null), i ? 20000 : 15000))]);
+      if (raw && !i) log(`Neural voice: first part ready in ${((performance.now() - started) / 1000).toFixed(1)}s`);
       if (token !== speakToken) return;
       if (!raw) return fallback("speech took too long");
       if (i + 1 < parts.length) next = tts.generate(parts[i + 1], { voice, speed });
@@ -2586,7 +2602,7 @@ async function askQuietly(messages, { prefer, helper } = {}) {
   const order = [];
   const big = await builder();
   const server = serverBrain();
-  if (helper && server && /groq\.com/.test(server.url)) order.push({ ...server, model: HELPER_BRAIN });
+  if (helper && server && /groq\.com/.test(server.url) && !store.get("noHelper", false)) order.push({ ...server, model: HELPER_BRAIN });
   if (prefer === "gemini" && big) order.push(...big.models.map((model) => ({ ...big, model })));
   if (server) order.push(server);
   if (prefer !== "gemini" && big) order.push({ ...big, model: big.models[0] });
