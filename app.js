@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.5";
-const BUILD = 72;
+const APP_VERSION = "1.22.6";
+const BUILD = 73;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2353,7 +2353,9 @@ async function sayNeural(plain, voice, then, onProgress) {
     if (onProgress) return;  // "Hear it" in Settings waits for the download instead
     return saySystem(plain, then);
   }
-  const fallback = (why) => { log(`Neural voice: ${why}, using the iPhone voice`); if (token === speakToken) { speakToken++; saySystem(plain, then); } };
+  // After a failure, don't make every reply wait for the neural voice again.
+  if (store.get("neuralFailed", 0) > Date.now() - 6 * 3600000 && !onProgress) return saySystem(plain, then);
+  const fallback = (why) => { log(`Neural voice: ${why}, using the iPhone voice`); store.set("neuralFailed", Date.now()); if (token === speakToken) { speakToken++; saySystem(plain, then); } };
   try {
     const tts = kokoro;
     unlockAudio();
