@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=65">
+  <link rel="stylesheet" href="style.css?v=66">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -232,6 +232,8 @@
         <label class="toggle"><span>Remember automatically<small>Opal saves lasting facts you tell her straight away, with an Undo. Turn off to approve each one.</small></span><input type="checkbox" id="auto-memory"></label>
         <form id="memory-form"><input id="memory-input" placeholder="Add something Opal should know"><button>Add</button></form>
         <ul id="memories"></ul>
+        <p class="muted notes-head">Opal's own notes: running jokes, opinions she's shared and your history together.</p>
+        <ul id="opal-notes"></ul>
       </div>
 
       <h3>Protocols</h3>
@@ -273,6 +275,21 @@
       <h3>Privacy</h3>
       <div class="card rows">
         <label class="toggle"><span>Lock with Face ID<small>Asks for Face ID when you open IMPERIAL. To lock a single chat instead, press and hold it in your chats list.</small></span><input type="checkbox" id="lock-app"></label>
+      </div>
+
+      <h3>Backup</h3>
+      <div class="card rows">
+        <p class="muted" id="backup-note">Your iPhone can clear a web app's data if it runs short of space. Save a backup to iCloud Drive now and then: tap Back up, then Save to Files.</p>
+        <label class="toggle"><span>Include my API keys<small>Only if the backup stays in your own iCloud Drive.</small></span><input type="checkbox" id="backup-keys"></label>
+        <div class="steps-buttons"><button id="backup-now" class="pill" type="button">Back up</button><button id="restore-btn" class="text" type="button">Restore from a backup</button></div>
+        <input id="restore-input" type="file" accept=".json,application/json" hidden>
+      </div>
+
+      <h3>Companion</h3>
+      <div class="card rows">
+        <label class="toggle"><span>Evening debrief<small>After 7pm, Opal offers to go over your day and set up tomorrow.</small></span><input type="checkbox" id="debrief-on"></label>
+        <label class="toggle"><span>Weekly recap<small>On Sundays, a look back at your week with Opal.</small></span><input type="checkbox" id="recap-on"></label>
+        <button id="recap-now" class="text" type="button">Show this week's recap now</button>
       </div>
 
       <h3>Alerts on your iPhone</h3>
@@ -327,7 +344,7 @@
 
       <h3>Opal's voice</h3>
       <div class="card rows">
-        <label class="toggle"><span>Voice<small>Uses the voices on your iPhone. Download better ones in Settings, Accessibility, Spoken Content, Voices.</small></span></label>
+        <label class="toggle"><span>Voice<small>Neural voices run on your iPhone and sound most human; the first use downloads about 90 MB. The others are your iPhone's own voices (download better ones in Settings, Accessibility, Spoken Content, Voices).</small></span></label>
         <select id="voice-pick"></select>
         <label class="slider-row"><span>Speed</span><input type="range" id="voice-speed" min="0.8" max="1.2" step="0.05"></label>
         <label class="slider-row"><span>Pitch</span><input type="range" id="voice-pitch" min="0.8" max="1.2" step="0.05"></label>
@@ -373,6 +390,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=65"></script>
+  <script type="module" src="app.js?v=66"></script>
 </body>
 </html>

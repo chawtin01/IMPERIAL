@@ -1,6 +1,6 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
-import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText } from "./files.js";
+import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.20.0";
-const BUILD = 65;
+const APP_VERSION = "1.21.0";
+const BUILD = 66;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -541,6 +541,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
   if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
+  if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
@@ -1748,9 +1749,12 @@ const SUGGESTION = /\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi;
 const FORGET = /\[\[\s*forget\s*:\s*([^\]]+?)\s*\]\]/gi;
 
 const NEXT = /\[\[\s*next\s*:\s*([^\]]+?)\s*\]\]/gi;
+const MOOD = /\[\[\s*mood\s*:\s*([^\]]+?)\s*\]\]/gi;
+const NOTE = /\[\[\s*note\s*:\s*([^\]]+?)\s*\]\]/gi;
+let opalNotes = store.get("opalNotes", []);
 
 function withoutSuggestions(text) {
-  const cut = text.search(/\[\[\s*(rem|forg|next)/i);
+  const cut = text.search(/\[\[\s*(rem|forg|next|mood|note)/i);
   // Also hide a line that has only just started to become one, so it never flickers into view.
   return (cut === -1 ? text : text.slice(0, cut)).replace(/\n\s*\[\[?\s*[a-z]{0,7}$/i, "");
 }
@@ -1765,8 +1769,17 @@ function takeSuggestions(text) {
   }
   const facts = [...text.matchAll(SUGGESTION)].map((m) => m[1].trim())
     .filter((f) => !memories.some((m) => m.toLowerCase() === f.toLowerCase()));
+  for (const [, mood] of text.matchAll(MOOD)) {
+    const moods = store.get("moods", []);
+    moods.push({ at: Date.now(), mood: mood.trim().toLowerCase().slice(0, 24) });
+    store.set("moods", moods.slice(-300));
+  }
+  for (const [, note] of text.matchAll(NOTE)) {
+    const n = note.trim().slice(0, 160);
+    if (n && !opalNotes.some((x) => x.toLowerCase() === n.toLowerCase())) { opalNotes.push(n); opalNotes = opalNotes.slice(-60); store.set("opalNotes", opalNotes); }
+  }
   const next = [...text.matchAll(NEXT)].flatMap((m) => m[1].split("|")).map((q) => q.trim()).filter(Boolean).slice(0, 3);
-  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").trim(), facts, next };
+  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").trim(), facts, next };
 }
 
 function offerToRemember(bubble, facts) {
@@ -1833,6 +1846,18 @@ function renderMemories() {
   });
 }
 
+function renderOpalNotes() {
+  const ul = $("opal-notes");
+  ul.replaceChildren();
+  opalNotes.forEach((n, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button aria-label="Delete">✕</button>`;
+    li.querySelector("span").textContent = n;
+    li.querySelector("button").onclick = () => { opalNotes.splice(i, 1); store.set("opalNotes", opalNotes); renderOpalNotes(); };
+    ul.append(li);
+  });
+}
+
 function openSheet() {
   renderUsage();
   $("version").textContent = `IMPERIAL ${APP_VERSION}`;
@@ -1845,6 +1870,10 @@ function openSheet() {
   $("custom").value = store.get("custom", "");
   $("speak").checked = store.get("speak", false);
   $("sounds").checked = store.get("sounds", true);
+  $("debrief-on").checked = store.get("debrief", true);
+  $("recap-on").checked = store.get("recap", true);
+  renderOpalNotes();
+  renderBackupNote();
   $("haptics").checked = store.get("haptics", true);
   $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
@@ -1891,7 +1920,7 @@ function closeCamera() {
   cameraStream?.getTracks().forEach((t) => t.stop());
   cameraStream = null;
   recognizer?.abort();
-  speechSynthesis?.cancel();
+  quiet();
   if (busy) { controller?.abort(); engine?.interruptGenerate(); }
   openChat(current);
 }
@@ -1925,7 +1954,7 @@ async function askCamera(question, spoken = false) {
 
 function cameraListen() {
   if (busy || recognizer) return;
-  speechSynthesis?.cancel();
+  quiet();
   let heard = "";
   $("cam-mic").classList.add("listening");
   $("cam-input").placeholder = "Listening…";
@@ -1968,7 +1997,7 @@ function closeVoice() {
   show("chat");
   try { recognizer?.abort(); } catch {}
   recognizer = null;
-  try { speechSynthesis?.cancel(); } catch {}
+  quiet();
   try { if (busy) { controller?.abort(); engine?.interruptGenerate(); } } catch {}
 }
 
@@ -2006,7 +2035,7 @@ function voiceState(state, text) {
 
 function listen() {
   if (!voiceOn || recognizer) return;
-  speechSynthesis?.cancel();
+  quiet();
   let heard = "";
   $("voice-heard").textContent = "";
   voiceState("listening", "Listening…");
@@ -2109,9 +2138,8 @@ function bestVoice() {
 }
 
 // Speak a reply without the markdown, links and source lists that read badly aloud.
-function say(text, then = () => {}) {
-  if (!window.speechSynthesis) return then();
-  speechSynthesis.cancel();
+function say(text, then = () => {}, onProgress) {
+  quiet();
   const plain = text
     .replace(/```[\s\S]*?```/g, " I've put the code in the chat. ")
     .replace(/\bSources?:[\s\S]*$/i, "")
@@ -2119,6 +2147,15 @@ function say(text, then = () => {}) {
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[*`#_>]/g, "")
     .trim();
+  if (!plain) return then();
+  const picked = store.get("voiceName", "");
+  if (picked.startsWith("kokoro:")) return sayNeural(plain, picked.slice(7), then, onProgress);
+  saySystem(plain, then);
+}
+
+function saySystem(plain, then) {
+  if (!window.speechSynthesis) return then();
+  speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(plain);
   const voice = bestVoice();
   if (voice) utterance.voice = voice;
@@ -2132,6 +2169,119 @@ function say(text, then = () => {}) {
 function speak(text) {
   if (voiceOn || !store.get("speak", false)) return;
   say(text);
+}
+
+// ---------- Backup ----------
+// Everything in one file the user saves to iCloud Drive: chats, memories, settings and shared files' text.
+const SECRET_KEYS = ["serverKey", "longKey", "lockId"];
+async function backup() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!store.get("backupKeys", false) && SECRET_KEYS.includes(k)) continue;
+    data[k] = localStorage.getItem(k);
+  }
+  const files = await allFileTexts().catch(() => ({}));
+  const blob = new Blob([JSON.stringify({ app: "IMPERIAL", version: APP_VERSION, made: new Date().toISOString(), data, files })], { type: "application/json" });
+  const name = `IMPERIAL backup ${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([blob], name, { type: "application/json" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+    store.set("backupAt", Date.now());
+    renderBackupNote();
+    if (!$("list").hidden) renderBanners();
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Couldn't make the backup: ${err.message}`);
+  }
+}
+
+async function restore(file) {
+  try {
+    const backup = JSON.parse(await file.text());
+    if (backup.app !== "IMPERIAL" || !backup.data) throw new Error("that isn't an IMPERIAL backup");
+    if (!confirm(`Restore the backup from ${new Date(backup.made).toLocaleString()}? It replaces your chats, memories and settings on this iPhone.`)) return;
+    const keep = Object.fromEntries(SECRET_KEYS.map((k) => [k, localStorage.getItem(k)]));
+    localStorage.clear();
+    for (const [k, v] of Object.entries(backup.data)) localStorage.setItem(k, v);
+    for (const [k, v] of Object.entries(keep)) if (v !== null && localStorage.getItem(k) === null) localStorage.setItem(k, v);
+    for (const [id, text] of Object.entries(backup.files ?? {})) await saveFileText(id, text);
+    location.reload();
+  } catch (err) {
+    alert(`Couldn't restore: ${err.message}`);
+  }
+}
+
+function renderBackupNote() {
+  const at = store.get("backupAt", 0);
+  $("backup-note").textContent = (at ? `Last backup: ${new Date(at).toLocaleDateString([], { day: "numeric", month: "long" })}. ` : "No backup yet. ") +
+    "Your iPhone can clear a web app's data if it runs short of space, so save a backup to iCloud Drive now and then: tap Back up, then Save to Files.";
+}
+
+// ---------- Neural voice ----------
+// Kokoro, a small open voice model, runs on the iPhone itself and sounds far more human than the system voices.
+const KOKORO_VOICES = [["bm_george", "George · British, deep"], ["bm_lewis", "Lewis · British, calm"], ["bm_fable", "Fable · British, bright"],
+  ["bf_emma", "Emma · British"], ["bf_isabella", "Isabella · British"], ["af_heart", "Heart · American"], ["am_michael", "Michael · American"]];
+let kokoroLoading = null;
+function loadKokoro(onProgress = () => {}) {
+  kokoroLoading ??= (async () => {
+    const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
+    return KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "wasm",
+      progress_callback: (e) => { if (e.status === "progress" && /onnx/.test(e.file ?? "")) onProgress(e.progress / 100); } });
+  })().catch((err) => { kokoroLoading = null; throw err; });
+  return kokoroLoading;
+}
+
+let speakToken = 0, speakSource = null;
+// Stops whatever Opal is saying, neural or system voice.
+function quiet() {
+  speakToken++;
+  try { speakSource?.stop(); } catch {}
+  speakSource = null;
+  try { window.speechSynthesis?.cancel(); } catch {}
+}
+
+function unlockAudio() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch {}
+}
+
+async function sayNeural(plain, voice, then, onProgress) {
+  const token = ++speakToken;
+  try {
+    const tts = await loadKokoro(onProgress);
+    unlockAudio();
+    // Play out loud even with the silent switch on, like a call or a video would.
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
+    const parts = (plain.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) ?? [plain]).map((p) => p.trim()).filter(Boolean)
+      .reduce((out, p) => { if (out.length && out.at(-1).length < 60) out[out.length - 1] += " " + p; else out.push(p); return out; }, []);
+    const speed = store.get("voiceSpeed", 1);
+    let next = tts.generate(parts[0], { voice, speed });
+    for (let i = 0; i < parts.length; i++) {
+      const raw = await next;
+      if (token !== speakToken) return;
+      if (i + 1 < parts.length) next = tts.generate(parts[i + 1], { voice, speed });
+      await new Promise((resolve) => {
+        const buffer = audio.createBuffer(1, raw.audio.length, raw.sampling_rate);
+        buffer.copyToChannel(raw.audio, 0);
+        const src = audio.createBufferSource();
+        src.buffer = buffer;
+        src.connect(audio.destination);
+        src.onended = resolve;
+        speakSource = src;
+        src.start();
+      });
+      if (token !== speakToken) return;
+    }
+    then();
+  } catch (err) {
+    log(`Neural voice: ${err.message}`);
+    if (token === speakToken) saySystem(plain, then);
+  } finally {
+    try { if (navigator.audioSession && token === speakToken) navigator.audioSession.type = "auto"; } catch {}
+  }
 }
 
 // ---------- Feel: haptics, radial menu, message gestures, next steps ----------
@@ -2153,6 +2303,7 @@ function haptic() {
 }
 document.addEventListener("click", (e) => {
   if (e.isTrusted && e.target.closest?.("button, .item, label.toggle, .starters button")) haptic();
+  if (e.isTrusted) unlockAudio();
 }, true);
 
 // A circle of actions around the finger, like a heads-up display.
@@ -2376,7 +2527,7 @@ const chatHistory = (chat, upTo = chat.messages.length, count = 8) =>
 // ---------- Under each answer: fact-check and second opinion ----------
 function addActions(bubble, msg) {
   bubble.querySelector(".actions")?.remove();
-  if (!msg.content || msg.content.startsWith("(Something went wrong")) return;
+  if (!msg.content || msg.opener || msg.content.startsWith("(Something went wrong")) return;
   const bar = document.createElement("div");
   bar.className = "actions";
   bar.innerHTML = `<button class="check-btn">Fact-check</button><button class="second-btn">Second opinion</button>`;
@@ -2492,7 +2643,7 @@ function recallChats(query, except) {
 // ---------- Promise keeper ----------
 // When the user says they need or plan to do something, Opal adds it to a list and reminds them when it's due.
 let promises = store.get("promises", []);
-const PROMISE_HINT = /\b(i need to|i have to|i've got to|i got to|i gotta|i must|i should|i'll|i will|i'm going to|i am going to|remind me|don't let me forget|i promised|i plan to)\b/i;
+const PROMISE_HINT = /\b(i need to|i have to|i've got to|i got to|i gotta|i must|i should|i'll|i will|i'm going to|i am going to|remind me|don't let me forget|i promised|i plan to|interview|exam|appointment|match|meeting|date|trip|holiday|flight|party|tomorrow|tonight|next week)\b/i;
 
 function savePromises() {
   store.set("promises", promises);
@@ -2503,7 +2654,7 @@ async function notePromises(text, chat, bubble) {
   if (!PROMISE_HINT.test(text) || !serverBrain() || /\[\[\s*remind/i.test(chat.messages.at(-1)?.content ?? "")) return;
   try {
     const out = await askQuietly([
-      { role: "system", content: `You find commitments in the user's message: things they say they need, plan or promise to do themselves. Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. Reply with ONLY a JSON array like [{"task":"Call the dentist","due":"2026-10-30 09:00"}], with due as null when no day is given. Ignore wishes, opinions, past events and things for other people. If there are none, reply [].` },
+      { role: "system", content: `You find commitments and coming events in the user's message: things they say they need, plan or promise to do themselves, and things coming up in their own life (an interview, exam, appointment, match, trip). Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. Reply with ONLY a JSON array like [{"task":"Call the dentist","due":"2026-10-30 09:00"}], with due as null when no day is given. Ignore wishes, opinions, past events and things for other people. If there are none, reply [].` },
       { role: "user", content: text },
     ], { helper: true });
     const found = JSON.parse(out.match(/\[[\s\S]*\]/)?.[0] ?? "[]");
@@ -2537,17 +2688,92 @@ function dueLabel(time) {
 }
 
 // Promises due today or overdue, and answers to saved questions, shown at the top of the chat list.
+// ---------- Companion: callbacks, debrief, recap ----------
+// Things that were due in the last few days and haven't been talked about since.
+function callbackDue() {
+  const now = Date.now();
+  return promises.find((p) => p.due && p.due < now - 30 * 60000 && p.due > now - 3 * 86400000 && !p.followed);
+}
+
+function talkAbout(title, opening, extra = {}) {
+  newChat();
+  current.title = title;
+  $("chat-title").textContent = title;
+  current.messages.push({ role: "assistant", content: opening, opener: true, ...extra });
+  store.set("chats", chats);
+  openChat(current);
+}
+
+function startCallback(p) {
+  p.followed = true;
+  savePromises();
+  const task = p.task.charAt(0).toLowerCase() + p.task.slice(1);
+  const openers = [`How did ${task} go?`, `So, ${task}. How did it go?`, `I've been meaning to ask: how did ${task} go?`];
+  talkAbout(p.task, openers[Math.floor(Math.random() * openers.length)]);
+}
+
+function dayDigest(from, to) {
+  const inRange = (t) => t >= from && t < to;
+  const talked = chats.filter((c) => c.messages.length && inRange(c.updated ?? 0))
+    .map((c) => `- ${c.title}${c.summary ? `: ${c.summary.slice(0, 200)}` : ""}`).slice(0, 12);
+  const done = promises.filter((p) => p.done && inRange(p.doneAt ?? p.made ?? 0)).map((p) => `- ${p.task}`);
+  const open = promises.filter((p) => !p.done).slice(0, 10).map((p) => `- ${p.task}${p.due ? ` (${dueLabel(p.due)})` : ""}`);
+  const moods = store.get("moods", []).filter((m) => inRange(m.at)).map((m) => m.mood);
+  return [talked.length && `What we talked about:\n${talked.join("\n")}`, done.length && `Done:\n${done.join("\n")}`,
+    open.length && `Still open:\n${open.join("\n")}`, moods.length && `Moods noticed: ${moods.join(", ")}`].filter(Boolean).join("\n\n") || "Nothing recorded.";
+}
+
+function startDebrief() {
+  store.set("debriefDay", new Date().toDateString());
+  newChat();
+  current.title = "Evening debrief";
+  $("chat-title").textContent = current.title;
+  send(`Start my evening debrief. Ask me how today went, reflect briefly on what you know about my day (below), celebrate what went well, and help me set up tomorrow. One question at a time, warm and brief.\n\nMy day so far:\n${dayDigest(startOfDay(Date.now()), Date.now() + 1)}`, { hidden: true });
+}
+
+function startRecap() {
+  store.set("recapWeek", weekId());
+  newChat();
+  current.title = "Your week";
+  $("chat-title").textContent = current.title;
+  send(`Give me my weekly recap: a warm, honest look back at my week with you, from what's below. Use a few short parts with bold headings (such as **Highlights**, **Done**, **How you've been** and **Next week**), then ask one question about next week.\n\nMy week:\n${dayDigest(Date.now() - 7 * 86400000, Date.now() + 1)}`, { hidden: true });
+}
+
+function weekId() {
+  const d = new Date();
+  return `${d.getFullYear()}-${Math.floor((startOfDay(d.getTime()) - new Date(d.getFullYear(), 0, 1).getTime()) / (7 * 86400000))}`;
+}
+
 function renderBanners() {
   renderGreeting();
   const box = $("banners");
   box.replaceChildren();
+  const banner = (html, label, run) => {
+    const b = document.createElement("div");
+    b.className = "banner";
+    b.innerHTML = `<span>${html}</span><button>${label}</button>`;
+    b.querySelector("button").onclick = run;
+    box.append(b);
+    return b;
+  };
+  const due = serverBrain() && callbackDue();
+  if (due) banner(`<span class="with-icon">Opal wants to know how <strong></strong> went</span>`, "Reply", () => startCallback(due))
+    .querySelector("strong").textContent = due.task.charAt(0).toLowerCase() + due.task.slice(1);
+  const hour = new Date().getHours();
+  if (serverBrain() && store.get("debrief", true) && hour >= 19 && store.get("debriefDay", "") !== new Date().toDateString() &&
+      chats.some((c) => c.messages.length && (c.updated ?? 0) >= startOfDay(Date.now())))
+    banner("Evening debrief: go over today and set up tomorrow", "Start", startDebrief);
+  if (serverBrain() && store.get("recap", true) && new Date().getDay() === 0 && hour >= 12 && store.get("recapWeek", "") !== weekId())
+    banner("Your weekly recap is ready", "Open", startRecap);
+  if (Date.now() - store.get("backupAt", 0) > 7 * 86400000 && chats.filter((c) => c.messages.length).length >= 3)
+    banner("It's been a while since your last backup", "Back up", backup);
   const endOfToday = startOfDay(Date.now()) + 86400000;
   for (const p of promises.filter((p) => !p.done && p.due && p.due < endOfToday).slice(0, 3)) {
     const b = document.createElement("div");
     b.className = "banner";
-    b.innerHTML = `<span>You said you'd <strong></strong> · ${dueLabel(p.due)}</span><button>Done</button>`;
-    b.querySelector("strong").textContent = p.task.charAt(0).toLowerCase() + p.task.slice(1);
-    b.querySelector("button").onclick = () => { p.done = true; savePromises(); };
+    b.innerHTML = `<span><strong></strong> · ${dueLabel(p.due)}</span><button>Done</button>`;
+    b.querySelector("strong").textContent = p.task;
+    b.querySelector("button").onclick = () => { p.done = true; p.doneAt = Date.now(); savePromises(); };
     box.append(b);
   }
   // Today's brief is always one tap away; if it hasn't been made yet today, tapping makes it.
@@ -2950,7 +3176,7 @@ $("copy-shortcut").onclick = (e) => { navigator.clipboard?.writeText(shortcutReq
 $("copy-key").onclick = (e) => { navigator.clipboard?.writeText(store.get("serverKey", "")); e.target.textContent = "Copied"; };
 setInterval(processQueue, 5 * 60000);
 $("close-sheet").onclick = openList;
-$("back-btn").onclick = () => { speechSynthesis?.cancel(); leaveChat(); };
+$("back-btn").onclick = () => { quiet(); leaveChat(); };
 $("delete-chat").onclick = () => {
   if (current.messages.length === 0) return leaveChat();
   if (busy) { controller?.abort(); engine?.interruptGenerate(); }
@@ -3044,14 +3270,18 @@ $("protocol-form").onsubmit = (e) => {
 
 // Voice settings: every voice for the user's language, best quality first. iOS loads its voices late, so fill the list again when they arrive.
 function fillVoices() {
-  if (!window.speechSynthesis) return ($("voice-pick").disabled = true);
   const lang = (navigator.language || "en-GB").slice(0, 2).toLowerCase();
   const quality = (v) => (/premium/i.test(v.name) ? 2 : /enhanced/i.test(v.name) ? 1 : 0);
-  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang))
+  const voices = (window.speechSynthesis?.getVoices() ?? []).filter((v) => v.lang.toLowerCase().startsWith(lang))
     .sort((a, b) => quality(b) - quality(a) || a.name.localeCompare(b.name));
   const picked = store.get("voiceName", "");
-  $("voice-pick").replaceChildren(new Option("Automatic (best available)", ""),
-    ...voices.map((v) => new Option(`${v.name} · ${v.lang}`, v.name, false, v.name === picked)));
+  const neural = document.createElement("optgroup");
+  neural.label = "Neural voices (most human)";
+  neural.append(...KOKORO_VOICES.map(([id, name]) => new Option(name, `kokoro:${id}`, false, `kokoro:${id}` === picked)));
+  const system = document.createElement("optgroup");
+  system.label = "iPhone voices";
+  system.append(...voices.map((v) => new Option(`${v.name} · ${v.lang}`, v.name, false, v.name === picked)));
+  $("voice-pick").replaceChildren(new Option("Automatic (best iPhone voice)", ""), neural, system);
 }
 fillVoices();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
@@ -3061,7 +3291,19 @@ $("voice-speed").value = store.get("voiceSpeed", 1);
 $("voice-pitch").value = store.get("voicePitch", 1);
 $("voice-speed").onchange = () => store.set("voiceSpeed", Number($("voice-speed").value));
 $("voice-pitch").onchange = () => store.set("voicePitch", Number($("voice-pitch").value));
-$("voice-try").onclick = () => say("Good evening. All systems are running, and I'm at your service.");
+$("voice-try").onclick = () => {
+  const button = $("voice-try");
+  say("Good evening. All systems are running, and I'm at your service.", () => (button.textContent = "Hear it"),
+    (f) => (button.textContent = f < 1 ? `Downloading voice ${Math.round(f * 100)}%` : "Hear it"));
+};
+$("backup-now").onclick = backup;
+$("backup-keys").checked = store.get("backupKeys", false);
+$("backup-keys").onchange = (e) => store.set("backupKeys", e.target.checked);
+$("restore-btn").onclick = () => $("restore-input").click();
+$("restore-input").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) restore(f); };
+$("debrief-on").onchange = (e) => store.set("debrief", e.target.checked);
+$("recap-on").onchange = (e) => store.set("recap", e.target.checked);
+$("recap-now").onclick = () => { if (busy) return; startRecap(); };
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
 $("project-back").onclick = closeProject;

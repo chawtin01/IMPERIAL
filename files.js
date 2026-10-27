@@ -52,6 +52,17 @@ export const saveFileText = (id, text) => texts("readwrite", (s) => s.put(text, 
 export const loadFileText = (id) => texts("readonly", (s) => s.get(id));
 export const deleteFileText = (id) => texts("readwrite", (s) => s.delete(id));
 
+// Every stored file text as { id: text }, for backups.
+export async function allFileTexts() {
+  const d = await db;
+  return new Promise((resolve, reject) => {
+    const out = {};
+    const req = d.transaction("texts").objectStore("texts").openCursor();
+    req.onsuccess = () => { const c = req.result; if (!c) return resolve(out); out[c.key] = c.value; c.continue(); };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 async function readPdf(file) {
   const pdfjs = await import(`${PDFJS}/pdf.min.mjs`);
   pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`;
