@@ -722,3 +722,4 @@ summary .linked { margin-left: 6px; color: var(--opal-bright); font-weight: 600;
 summary .linked:empty { display: none; }
 #links-card input { margin-top: 8px; }
 #routines:empty { display: none; }
+.brain-note { display: block; width: fit-content; max-width: 100%; margin: 0 0 6px; padding: 2px 9px; border-radius: 10px; background: var(--line); color: var(--muted); font-size: 11px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }

@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.30.0";
-const BUILD = 89;
+const APP_VERSION = "1.30.1";
+const BUILD = 90;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -783,7 +783,7 @@ async function send(text, { hidden = false } = {}) {
           store.set("visionModel", seer);
         }
         answeredBy = `${server.model} · server`;
-        if (server.switched) note = `*${server.switched} has used its free allowance for now, so ${server.model} answered.*\n\n`;
+        if (server.switched) note = `*${server.model} answered · ${server.switched} is out of allowance.*\n\n`;
         return;
       } catch (err) {
         // Only fall back if the server never started answering (no signal, server down).
@@ -1435,6 +1435,7 @@ function visible(raw) {
 }
 
 // Small, safe markdown: code blocks, inline code, bold, italics and links.
+const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back up)\.\*\n*)+/;
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const parts = text.split(/```/);
@@ -1453,7 +1454,13 @@ function render(text) {
       }
       return `<div class="code" data-block="${k}"><div class="code-bar"><span>${esc(lang || "code")}</span><button class="copy">Copy</button><button class="open">Open</button></div><pre><code>${esc(body)}</code></pre></div>`;
     }
-    return esc(part)
+    // Notes about which brain answered sit in a small muted line above the reply, not as a paragraph.
+    let lead = "";
+    if (i === 0) part = part.replace(BRAIN_NOTES, (m) => {
+      lead = m.trim().split(/\n+/).map((n) => `<span class="brain-note">${esc(n.slice(1, -1).replace(/\b[\w.-]+\//g, ""))}</span>`).join("");
+      return "";
+    });
+    return lead + esc(part)
       .replace(/^#{1,4} +(.+)$/gm, "<strong class=\"h\">$1</strong>")
       .replace(/^(\s*)[-*] +/gm, "$1<span class=\"dot\">•</span>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
