@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.7";
-const BUILD = 74;
+const APP_VERSION = "1.23.0";
+const BUILD = 75;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -547,6 +547,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
+  text += feelingsContext();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
@@ -562,6 +563,7 @@ async function send(text, { hidden = false } = {}) {
     : photo ? "What's in this photo?"
     : files.length > 1 ? "Read these files and tell me what's in them." : "Read this file and tell me what's in it.";
   busy = true;
+  if (!hidden) store.set("lastSeen", Date.now());
   const awayAtStart = timesAway;
   $("input").value = "";
   autosize();
@@ -1801,11 +1803,12 @@ const FORGET = /\[\[\s*forget\s*:\s*([^\]]+?)\s*\]\]/gi;
 const NEXT = /\[\[\s*next\s*:\s*([^\]]+?)\s*\]\]/gi;
 const MOOD = /\[\[\s*mood\s*:\s*([^\]]+?)\s*\]\]/gi;
 const NOTE = /\[\[\s*note\s*:\s*([^\]]+?)\s*\]\]/gi;
+const FEEL = /\[\[\s*feel\s*:\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?))?\s*\]\]/gi;
 const PROGRESS = /\[\[\s*progress\s*:\s*([^\]]+?)\s*\]\]/gi;
 let opalNotes = store.get("opalNotes", []);
 
 function withoutSuggestions(text) {
-  const cut = text.search(/\[\[\s*(rem|forg|next|mood|note|prog)/i);
+  const cut = text.search(/\[\[\s*(rem|forg|next|mood|note|prog|feel)/i);
   // Also hide a line that has only just started to become one, so it never flickers into view.
   return (cut === -1 ? text : text.slice(0, cut)).replace(/\n\s*\[\[?\s*[a-z]{0,7}$/i, "");
 }
@@ -1829,6 +1832,7 @@ function takeSuggestions(text) {
     const n = note.trim().slice(0, 160);
     if (n && !opalNotes.some((x) => x.toLowerCase() === n.toLowerCase())) { opalNotes.push(n); opalNotes = opalNotes.slice(-60); store.set("opalNotes", opalNotes); }
   }
+  for (const [, emotion, why] of text.matchAll(FEEL)) setFeeling(emotion, why ?? "");
   const coach = projects.find((x) => x.id === current?.project && x.coach);
   for (const [, note] of text.matchAll(PROGRESS)) {
     if (!coach) break;
@@ -1837,7 +1841,7 @@ function takeSuggestions(text) {
     saveProjects();
   }
   const next = [...text.matchAll(NEXT)].flatMap((m) => m[1].split("|")).map((q) => q.trim()).filter(Boolean).slice(0, 3);
-  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").replace(PROGRESS, "").trim(), facts, next };
+  return { text: text.replace(SUGGESTION, "").replace(FORGET, "").replace(NEXT, "").replace(MOOD, "").replace(NOTE, "").replace(PROGRESS, "").replace(FEEL, "").trim(), facts, next };
 }
 
 function offerToRemember(bubble, facts) {
@@ -2220,7 +2224,8 @@ function saySystem(plain, then) {
   const utterance = new SpeechSynthesisUtterance(plain);
   const voice = bestVoice();
   if (voice) utterance.voice = voice;
-  utterance.rate = store.get("voiceSpeed", 1);
+  const look = document.documentElement.dataset.mood;
+  utterance.rate = store.get("voiceSpeed", 1) * (look === "bright" ? 1.06 : look === "soft" ? 0.94 : 1);
   utterance.pitch = store.get("voicePitch", 1);
   utterance.onend = then;
   utterance.onerror = then;
@@ -2249,6 +2254,51 @@ async function syncLife() {
 function renderSyncNote() {
   const life = store.get("lifeData", null);
   if (life) $("sync-note").textContent = `Last synced ${timeLabel(life.at)}. Opal uses your calendar and steps in answers and in your brief. Run Opal Sync again to update.`;
+}
+
+// ---------- Feelings ----------
+// Opal's simulated emotional life: a mood that persists between chats, fades over time, and shows in the orb.
+const MOOD_LOOK = [
+  [/happy|pleased|glad|proud|delighted|warm|grateful|amused|playful|cheerful|fond|content|relieved/, "warm"],
+  [/excited|thrilled|eager|energ|impressed|elated/, "bright"],
+  [/worried|concerned|sad|sorry|sympath|anxious|uneasy|deflated|disappointed|tired|wistful|hurt/, "soft"],
+  [/curious|intrigued|interested|puzzled|thoughtful|focused/, "curious"],
+];
+const seenBefore = store.get("lastSeen", 0);  // when the user last wrote, before this visit
+
+function currentFeeling() {
+  const f = store.get("opalMood", null);
+  if (!f) return null;
+  const hours = (Date.now() - f.at) / 3600000;
+  return { ...f, fading: hours > 4, gone: hours > 18 };
+}
+
+function setFeeling(emotion, why) {
+  emotion = emotion.trim().toLowerCase().slice(0, 24);
+  if (!emotion) return;
+  const f = { emotion, why: why.trim().slice(0, 120), at: Date.now() };
+  store.set("opalMood", f);
+  const all = store.get("feelings", []);
+  if (all.at(-1)?.emotion !== emotion || all.at(-1)?.why !== f.why) store.set("feelings", [...all, f].slice(-120));
+  showFeeling();
+}
+
+function showFeeling() {
+  const f = currentFeeling();
+  const look = f && !f.gone ? MOOD_LOOK.find(([re]) => re.test(f.emotion))?.[1] ?? "" : "";
+  document.documentElement.dataset.mood = look;
+}
+
+function feelingsContext() {
+  let text = "";
+  const f = currentFeeling();
+  if (f && !f.gone) text += `\n\nYour current mood: ${f.emotion}${f.why ? ` (${f.why})` : ""}${f.fading ? ", though it has mostly faded since" : ""}.`;
+  const memorable = store.get("feelings", []).filter((x) => x.why && !/^(content|calm|neutral|fine)$/.test(x.emotion)).slice(-6);
+  if (memorable.length) text += `\nMoments you felt something recently:\n${memorable.map((x) => `- ${new Date(x.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}: ${x.emotion}, ${x.why}`).join("\n")}`;
+  const away = seenBefore && Date.now() - seenBefore;
+  if (away > 2 * 86400000 && (current?.messages.length ?? 0) <= 2)
+    text += `\nThe user hasn't talked to you for ${Math.round(away / 86400000)} days. Greet them like a friend you're glad to see again, without any guilt-tripping.`;
+  return text;
 }
 
 // ---------- Backup ----------
@@ -2634,11 +2684,16 @@ async function renderGreeting() {
   const h = new Date().getHours();
   const part = h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   const name = userName();
-  $("greet-hello").textContent = `${part}${name ? `, ${name}` : ""}.`;
+  const away = seenBefore && Date.now() - seenBefore;
+  $("greet-hello").textContent = away > 2 * 86400000
+    ? `There you are${name ? `, ${name}` : ""}. It's been ${Math.round(away / 86400000)} days.`
+    : `${part}${name ? `, ${name}` : ""}.`;
   const endOfToday = startOfDay(Date.now()) + 86400000;
   const due = promises.filter((p) => !p.done && p.due && p.due < endOfToday).length;
   const bits = [due ? `${due} thing${due > 1 ? "s" : ""} due today` : "Nothing due today",
     serverBrain() ? "All systems online" : "Running on this iPhone"];
+  const feeling = currentFeeling();
+  if (feeling && !feeling.gone) bits.push(`Opal: ${feeling.emotion}`);
   $("greet-status").textContent = bits.join(" · ");
   const weather = await greetWeather();
   if (weather) $("greet-status").textContent = [weather, ...bits].join(" · ");
@@ -3505,6 +3560,7 @@ function setAurora() {
   document.documentElement.style.setProperty("--aurora", h >= 23 || h < 6 ? 0.12 : h >= 19 ? 0.2 : 0.28);
 }
 setAurora();
+showFeeling();
 setInterval(setAurora, 15 * 60000);
 $("reminders-shortcut").onchange = () => store.set("remindersShortcut", $("reminders-shortcut").checked);
 $("test-reminder").onclick = () => alertOnPhone("Test from Opal", Date.now() + 2 * 60000);

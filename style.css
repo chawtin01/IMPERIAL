@@ -511,3 +511,14 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #opal-notes li span { flex: 1; }
 #opal-notes li button { color: var(--muted); }
 .diag-text { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 50vh; overflow-y: auto; background: var(--field); border-radius: 10px; padding: 10px; }
+
+/* Opal's mood shows in every orb */
+.ring::before, .ring::after { transition: filter 1.2s ease; }
+:root[data-mood="warm"] .ring::before { filter: hue-rotate(28deg) saturate(1.25) brightness(1.08); }
+:root[data-mood="warm"] .ring { box-shadow: 0 0 26px rgba(214, 90, 200, 0.55), inset 0 0 18px rgba(150, 40, 140, 0.5); }
+:root[data-mood="bright"] .ring::before { filter: saturate(1.5) brightness(1.3); animation-duration: 4s; }
+:root[data-mood="bright"] .ring { box-shadow: 0 0 34px var(--opal-bright), inset 0 0 20px var(--opal); }
+:root[data-mood="soft"] .ring::before { filter: hue-rotate(-30deg) saturate(0.75) brightness(0.85); animation-duration: 18s; }
+:root[data-mood="soft"] .ring::after { animation-duration: 24s, 10s; }
+:root[data-mood="soft"] .ring { box-shadow: 0 0 18px rgba(70, 60, 170, 0.5), inset 0 0 16px rgba(40, 30, 110, 0.6); }
+:root[data-mood="curious"] .ring::before { filter: hue-rotate(-12deg) brightness(1.1); animation-duration: 7s; }
