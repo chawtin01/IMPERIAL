@@ -510,3 +510,4 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #opal-notes li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
 #opal-notes li span { flex: 1; }
 #opal-notes li button { color: var(--muted); }
+.diag-text { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 50vh; overflow-y: auto; background: var(--field); border-radius: 10px; padding: 10px; }

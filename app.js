@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.2";
-const BUILD = 69;
+const APP_VERSION = "1.22.3";
+const BUILD = 70;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -132,7 +132,11 @@ addEventListener("unhandledrejection", (e) => log(`[unhandled] ${e.reason?.messa
 
 let deviceInfo = "";
 function renderDiag() {
-  $("diag-text").textContent = deviceInfo + "\n\n" + store.get("log", []).join("\n");
+  const text = deviceInfo + "\n\n" + store.get("log", []).join("\n");
+  $("diag-text").textContent = text;
+  // Newest first in Settings, so the latest problem is on screen without scrolling.
+  const settings = document.getElementById("sheet-diag-text");
+  if (settings) settings.textContent = `IMPERIAL ${APP_VERSION}\n${store.get("log", []).slice().reverse().join("\n")}\n\n${deviceInfo}`;
 }
 
 async function collectDeviceInfo() {
@@ -3337,6 +3341,8 @@ $("list-models").onclick = async () => {
   }
 };
 $("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
+$("sheet-diag-copy").onclick = (e) => { navigator.clipboard?.writeText($("sheet-diag-text").textContent); e.target.textContent = "Copied"; };
+$("sheet-diag").ontoggle = renderDiag;
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
 $("new-btn").onclick = newChat;
 $("menu-btn").onclick = openSheet;
