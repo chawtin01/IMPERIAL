@@ -1,5 +1,7 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v78";
+const CACHE = "imperial-v79";
+// Where the page keeps the notification service's address, so a push can fetch its words.
+const PUSH = "imperial-push";
 const SHELL = ["./", "index.html", "style.css", "app.js", "persona.js", "tools.js", "files.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/JosefinSans.woff2"];
 
@@ -10,7 +12,7 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) =>
-    Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+    Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -27,4 +29,36 @@ self.addEventListener("fetch", (e) => {
       })
       .catch(() => caches.match(e.request))
   );
+});
+
+// A push from the notification service carries no words (that would need encrypting),
+// so fetch what's waiting from the service and show it. iPhones require every push to show something.
+self.addEventListener("push", (e) => {
+  e.waitUntil((async () => {
+    let notes = [];
+    try {
+      const config = await (await caches.open(PUSH)).match("config");
+      const { url, token } = await config.json();
+      notes = await (await fetch(`${url}/pending?token=${encodeURIComponent(token)}`)).json();
+    } catch {}
+    if (!notes.length) notes = [{ title: "Opal", body: "I've got something for you.", url: "./" }];
+    for (const n of notes.slice(-4)) {
+      await self.registration.showNotification(n.title || "Opal", { body: n.body, tag: n.id, icon: "icons/icon-192.png", data: { url: n.url || "./" } });
+    }
+  })());
+});
+
+// Tapping a notification opens IMPERIAL where it points, or tells the open app to go there.
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "./", self.registration.scope).href;
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (open.length) {
+      await open[0].focus();
+      open[0].postMessage({ go: url });
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
 });

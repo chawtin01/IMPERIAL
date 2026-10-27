@@ -8,14 +8,21 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
 [[read: https://example.com/page]] to read a web page, such as a link the user sends.
 [[event: title | YYYY-MM-DD HH:MM | duration like 1h or 30m | place]] when the user asks for a calendar event. Place is optional. The app gives them an Add to Calendar button, with an alert at the start time.
-[[remind: what to remember | YYYY-MM-DD HH:MM]] when the user asks to be reminded of something. Their phone alerts them at that time.
+[[remind: what to remember | YYYY-MM-DD HH:MM]] when the user asks to be reminded of something. Their phone alerts them at that time. For "when I get home" or "when I get to work", use [[remind: what to remember | arrive home]] (or arrive work) instead.
 [[recall: what to look for]] to search the user's earlier chats with you by meaning, when they mention a past conversation or something they told you before.
 [[image: a detailed description of the picture]] when the user asks you to draw, make or generate an image. Describe the subject, style, colours and setting in English.
+[[list: add | list name | item, item]] to add to one of the user's lists (shopping, packing, ideas, anything). Also [[list: tick | name | item]] when something's been got or done, [[list: remove | name | item]], [[list: clear | name]] to take ticked items off, and [[list: show | name]] to see it. Use the list name the user uses, and add to an existing list when one fits.
+[[habit: add | habit, in a few words]] when the user wants to build a daily habit, [[habit: done | habit]] when they say they've done one today, and [[habit: show]] for their streaks.
+[[spend: amount | where | category | YYYY-MM-DD]] to log money the user spent, from what they tell you or a receipt photo (use the receipt's total and date). Categories: groceries, eating out, transport, shopping, bills, fun, health, other. [[spending: this month]] (or last month) for a summary against their budget.
+[[watch: what to watch for]] when the user wants to hear when something happens or changes: a price dropping below an amount, tickets going on sale, news on a subject. Opal checks for them a few times a day.
+[[save: https://link]] to put an article in the user's Listen later queue, which Opal reads to them as a spoken briefing.
+[[translator: language]] when the user wants help talking with someone in another language. It opens the live translator.
+[[nearby: what]] for places near the user right now, such as a pharmacy, cafe, petrol station or a shop's name. It needs their location, which is given below when they've allowed it.
 You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead. Don't search for questions about yourself, your feelings or opinions, the IMPERIAL app, or the user's own life and chats: answer those from what you know, or use recall. If a search result turns out to be irrelevant, just answer without it and never mention it.
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
@@ -249,13 +256,66 @@ async function groqSearch(query, server) {
 }
 
 // Jina's free reader turns any web page into plain text, and allows requests from web apps.
-async function read(url) {
+export async function read(url) {
   url = url.trim().replace(/^<|>$/g, "");
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
   const res = await fetch(`https://r.jina.ai/${url}`, { headers: { Accept: "text/plain" }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`the page couldn't be read (${res.status})`);
   const text = (await res.text()).replace(/\n{3,}/g, "\n\n").trim();
   return `Contents of ${url}:\n${text.slice(0, 6000)}${text.length > 6000 ? "\n[cut short]" : ""}`;
+}
+
+// ---------- Places near the user (OpenStreetMap, no key needed) ----------
+// "Pharmacy" matches the place's type; "Tesco" matches its name. Opening hours come as OpenStreetMap writes them.
+const PLACE_WORDS = { chemist: "pharmacy", pharmacies: "pharmacy", petrol: "fuel", "petrol station": "fuel", "gas station": "fuel",
+  "coffee": "cafe", "coffee shop": "cafe", "café": "cafe", cafes: "cafe", pub: "pub", pubs: "pub", bar: "bar", gym: "fitness_centre",
+  gyms: "fitness_centre", doctor: "doctors", gp: "doctors", "cash machine": "atm", cashpoint: "atm", toilet: "toilets",
+  toilets: "toilets", "post office": "post_office", restaurant: "restaurant", restaurants: "restaurant", takeaway: "fast_food",
+  "fast food": "fast_food", hospital: "hospital", "a&e": "hospital", dentist: "dentist", vet: "veterinary", bank: "bank",
+  library: "library", parking: "parking", "car park": "parking", "ev charger": "charging_station", "charging point": "charging_station",
+  supermarket: "supermarket", supermarkets: "supermarket", hotel: "hotel", park: "park", cinema: "cinema" };
+
+export async function nearby(what, here) {
+  if (!here) return "The user hasn't allowed their location. Ask them to turn on Settings › Use my location in IMPERIAL.";
+  const word = what.toLowerCase().replace(/\b(nearest|near me|nearby|open( now)?|closest|a|an|the)\b/g, " ").replace(/[^a-z&' -]/g, "").replace(/\s+/g, " ").trim();
+  if (!word) return "Say what kind of place to look for.";
+  const kind = PLACE_WORDS[word] ?? word.replace(/s$/, "").replace(/ /g, "_");
+  const safe = (t) => t.replace(/["\\]/g, "");
+  const find = async (radius) => {
+    const query = `[out:json][timeout:20];(nwr(around:${radius},${here.lat},${here.lon})[~"^(amenity|shop|leisure|tourism|healthcare|office|craft|sport)$"~"^${safe(kind)}$",i];` +
+      `nwr(around:${radius},${here.lat},${here.lon})["name"~"${safe(word)}",i];);out center tags 40;`;
+    const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: query }), signal: AbortSignal.timeout(25000) });
+    if (!res.ok) throw new Error(`the map search replied ${res.status}`);
+    return (await res.json()).elements ?? [];
+  };
+  let found = await find(2500);
+  if (found.length < 3) found = await find(10000);
+  const places = found.map((e) => {
+    const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon, t = e.tags ?? {};
+    return { name: t.name || t.brand || kind.replace(/_/g, " "), lat, lon, t, km: distanceKm(here, { lat, lon }) };
+  }).filter((p) => p.lat).sort((a, b) => a.km - b.km).slice(0, 8);
+  if (!places.length) return `Nothing matching "${what}" on OpenStreetMap within 10 km of ${here.name || "the user"}.`;
+  const now = new Date().toLocaleString("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+  return `Places matching "${what}" near ${here.name || "the user"} (OpenStreetMap; it's ${now} now, so work out from the hours which are open):\n` +
+    places.map((p) => {
+      const street = [p.t["addr:housenumber"], p.t["addr:street"]].filter(Boolean).join(" ");
+      const dist = p.km < 1 ? `${Math.round(p.km * 1000)} m` : `${p.km.toFixed(1)} km`;
+      return `- ${p.name}, ${dist} away${street ? `, ${street}` : ""}${p.t.opening_hours ? `. Hours: ${p.t.opening_hours}` : ". Hours not listed"}. ` +
+        `Directions: https://maps.apple.com/?daddr=${p.lat},${p.lon}&q=${encodeURIComponent(p.name)}`;
+    }).join("\n");
+}
+
+export function distanceKm(a, b) {
+  const rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+// The town the user is in, from their phone's position.
+export async function placeName(lat, lon) {
+  const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, { signal: AbortSignal.timeout(10000) });
+  const p = await res.json();
+  return [p.locality || p.city, p.city && p.city !== p.locality ? p.city : "", p.principalSubdivision, p.countryName].filter(Boolean).join(", ");
 }
 
 // ---------- Calendar ----------

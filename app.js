@@ -1,15 +1,15 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
-import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl } from "./tools.js";
+import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
 // Safari's memory limit is tight, so keep the working memory small:
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.25.0";
-const BUILD = 78;
+const APP_VERSION = "1.26.0";
+const BUILD = 79;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -51,6 +51,14 @@ const SLIDES = {
   "list>project": ["100%", "-30%", "in"],
   "project>list": ["-30%", "100%", "out"],
   "canvas>chat": ["-30%", "100%", "out"],
+  "list>life": ["100%", "-30%", "in"],
+  "life>list": ["-30%", "100%", "out"],
+  "life>chat": ["100%", "-30%", "in"],
+  "chat>life": ["-30%", "100%", "out"],
+  "life>translate": ["100%", "-30%", "in"],
+  "translate>life": ["-30%", "100%", "out"],
+  "chat>translate": ["100%", "-30%", "in"],
+  "translate>chat": ["-30%", "100%", "out"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -295,6 +303,9 @@ function home() {
   if (lockOn()) showLock();
   openList();
   processQueue();
+  setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
+  // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
+  if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
   const q = new URLSearchParams(location.search).get("q");
   if (q) {
@@ -353,6 +364,7 @@ function renderList() {
     list.append(li);
   }
   renderBanners();
+  renderHabitStrip();
   const none = chats.every((c) => c.messages.length === 0);
   $("no-chats").hidden = !none;
   $("search").parentElement.hidden = none;
@@ -466,6 +478,7 @@ function openChat(chat) {
     if (m.role === "assistant") addActions(div, m);
     if (m.events) showEvents(div, m.events);
     if (m.images) showImages(div, m.images);
+    if (m.extras) showExtras(div, m.extras);
   });
   const last = chat.messages.at(-1);
   if (last?.next && last.role === "assistant") renderNext($("messages").lastElementChild, last.next);
@@ -547,11 +560,12 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
+  text += lifeContext(room);
   text += feelingsContext();
   text += decisionsContext(query);
   text += conversationCues();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
-  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
+  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and "Use my location" is a switch in Settings. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   return text;
 }
@@ -621,6 +635,8 @@ async function send(text, { hidden = false } = {}) {
   scrollDown(true);
 
   const deep = store.get("deepThinking", false);
+  // Where the user is, for local answers, if they've allowed it. Never hold the answer up for long.
+  if (store.get("useLocation", false)) await Promise.race([locate(), sleep(2500)]);
   let server = serverBrain();
   // Files too long for the usual brain go to the long-reading brain, which can take a whole book at once.
   let room = server ? 12000 : 400;
@@ -657,6 +673,7 @@ async function send(text, { hidden = false } = {}) {
   let next = [];
   const events = [];
   const images = [];
+  const extras = []; // lists, charts and buttons from the Life tools, shown under the answer
   let wasLimited = false; // the free allowance ran out and the phone brain answered
   // Text flows in at a steady pace instead of jumping in chunks as it arrives.
   let target = "", shownLen = 0, frame = 0;
@@ -837,8 +854,10 @@ async function send(text, { hidden = false } = {}) {
       log(`Tool: ${call.name}(${call.arg})`);
       const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
-        image: "Drawing" }[call.name];
-      const shown = ["event", "remind"].includes(call.name) ? call.arg.split("|")[0].trim() : call.arg.slice(0, 80);
+        image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
+        watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby" }[call.name];
+      const shown = ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
+        : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
       thinkingRow = null;
       const stepRow = trailStep(`${label} ${shown}`);
@@ -853,6 +872,13 @@ async function send(text, { hidden = false } = {}) {
         } catch (err) {
           result = `The event tool failed: ${err.message}. Use the format [[event: title | YYYY-MM-DD HH:MM | 1h | place]].`;
         }
+      } else if (call.name === "remind" && /\|\s*(arriv|when i get|get(ting)? (to|home|back))/i.test(call.arg)) {
+        const [what, when] = call.arg.split("|").map((x) => x.trim());
+        const place = when.replace(/^(arriv\w*|when i get|get(ting)?)\s*(back\s*)?(to\s*|at\s*)?/i, "").trim().toLowerCase() || "home";
+        placeReminders.push({ id: crypto.randomUUID(), what: capital(what), place, made: Date.now() });
+        savePlaceReminders();
+        result = `Done. Opal will remind them when they get to ${place}.` + (store.get("arriveSetUp", false) ? ""
+          : " It needs notifications on and a one-off Shortcuts automation for arriving there, both in Settings › Notifications; mention that in one line.") + " Confirm in one short sentence.";
       } else if (call.name === "remind") {
         try {
           const [what, when] = call.arg.split("|").map((x) => x.trim());
@@ -864,6 +890,8 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
+      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby"].includes(call.name)) {
+        result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
         result = "Done. The picture appears under your reply. Say in one short sentence what you made, and offer to change it. Don't include any link.";
@@ -904,11 +932,13 @@ async function send(text, { hidden = false } = {}) {
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }), ...(next.length && { next }) };
+  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }), ...(next.length && { next }), ...(extras.length && { extras }) };
   bubble.msgRef = saved;
   showImages(bubble, images);
   current.messages.push(saved);
   showEvents(bubble, events);
+  showExtras(bubble, extras);
+  if (events.length) syncSoon();
   attachBlocks(bubble, saved);
   addActions(bubble, saved);
   if (!voiceOn) renderNext(bubble, next);
@@ -940,6 +970,7 @@ document.addEventListener("visibilitychange", () => {
     if (lockOn() && Date.now() - hiddenAt < 60000 && !lockNeeded) $("lock").hidden = true;
     else if (lockOn()) lockNeeded = true;
     processQueue();
+    setTimeout(() => { checkWatches(); writeJournal(); syncSoon(); }, 3000);
   }
 });
 let hiddenAt = 0;
@@ -1442,7 +1473,7 @@ function showEvents(bubble, events) {
     card.querySelector(".cal strong").textContent = d.getDate();
     card.querySelector(".what strong").textContent = ev.title;
     const length = ev.reminder ? "Reminder" : ev.minutes >= 60 ? `${+(ev.minutes / 60).toFixed(1)} h` : `${ev.minutes} min`;
-    if (ev.reminder) card.querySelector("button").textContent = "Remind me";
+    if (ev.reminder) card.querySelector("button").textContent = pushOn() ? "Also add to Reminders" : "Remind me";
     card.querySelector(".what small").textContent = [eventWhen(ev), length, ev.place].filter(Boolean).join(" · ");
     // iOS opens a calendar file with an "Add to Calendar" sheet.
     card.querySelector("button").onclick = () => {
@@ -2773,7 +2804,7 @@ function userName() {
 }
 
 async function greetWeather() {
-  const place = store.get("briefPlace", "");
+  const place = store.get("briefPlace", "") || (store.get("useLocation", false) && store.get("lastPlace", null)?.name?.split(",")[0]) || "";
   if (!place) return "";
   const cached = store.get("greetWeather", null);
   if (cached?.place === place && Date.now() - cached.at < 30 * 60000) return cached.text;
@@ -2995,7 +3026,7 @@ async function indexMemories(limit = 48) {
 
 async function deepRecall(query, except) {
   const why = decisionsContext(query).replace(/^\n\n[^\n]*\n/, "");
-  const keyword = (why ? `Decisions you noted, with their reasons:\n${why}\n\n` : "") + recallChats(query, except);
+  const keyword = (why ? `Decisions you noted, with their reasons:\n${why}\n\n` : "") + journalRecall(query) + recallChats(query, except);
   if (!store.get("deepMemory", true)) return keyword;
   try {
     const [q] = await embed([query]);
@@ -3054,6 +3085,7 @@ const PROMISE_HINT = /\b(i need to|i have to|i've got to|i got to|i gotta|i must
 
 function savePromises() {
   store.set("promises", promises);
+  syncSoon();
   if (!$("list").hidden) renderBanners();
 }
 
@@ -3143,7 +3175,8 @@ function startRecap() {
   newChat();
   current.title = "Your week";
   $("chat-title").textContent = current.title;
-  send(`Give me my weekly recap: a warm, honest look back at my week with you, from what's below. Use a few short parts with bold headings (such as **Highlights**, **Done**, **How you've been** and **Next week**), then ask one question about next week.\n\nMy week:\n${dayDigest(Date.now() - 7 * 86400000, Date.now() + 1)}`, { hidden: true });
+  send(`Give me my weekly recap: a warm, honest look back at my week with you, from what's below. Use a few short parts with bold headings (such as **Highlights**, **Done**, **How you've been** and **Next week**), then ask one question about next week.\n\nMy week:\n${dayDigest(Date.now() - 7 * 86400000, Date.now() + 1)}` +
+    (habits.length ? `\n\nMy habits:\n${habitsSummary()}` : "") + (spends.length ? `\n\n${spendingSummary()}` : ""), { hidden: true });
 }
 
 function weekId() {
@@ -3166,6 +3199,23 @@ function renderBanners() {
   const due = serverBrain() && callbackDue();
   if (due) banner(`<span class="with-icon">Opal wants to know how <strong></strong> went</span>`, "Reply", () => startCallback(due))
     .querySelector("strong").textContent = due.task.charAt(0).toLowerCase() + due.task.slice(1);
+  for (const w of watches.filter((w) => w.unseen).slice(0, 2)) {
+    const b = banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-eye"/></svg><span><strong></strong>: <span class="said"></span></span></span>`, "Open", () => openWatch(w));
+    b.querySelector("strong").textContent = w.what;
+    b.querySelector(".said").textContent = w.last.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").slice(0, 140);
+  }
+  const budget = store.get("budget", 0), spent = total(monthSpends());
+  if (budget && spent > budget * 0.8 && store.get("budgetWarned", "") !== `${dayKey().slice(0, 7)}-${spent > budget ? "over" : "near"}`) {
+    banner(`${spent > budget ? "Over" : "Close to"} your budget: ${money(spent)} of ${money(budget)} this month`, "See", () => {
+      store.set("budgetWarned", `${dayKey().slice(0, 7)}-${spent > budget ? "over" : "near"}`);
+      openLife("money");
+    });
+  }
+  const back = onThisDay();
+  if (back && store.get("otdSeen", "") !== dayKey()) {
+    banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-book"/></svg>${back.label}: <span class="said"></span></span>`, "Read", () => { store.set("otdSeen", dayKey()); openLife("journal"); })
+      .querySelector(".said").textContent = `${back.text.slice(0, 70)}…`;
+  }
   const hour = new Date().getHours();
   if (serverBrain() && store.get("debrief", true) && hour >= 19 && store.get("debriefDay", "") !== new Date().toDateString() &&
       chats.some((c) => c.messages.length && (c.updated ?? 0) >= startOfDay(Date.now())))
@@ -3265,7 +3315,7 @@ async function runBrief() {
   openBriefScreen();
   $("brief-body").innerHTML = `<div class="brief-loading"><div class="ring"></div><p class="muted">Putting your brief together…</p></div>`;
   const parts = [];
-  const place = store.get("briefPlace", "");
+  const place = store.get("briefPlace", "") || (store.get("useLocation", false) && (await locate())?.name) || "";
   const topics = store.get("briefTopics", "");
   const server = serverBrain();
   try {
@@ -3278,11 +3328,16 @@ async function runBrief() {
     const events = chats.flatMap((c) => c.messages.flatMap((m) => m.events ?? []))
       .filter((e) => new Date(e.start) > Date.now() && new Date(e.start) < soon);
     if (events.length) parts.push(`Events and reminders coming up:\n${events.map((e) => `- ${e.title}, ${eventWhen(e)}`).join("\n")}`);
+    if (habits.length) parts.push(`My habits (streaks):\n${habitsSummary()}`);
+    const found = watches.filter((w) => w.hits?.at(-1)?.at > Date.now() - 36 * 3600000);
+    if (found.length) parts.push(`Things you're watching for me that came up:\n${found.map((w) => `- ${w.what}: ${w.last}`).join("\n")}`);
+    const back = onThisDay();
+    if (back) parts.push(`From my journal, ${back.label.toLowerCase()}:\n${back.text}`);
     if (topics && canSearch()) parts.push(`News:\n${await runTool({ name: "search", arg: `latest news today about ${topics}` }, server)}`);
     const data = parts.join("\n\n");
     if (!parts.length) parts.push("Nothing else is set up yet: no town for the weather, no news topics and nothing on my to-do list.");
     const text = parts.length ? await askQuietly([opalSystem(server.model), { role: "user", content:
-      `Write my ${new Date().getHours() < 12 ? "morning" : "daily"} brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day** and **News**) for only what's there. **Your day** is only for my to-dos, events and reminders; leave it out if there are none, and keep the weather under **Weather**. If the news couldn't be fetched, say so in one short line. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
+      `Write my ${new Date().getHours() < 12 ? "morning" : "daily"} brief from the information below. Use short parts with bold headings (such as **Weather**, **Your day**, **Habits**, **Watching**, **On this day** and **News**) for only what's there; keep habits to one line. **Your day** is only for my to-dos, events and reminders; leave it out if there are none, and keep the weather under **Weather**. If the news couldn't be fetched, say so in one short line. Under news, give 2 to 4 headlines, each with a one-line summary and a link. Under 170 words, no greeting (the screen already says good morning).\n\n${data}` }]) : "";
     store.set("briefToday", { day: new Date().toDateString(), text, data });
   } catch (err) {
     store.set("briefToday", { day: new Date().toDateString(), text: `*Couldn't put the brief together: ${plainError(err.message)}*`, data: parts.join("\n\n") });
@@ -3511,6 +3566,949 @@ function shortcutRequest() {
   const system = instructions(memories, store.get("custom", ""), model).split("\n- When the user asks for something they'll keep")[0] +
     "\n\nYour reply is read aloud or shown in a small window, so answer in two to four short sentences, with no lists or links.";
   return JSON.stringify({ model, max_tokens: 400, messages: [{ role: "system", content: system }, { role: "user", content: "QUESTION" }] });
+}
+
+// ---------- Life: lists, habits, spending, watches, listen later, journal ----------
+// Things Opal keeps for the user between chats. They live on the Life screen (the grid button on the chats list),
+// and Opal changes them with her tools.
+const dayKey = (t = Date.now()) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+// Noon on a day, counted back from today, so stepping by a day never trips over the clocks changing.
+const daysAgo = (n) => startOfDay(Date.now()) + 12 * 3600000 - n * 86400000;
+const firstLower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+// Loose matching for things the user names in passing: "milk" finds "Semi-skimmed milk".
+const sameThing = (a, b) => { a = a.toLowerCase().trim(); b = b.toLowerCase().trim(); return a === b || a.includes(b) || b.includes(a); };
+
+// ---------- Lists ----------
+let lists = store.get("lists", {}); // {key: {name, items: [{id, text, done}]}}
+const listKey = (name) => name.toLowerCase().replace(/\b(list|the|my)\b/g, " ").replace(/[^a-z0-9& ]/g, "").replace(/\s+/g, " ").trim() || "to do";
+function saveLists() {
+  store.set("lists", lists);
+  if (!$("life").hidden) renderLife();
+}
+function findList(name, make = false) {
+  const key = listKey(name);
+  const hit = lists[key] ?? Object.entries(lists).find(([k]) => sameThing(k, key))?.[1];
+  if (hit || !make) return hit;
+  return (lists[key] = { name: capital(key), items: [] });
+}
+function describeList(list) {
+  const open = list.items.filter((i) => !i.done), got = list.items.filter((i) => i.done);
+  return (open.length ? open.map((i) => `- ${i.text}`).join("\n") : "(nothing left on it)") + (got.length ? `\nTicked: ${got.map((i) => i.text).join(", ")}` : "");
+}
+
+function listTool(arg) {
+  const [action = "", name = "", rest = ""] = arg.split("|").map((x) => x.trim());
+  const verb = action.toLowerCase();
+  if (verb === "show" && !name) {
+    const all = Object.values(lists);
+    return all.length ? all.map((l) => `${l.name}:\n${describeList(l)}`).join("\n\n") : "The user has no lists yet.";
+  }
+  const list = findList(name || "to do", verb === "add");
+  if (!list) return `There's no list called "${name}". The user's lists: ${Object.values(lists).map((l) => l.name).join(", ") || "none yet"}.`;
+  const items = rest.split(/\s*[,;\n]\s*/).map((t) => t.trim()).filter(Boolean);
+  const find = (t) => list.items.find((i) => i.text.toLowerCase() === t.toLowerCase()) ?? list.items.find((i) => sameThing(i.text, t));
+  if (verb === "add") for (const t of items) { const had = find(t); if (had) had.done = false; else list.items.push({ id: crypto.randomUUID(), text: capital(t) }); }
+  else if (verb === "tick" || verb === "done") for (const t of items) { const had = find(t); if (had) had.done = true; }
+  else if (verb === "remove") list.items = list.items.filter((i) => !items.some((t) => i === find(t)));
+  else if (verb === "clear") list.items = list.items.filter((i) => !i.done);
+  saveLists();
+  return `${list.name} list now:\n${describeList(list)}\n\nThe list shows under your reply, where the user can tick things off. Confirm in a few words; don't repeat the whole list unless they asked to see it.`;
+}
+
+// A list inside a chat bubble, kept live: ticking here ticks it everywhere.
+function listCard(name) {
+  const card = document.createElement("div");
+  card.className = "life-card";
+  const draw = () => {
+    const list = findList(name);
+    card.replaceChildren();
+    if (!list) return card.remove();
+    const head = document.createElement("strong");
+    head.className = "h";
+    head.textContent = list.name;
+    card.append(head, listItems(list, draw));
+  };
+  draw();
+  return card;
+}
+
+function listItems(list, redraw) {
+  const ul = document.createElement("ul");
+  ul.className = "ticks";
+  for (const item of [...list.items].sort((a, b) => !!a.done - !!b.done)) {
+    const li = document.createElement("li");
+    li.className = item.done ? "done" : "";
+    li.innerHTML = `<input type="checkbox" aria-label="Got it"><span></span><button aria-label="Remove">✕</button>`;
+    li.querySelector("input").checked = !!item.done;
+    li.querySelector("span").textContent = item.text;
+    li.querySelector("input").onchange = (e) => { item.done = e.target.checked; saveLists(); redraw(); };
+    li.querySelector("button").onclick = () => { list.items = list.items.filter((i) => i !== item); saveLists(); redraw(); };
+    ul.append(li);
+  }
+  const add = document.createElement("li");
+  add.className = "add-row";
+  add.innerHTML = `<form><input placeholder="Add to ${list.name.toLowerCase()}" enterkeyhint="done" autocomplete="off"></form>`;
+  add.querySelector("form").onsubmit = (e) => {
+    e.preventDefault();
+    const input = add.querySelector("input");
+    for (const t of input.value.split(",").map((x) => x.trim()).filter(Boolean)) list.items.push({ id: crypto.randomUUID(), text: capital(t) });
+    input.value = "";
+    saveLists();
+    redraw();
+  };
+  ul.append(add);
+  return ul;
+}
+
+// ---------- Habits ----------
+let habits = store.get("habits", []); // [{id, name, days: ["2026-10-27"], made}]
+function saveHabits() {
+  store.set("habits", habits);
+  if (!$("list").hidden) renderHabitStrip();
+  if (!$("life").hidden) renderLife();
+  syncSoon();
+}
+// Days in a row, counting today once it's done and otherwise up to yesterday.
+function streak(h) {
+  let n = h.days.includes(dayKey()) ? 0 : 1, count = 0;
+  while (h.days.includes(dayKey(daysAgo(n++)))) count++;
+  return count;
+}
+const doneToday = (h) => h.days.includes(dayKey());
+function tickHabit(h, on = !doneToday(h)) {
+  h.days = on ? [...new Set([...h.days, dayKey()])].slice(-400) : h.days.filter((d) => d !== dayKey());
+  saveHabits();
+  if (on && [7, 14, 21, 30, 50, 100, 200, 365].includes(streak(h))) setFeeling("proud", `${h.name}: a ${streak(h)}-day streak`);
+}
+
+function habitTool(arg) {
+  const [action = "", name = ""] = arg.split("|").map((x) => x.trim());
+  const verb = action.toLowerCase();
+  const h = name && habits.find((x) => sameThing(x.name, name));
+  if (verb === "add" && name) {
+    if (!h) habits.push({ id: crypto.randomUUID(), name: capital(name), days: [], made: Date.now() });
+    saveHabits();
+    return `Added "${capital(name)}" to the user's habits. It's on their chats screen to tick each day, and Opal checks in each evening if it's not done. Confirm briefly.`;
+  }
+  if ((verb === "done" || verb === "tick") && name) {
+    if (!h) return `The user has no habit called "${name}". Their habits: ${habits.map((x) => x.name).join(", ") || "none"}. Offer to add it.`;
+    tickHabit(h, true);
+    return `Ticked "${h.name}" for today. Streak: ${streak(h)} day${streak(h) === 1 ? "" : "s"}. Acknowledge it briefly, like a friend would.`;
+  }
+  if (verb === "remove" && h) { habits = habits.filter((x) => x !== h); saveHabits(); return `Removed "${h.name}".`; }
+  return habits.length ? habitsSummary() : "The user has no habits set up yet.";
+}
+
+function habitsSummary() {
+  return habits.map((h) => {
+    const week = [6, 5, 4, 3, 2, 1, 0].map((n) => (h.days.includes(dayKey(daysAgo(n))) ? "x" : "-")).join("");
+    return `- ${h.name}: ${doneToday(h) ? "done today" : "not done yet today"}, ${streak(h)}-day streak, last 7 days ${week}`;
+  }).join("\n");
+}
+
+// Today's habits as chips under the greeting, ticked with a tap.
+function renderHabitStrip() {
+  const box = $("habit-strip");
+  box.replaceChildren();
+  box.hidden = !habits.length;
+  for (const h of habits) {
+    const b = document.createElement("button");
+    b.className = `chip habit${doneToday(h) ? " on" : ""}`;
+    b.innerHTML = `<svg class="inline-icon"><use href="#i-check"/></svg><span></span><small></small>`;
+    b.querySelector("span").textContent = h.name;
+    b.querySelector("small").textContent = streak(h) ? ` ${streak(h)}` : "";
+    b.onclick = () => { tickHabit(h); if (doneToday(h)) tone("done"); };
+    box.append(b);
+  }
+}
+
+// ---------- Spending ----------
+let spends = store.get("spends", []); // [{id, amount, where, category, day, at}]
+const CATEGORIES = ["groceries", "eating out", "transport", "shopping", "bills", "fun", "health", "other"];
+const money = (n) => `${store.get("currency", "£")}${n.toFixed(2)}`;
+function saveSpends() {
+  store.set("spends", spends);
+  if (!$("life").hidden) renderLife();
+  if (!$("list").hidden) renderBanners();
+}
+function monthSpends(offset = 0) {
+  const d = new Date();
+  const key = dayKey(new Date(d.getFullYear(), d.getMonth() + offset, 1).getTime()).slice(0, 7);
+  return spends.filter((s) => s.day.startsWith(key));
+}
+const total = (list) => list.reduce((n, s) => n + s.amount, 0);
+
+function spendTool(arg) {
+  const [amount = "", where = "", category = "", day = ""] = arg.split("|").map((x) => x.trim());
+  const value = Number(amount.replace(/[^\d.]/g, ""));
+  if (!value) return `Couldn't read the amount "${amount}". Use [[spend: 12.50 | where | category | YYYY-MM-DD]].`;
+  const cat = CATEGORIES.find((c) => sameThing(c, category || "other")) ?? "other";
+  const when = /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : dayKey();
+  // The same receipt twice is almost always a repeat.
+  if (spends.some((s) => s.amount === value && s.day === when && sameThing(s.where, where || "?"))) return `${money(value)} at ${where} on ${when} is already logged. Say so briefly.`;
+  spends.push({ id: crypto.randomUUID(), amount: value, where: where || "Unknown", category: cat, day: when, at: Date.now() });
+  saveSpends();
+  const month = total(monthSpends());
+  const budget = store.get("budget", 0);
+  return `Logged ${money(value)} at ${where || "an unnamed place"} (${cat}, ${when}). This month so far: ${money(month)}${budget ? ` of a ${money(budget)} budget (${Math.round((month / budget) * 100)}%)` : ""}. ` +
+    `Confirm in one short line${budget && month > budget * 0.8 ? ", and mention gently that they're close to or over budget" : ""}.`;
+}
+
+function spendingSummary(offset = 0) {
+  const list = monthSpends(offset);
+  const label = new Date(new Date().getFullYear(), new Date().getMonth() + offset, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  if (!list.length) return `Nothing logged for ${label}.`;
+  const byCat = CATEGORIES.map((c) => [c, total(list.filter((s) => s.category === c))]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+  const big = [...list].sort((a, b) => b.amount - a.amount).slice(0, 3);
+  const budget = store.get("budget", 0);
+  return `Spending for ${label}: ${money(total(list))} across ${list.length} purchases${budget ? `, against a monthly budget of ${money(budget)}` : ""}.\n` +
+    `By category: ${byCat.map(([c, n]) => `${c} ${money(n)}`).join(", ")}.\nBiggest: ${big.map((s) => `${money(s.amount)} at ${s.where} (${s.day})`).join("; ")}.`;
+}
+
+function spendingTool(arg) {
+  return spendingSummary(/last/i.test(arg) ? -1 : 0) + "\n\nGive the user a short, plain summary: where it went, and anything worth noticing. A small chart shows under your reply.";
+}
+
+// Where the money went this month, as bars.
+function spendingCard() {
+  const card = document.createElement("div");
+  card.className = "life-card";
+  const list = monthSpends();
+  const budget = store.get("budget", 0);
+  const sum = total(list);
+  card.innerHTML = `<strong class="h"></strong><div class="budget-bar" hidden><i></i></div><div class="bars"></div>`;
+  card.querySelector(".h").textContent = `${new Date().toLocaleDateString([], { month: "long" })}: ${money(sum)}${budget ? ` of ${money(budget)}` : ""}`;
+  if (budget) {
+    const bar = card.querySelector(".budget-bar");
+    bar.hidden = false;
+    bar.querySelector("i").style.width = `${Math.min(100, (sum / budget) * 100)}%`;
+    bar.classList.toggle("over", sum > budget * 0.8);
+  }
+  const top = Math.max(1, ...CATEGORIES.map((c) => total(list.filter((s) => s.category === c))));
+  for (const c of CATEGORIES) {
+    const n = total(list.filter((s) => s.category === c));
+    if (!n) continue;
+    const row = document.createElement("div");
+    row.className = "bar-row";
+    row.innerHTML = `<span></span><div><i></i></div><small></small>`;
+    row.querySelector("span").textContent = capital(c);
+    row.querySelector("i").style.width = `${(n / top) * 100}%`;
+    row.querySelector("small").textContent = money(n);
+    card.querySelector(".bars").append(row);
+  }
+  return card;
+}
+
+// A photo of a receipt goes into a new chat, and Opal logs it from there.
+async function snapReceipt(file) {
+  if (!file) return;
+  newChat();
+  current.title = "Receipt";
+  $("chat-title").textContent = current.title;
+  await pickPhoto(file);
+  renderAttachments();
+  send("Log this receipt in my spending: use its total, the shop and the date on it, and pick a category.");
+}
+
+// ---------- Watch for me ----------
+let watches = store.get("watches", []); // [{id, what, made, checked, last, hits: [{at, text}], unseen}]
+function saveWatches() {
+  store.set("watches", watches);
+  if (!$("life").hidden) renderLife();
+  if (!$("list").hidden) renderBanners();
+  syncSoon();
+}
+
+function watchTool(arg) {
+  const what = arg.trim();
+  if (!what) return "Say what to watch for.";
+  if (watches.some((w) => sameThing(w.what, what))) return `Already watching for "${what}".`;
+  watches.push({ id: crypto.randomUUID(), what, made: Date.now(), checked: 0, last: "", hits: [] });
+  saveWatches();
+  setTimeout(() => checkWatches(), 3000);
+  return `Watching for "${what}". Opal checks a few times a day${pushOn() && store.get("watchBackground", false) ? ", even when the app is closed, and sends a notification" : " while IMPERIAL is open, and puts what she finds at the top of the chats screen"}. ` +
+    "It's listed on the Life screen under Watching. Confirm briefly.";
+}
+
+// Checks each watch every few hours: a web search, then a small brain decides whether it's news.
+let watching = false;
+async function checkWatches() {
+  if (watching || busy || !serverBrain() || !canSearch() || (pushOn() && store.get("watchBackground", false))) return;
+  const due = watches.filter((w) => Date.now() - (w.checked ?? 0) > 4 * 3600000).slice(0, 2);
+  if (!due.length) return;
+  watching = true;
+  for (const w of due) {
+    try {
+      const found = await runTool({ name: "search", arg: w.what }, serverBrain());
+      const out = await askQuietly([
+        { role: "system", content: `You check a watch the user set: "${w.what}". Today is ${new Date().toLocaleDateString("en-GB", { dateStyle: "full" })}. ` +
+          `From the search results, decide whether there's something the user would want to hear about now: the condition is met, or there's genuinely new news on it.${w.last ? ` Already reported to them: "${w.last}". Don't report that again.` : ""} ` +
+          `Reply with ONLY JSON: {"hit": true or false, "summary": "one or two plain sentences with the key fact and one link"}.` },
+        { role: "user", content: found.slice(0, 5000) },
+      ], { helper: true });
+      const verdict = JSON.parse(out.match(/\{[\s\S]*\}/)?.[0] ?? "{}");
+      w.checked = Date.now();
+      if (verdict.hit && verdict.summary && verdict.summary !== w.last) {
+        w.last = verdict.summary.slice(0, 400);
+        w.hits = [...(w.hits ?? []), { at: Date.now(), text: w.last }].slice(-20);
+        w.unseen = true;
+        tone("done");
+      }
+    } catch (err) {
+      log(`Watch "${w.what}" not checked: ${err.message}`);
+      w.checked = Date.now() - 3 * 3600000;
+    }
+  }
+  watching = false;
+  saveWatches();
+}
+
+function openWatch(w) {
+  w.unseen = false;
+  saveWatches();
+  talkAbout(w.what, `On what you asked me to watch for: ${w.last}`);
+}
+
+// ---------- Listen later ----------
+let listenQueue = store.get("listen", []); // [{id, url, title, added, script, done}]
+function saveListen() {
+  store.set("listen", listenQueue.slice(-60));
+  if (!$("life").hidden) renderLife();
+}
+
+function saveForLater(url) {
+  url = url.trim().match(/https?:\/\/\S+/)?.[0]?.replace(/[)>\].,]+$/, "");
+  if (!url) return "That isn't a web link.";
+  if (!listenQueue.some((x) => x.url === url && !x.done)) listenQueue.push({ id: crypto.randomUUID(), url, title: new URL(url).hostname.replace(/^www\./, ""), added: Date.now() });
+  saveListen();
+  return "Saved to Listen later, on the Life screen. Opal reads it as a spoken briefing whenever they tap Play, which suits the car. Confirm in a few words.";
+}
+
+// Turns an article into something that sounds good read aloud. Made once and kept.
+async function scriptFor(item) {
+  if (item.script) return item.script;
+  const page = await read(item.url);
+  const out = await askQuietly([
+    { role: "system", content: "You turn a web article into a spoken briefing for someone listening while they drive. First line: TITLE: the article's title. Then the briefing: 200 to 450 words of plain spoken English, " +
+      "starting with where it's from and what it's about, then the substance in a natural order, then one line on why it matters. No lists, headings, links, markdown or emoji. Don't mention that it's a summary." },
+    { role: "user", content: page.slice(0, 14000) },
+  ]);
+  const title = out.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim();
+  if (title) item.title = title.slice(0, 120);
+  item.script = out.replace(/^\s*TITLE:.*$/im, "").trim();
+  saveListen();
+  return item.script;
+}
+
+let listening = null; // {token, item} while the player is running
+let wakeLock = null;
+async function playListen(from = null) {
+  const item = from ?? listenQueue.find((x) => !x.done);
+  if (!item) return stopListen();
+  const token = Symbol();
+  listening = { token, item };
+  renderLife();
+  try { wakeLock ??= await navigator.wakeLock?.request("screen"); } catch {}
+  try {
+    const script = await scriptFor(item);
+    if (listening?.token !== token) return;
+    renderLife();
+    say(script, () => {
+      if (listening?.token !== token) return;
+      item.done = true;
+      saveListen();
+      playListen();
+    });
+  } catch (err) {
+    if (listening?.token !== token) return;
+    log(`Listen later: ${err.message}`);
+    item.failed = plainError(err.message);
+    item.done = true;
+    saveListen();
+    playListen();
+  }
+}
+function stopListen() {
+  listening = null;
+  quiet();
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+  if (!$("life").hidden) renderLife();
+}
+
+// ---------- Journal ----------
+// Each night Opal writes up the day from your chats, habits, spending and calendar. "On this day" brings old entries back.
+let journal = store.get("journal", []); // [{day: "2026-10-27", text, upTo}]
+let journaling = false;
+function dayFacts(from, to) {
+  const inRange = (t) => t >= from && t < to;
+  const key = dayKey(from);
+  const parts = [dayDigest(from, to)];
+  const did = habits.filter((h) => h.days.includes(key)).map((h) => h.name);
+  if (did.length) parts.push(`Habits done: ${did.join(", ")}`);
+  const spent = spends.filter((s) => s.day === key);
+  if (spent.length) parts.push(`Spent: ${spent.map((s) => `${money(s.amount)} at ${s.where}`).join(", ")}`);
+  const felt = store.get("feelings", []).filter((f) => inRange(f.at) && f.why).map((f) => `${f.emotion} (${f.why})`);
+  if (felt.length) parts.push(`How Opal felt: ${felt.slice(-4).join("; ")}`);
+  const life = store.get("lifeData", null);
+  if (life && inRange(life.at)) parts.push(`From the iPhone Calendar and Health:\n${life.text.slice(0, 800)}`);
+  return parts.join("\n\n");
+}
+function lastActivity(from, to) {
+  const times = [...chats.filter((c) => c.messages.length).map((c) => c.updated ?? 0), ...spends.map((s) => s.at)].filter((t) => t >= from && t < to);
+  if (habits.some((h) => h.days.includes(dayKey(from)))) times.push(from + 1);
+  return times.length ? Math.max(...times) : 0;
+}
+
+async function writeJournal() {
+  if (journaling || busy || !store.get("journalOn", true) || !serverBrain()) return;
+  journaling = true;
+  const today = startOfDay(Date.now());
+  for (const from of [today - 86400000, today]) {
+    if (from === today && new Date().getHours() < 21) continue;
+    const to = from === today ? Date.now() : today;
+    const day = dayKey(from + 12 * 3600000);
+    const entry = journal.find((j) => j.day === day);
+    const latest = lastActivity(from, to);
+    if (!latest || (entry && entry.upTo >= latest)) continue;
+    try {
+      const text = await askQuietly([
+        { role: "system", content: `You keep the user's journal. Write the entry for ${new Date(from + 12 * 3600000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} from the facts below: ` +
+          "60 to 140 words, second person and past tense (\"You spent the morning…\"), warm and specific, like a friend who was there. Only use what's in the facts; leave out anything trivial. No heading, no list, no closing question." },
+        { role: "user", content: dayFacts(from, to) },
+      ], { helper: true });
+      journal = [...journal.filter((j) => j.day !== day), { day, text: text.trim(), upTo: Date.now() }].sort((a, b) => a.day.localeCompare(b.day));
+      store.set("journal", journal);
+    } catch (err) {
+      log(`Journal not written: ${err.message}`);
+    }
+  }
+  journaling = false;
+  if (!$("list").hidden) renderBanners();
+}
+
+// The oldest of a year, six months, a month or a week ago that has an entry.
+function onThisDay() {
+  for (const [days, label] of [[365, "A year ago today"], [182, "Six months ago"], [30, "A month ago"], [7, "A week ago today"]]) {
+    const entry = journal.find((j) => j.day === dayKey(daysAgo(days)));
+    if (entry) return { ...entry, label };
+  }
+  return null;
+}
+
+function journalRecall(query) {
+  const words = [...new Set(query.toLowerCase().match(/[a-z0-9']{3,}/g) ?? [])];
+  const hits = journal.filter((j) => words.some((w) => j.text.toLowerCase().includes(w))).slice(-3);
+  return hits.length ? `From the user's journal:\n${hits.map((j) => `- ${j.day}: ${j.text}`).join("\n")}\n\n` : "";
+}
+
+// ---------- Where the user is ----------
+// Only while IMPERIAL is open, and only when Settings › Use my location is on.
+let here = null; // {lat, lon, name, at}
+async function locate() {
+  if (!store.get("useLocation", false) || !navigator.geolocation) return null;
+  if (here && Date.now() - here.at < 10 * 60000) return here;
+  try {
+    const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000, maximumAge: 5 * 60000 }));
+    const spot = { lat: pos.coords.latitude, lon: pos.coords.longitude, at: Date.now() };
+    // Only look the town up again after moving a fair way.
+    spot.name = here?.name && distanceKm(here, spot) < 1.5 ? here.name : await placeName(spot.lat, spot.lon).catch(() => here?.name ?? "");
+    here = spot;
+    store.set("lastPlace", { name: here.name, at: here.at });
+  } catch (err) {
+    log(`Location: ${err.message}`);
+  }
+  return here;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Reminders for when the user gets somewhere. A Shortcuts automation opens IMPERIAL (or pings the notification service) on arrival.
+let placeReminders = store.get("placeReminders", []); // [{id, what, place, made}]
+function savePlaceReminders() {
+  store.set("placeReminders", placeReminders);
+  syncSoon();
+}
+function arrived(place) {
+  store.set("arriveSetUp", true);
+  const due = placeReminders.filter((r) => sameThing(r.place, place));
+  if (!due.length) return false;
+  placeReminders = placeReminders.filter((r) => !due.includes(r));
+  savePlaceReminders();
+  const things = due.map((r) => firstLower(r.what));
+  const list = things.length > 1 ? `${things.slice(0, -1).join(", ")} and ${things.at(-1)}` : things[0];
+  talkAbout(`At ${place}`, `${/home/i.test(place) ? "Welcome home." : `You're at ${place}.`} You asked me to remind you: ${list}.`);
+  say(current.messages.at(-1).content);
+  return true;
+}
+
+// ---------- Context for Opal ----------
+function lifeContext(room) {
+  if (room < 1000) return "";
+  const bits = [];
+  const ls = Object.values(lists).filter((l) => l.items.length);
+  if (ls.length) bits.push(`The user's lists: ${ls.map((l) => `${l.name} (${l.items.filter((i) => !i.done).map((i) => i.text).slice(0, 12).join(", ") || "all ticked"})`).join("; ")}.`);
+  if (habits.length) bits.push(`Their habits today:\n${habitsSummary()}`);
+  const month = monthSpends();
+  if (month.length) bits.push(`Spending this month: ${money(total(month))}${store.get("budget", 0) ? ` of a ${money(store.get("budget", 0))} budget` : ""}.`);
+  if (watches.length) bits.push(`You're watching for them: ${watches.map((w) => w.what).join("; ")}.`);
+  if (placeReminders.length) bits.push(`Reminders for when they arrive somewhere: ${placeReminders.map((r) => `${r.what} (${r.place})`).join("; ")}.`);
+  const waiting = listenQueue.filter((x) => !x.done).length;
+  if (waiting) bits.push(`${waiting} article${waiting > 1 ? "s" : ""} waiting in Listen later.`);
+  if (here && Date.now() - here.at < 3600000) bits.push(`They're in or near ${here.name || "an unknown place"} right now (${here.lat.toFixed(3)}, ${here.lon.toFixed(3)}). Use that for anything local, like the weather or places nearby.`);
+  return bits.length ? `\n\nFrom the user's Life screen:\n${bits.join("\n")}` : "";
+}
+
+// Runs one of the Life tools for a reply. Cards to show under the reply go into extras.
+async function runLifeTool(call, extras) {
+  const arg = call.arg;
+  switch (call.name) {
+    case "list": {
+      const out = listTool(arg);
+      const name = arg.split("|")[1]?.trim();
+      const list = name && findList(name);
+      if (list && !extras.some((x) => x.kind === "list" && x.name === list.name)) extras.push({ kind: "list", name: list.name });
+      return out;
+    }
+    case "habit": {
+      const out = habitTool(arg);
+      if (!extras.some((x) => x.kind === "habits")) extras.push({ kind: "habits" });
+      return out;
+    }
+    case "spend": return spendTool(arg);
+    case "spending": extras.push({ kind: "spending" }); return spendingTool(arg);
+    case "watch": return watchTool(arg);
+    case "save": return saveForLater(arg);
+    case "translator": {
+      const lang = LANGS.find(([name]) => sameThing(name, arg.trim()))?.[0];
+      if (!lang) return `The translator doesn't have ${arg}. It has ${LANGS.map(([n]) => n).join(", ")}.`;
+      extras.push({ kind: "translator", lang });
+      return `There's now an Open translator button for ${lang} under your reply. Tell them in one line how it works: tap their own language to speak, the other button for the other person, and tap a translation to show it large.`;
+    }
+    case "nearby": return await nearby(arg, await locate());
+  }
+  return `Unknown tool ${call.name}`;
+}
+
+function showExtras(bubble, extras) {
+  for (const x of extras ?? []) {
+    let el = null;
+    if (x.kind === "list") el = listCard(x.name);
+    else if (x.kind === "spending") el = spendingCard();
+    else if (x.kind === "habits" && habits.length) {
+      el = document.createElement("div");
+      el.className = "life-card";
+      el.innerHTML = `<strong class="h">Habits</strong>`;
+      el.append(habitRows());
+    } else if (x.kind === "translator") {
+      el = document.createElement("button");
+      el.className = "pill open-translator";
+      el.textContent = `Open translator · ${x.lang}`;
+      el.onclick = () => openTranslator(x.lang);
+    }
+    if (el) bubble.querySelector(".brain").before(el);
+  }
+}
+
+function habitRows(removable = false) {
+  const ul = document.createElement("ul");
+  ul.className = "habit-rows";
+  for (const h of habits) {
+    const li = document.createElement("li");
+    li.innerHTML = `<button class="tick" aria-label="Done today"><svg><use href="#i-check"/></svg></button><span></span><span class="week"></span><small></small>`;
+    li.querySelector("span").textContent = h.name;
+    li.querySelector(".tick").classList.toggle("on", doneToday(h));
+    li.querySelector(".tick").onclick = () => { tickHabit(h); ul.replaceWith(habitRows(removable)); };
+    for (const n of [6, 5, 4, 3, 2, 1, 0]) {
+      const dot = document.createElement("i");
+      if (h.days.includes(dayKey(daysAgo(n)))) dot.className = "on";
+      li.querySelector(".week").append(dot);
+    }
+    li.querySelector("small").textContent = `${streak(h)}d`;
+    if (removable) {
+      const x = document.createElement("button");
+      x.className = "remove-habit";
+      x.setAttribute("aria-label", `Stop tracking ${h.name}`);
+      x.textContent = "✕";
+      x.onclick = () => { if (confirm(`Stop tracking ${h.name}?`)) { habits = habits.filter((y) => y !== h); saveHabits(); } };
+      li.append(x);
+    }
+    ul.append(li);
+  }
+  return ul;
+}
+
+// ---------- The Life screen ----------
+let lifeTab = store.get("lifeTab", "lists");
+function openLife(tab = lifeTab) {
+  lifeTab = tab;
+  store.set("lifeTab", tab);
+  renderLife();
+  show("life");
+}
+
+function renderLife() {
+  document.querySelectorAll("#life-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === lifeTab));
+  const body = $("life-body");
+  body.replaceChildren();
+  const card = (title, note) => {
+    const c = document.createElement("div");
+    c.className = "life-card";
+    if (title) { const h = document.createElement("strong"); h.className = "h"; h.textContent = title; c.append(h); }
+    if (note) { const p = document.createElement("p"); p.className = "muted"; p.textContent = note; c.append(p); }
+    body.append(c);
+    return c;
+  };
+  const form = (placeholder, onAdd, type = "text") => {
+    const f = document.createElement("form");
+    f.className = "life-add";
+    f.innerHTML = `<input autocomplete="off" enterkeyhint="done"><button class="text" type="submit">Add</button>`;
+    f.querySelector("input").placeholder = placeholder;
+    f.querySelector("input").type = type;
+    f.onsubmit = (e) => { e.preventDefault(); const v = f.querySelector("input").value.trim(); if (v) { onAdd(v); f.querySelector("input").value = ""; } };
+    return f;
+  };
+
+  if (lifeTab === "lists") {
+    const all = Object.entries(lists);
+    if (!all.length) card("", "No lists yet. Tell Opal \"add milk to the shopping list\", or start one below.");
+    for (const [key, list] of all) {
+      const c = card(list.name);
+      const del = document.createElement("button");
+      del.className = "text corner";
+      del.textContent = "Delete";
+      del.onclick = () => { if (confirm(`Delete the ${list.name} list?`)) { delete lists[key]; saveLists(); } };
+      c.append(del, listItems(list, renderLife));
+    }
+    body.append(form("New list, e.g. Packing", (name) => { findList(name, true); saveLists(); }));
+  }
+
+  if (lifeTab === "habits") {
+    const c = card("Habits", habits.length ? "Tap the tick when you've done one today. Opal checks in at 8pm on any still to do." : "Small things you want to do every day. Add one below, or tell Opal.");
+    if (habits.length) c.append(habitRows(true));
+    body.append(form("New habit, e.g. Read for 20 minutes", (name) => { habitTool(`add | ${name}`); }));
+  }
+
+  if (lifeTab === "money") {
+    body.append(spendingCard());
+    const c = card("Log spending", "Snap a receipt and Opal logs it, or just tell her \"spent £12 on lunch\".");
+    const snap = document.createElement("button");
+    snap.className = "pill";
+    snap.innerHTML = `<svg class="inline-icon"><use href="#i-camera"/></svg>Snap a receipt`;
+    snap.onclick = () => $("receipt-input").click();
+    const budget = document.createElement("label");
+    budget.className = "slider-row";
+    budget.innerHTML = `<span>Monthly budget</span><input type="number" inputmode="decimal" min="0" placeholder="None">`;
+    budget.querySelector("input").value = store.get("budget", 0) || "";
+    budget.querySelector("input").onchange = (e) => { store.set("budget", Number(e.target.value) || 0); renderLife(); };
+    c.append(snap, budget);
+    const list = [...monthSpends(), ...monthSpends(-1)].sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at);
+    if (list.length) {
+      const recent = card("Recent");
+      const ul = document.createElement("ul");
+      ul.className = "ticks";
+      for (const s of list.slice(0, 40)) {
+        const li = document.createElement("li");
+        li.innerHTML = `<span></span><small></small><button aria-label="Remove">✕</button>`;
+        li.querySelector("span").textContent = `${money(s.amount)} · ${s.where}`;
+        li.querySelector("small").textContent = `${s.category}, ${new Date(s.day).toLocaleDateString([], { day: "numeric", month: "short" })}`;
+        li.querySelector("button").onclick = () => { spends = spends.filter((x) => x !== s); saveSpends(); };
+        ul.append(li);
+      }
+      recent.append(ul);
+    }
+  }
+
+  if (lifeTab === "watch") {
+    if (!watches.length) card("", "Ask Opal to watch for something: \"tell me if PS5 prices drop under £350\", or \"keep an eye on news about the Ashes\". Add one below too.");
+    for (const w of [...watches].reverse()) {
+      const c = card(w.what, w.last || (w.checked ? `Nothing yet. Last checked ${timeLabel(w.checked)}.` : "Not checked yet."));
+      if (w.last) c.querySelector("p").innerHTML = render(w.last);
+      const row = document.createElement("div");
+      row.className = "steps-buttons";
+      row.innerHTML = `<button class="text" type="button">Talk about it</button><button class="text" type="button">Stop watching</button>`;
+      row.children[0].onclick = () => openWatch(w);
+      row.children[1].onclick = () => { watches = watches.filter((x) => x !== w); saveWatches(); };
+      if (!w.last) row.children[0].remove();
+      c.append(row);
+    }
+    body.append(form("Watch for…", (what) => { watchTool(what); }));
+  }
+
+  if (lifeTab === "listen") {
+    const waiting = listenQueue.filter((x) => !x.done);
+    const player = card(listening ? (listening.item.script ? "Now playing" : "Preparing…") : "Listen later",
+      listening ? listening.item.title : waiting.length ? `${waiting.length} waiting. Opal reads each one as a short spoken briefing. Keep IMPERIAL open while you listen.` : "Share links to Opal (\"save this for later\") or paste one below.");
+    const controls = document.createElement("div");
+    controls.className = "player";
+    controls.innerHTML = listening
+      ? `<button class="round" aria-label="Stop"><svg><use href="#i-stop"/></svg></button><button class="text" type="button">Skip</button>`
+      : `<button class="round" aria-label="Play"><svg><use href="#i-play"/></svg></button>`;
+    controls.querySelector(".round").onclick = () => (listening ? stopListen() : playListen());
+    controls.querySelector(".round").disabled = !listening && !waiting.length;
+    const skip = controls.querySelector(".text");
+    if (skip) skip.onclick = () => { const item = listening.item; item.done = true; saveListen(); quiet(); playListen(); };
+    player.append(controls);
+    const ul = document.createElement("ul");
+    ul.className = "ticks";
+    for (const item of [...waiting, ...listenQueue.filter((x) => x.done).slice(-10).reverse()]) {
+      const li = document.createElement("li");
+      li.className = item.done ? "done" : "";
+      li.innerHTML = `<button class="play-one" aria-label="Play"><svg><use href="#i-play"/></svg></button><span></span><small></small><button aria-label="Remove">✕</button>`;
+      li.querySelector("span").textContent = item.title;
+      li.querySelector("small").textContent = item.failed ? "couldn't read" : item.done ? "played" : "";
+      li.querySelector(".play-one").onclick = () => { item.done = false; item.failed = ""; playListen(item); };
+      li.querySelector("[aria-label=Remove]").onclick = () => { listenQueue = listenQueue.filter((x) => x !== item); saveListen(); };
+      ul.append(li);
+    }
+    if (ul.children.length) card("Queue").append(ul);
+    body.append(form("Paste a link", (url) => saveForLater(url), "url"));
+  }
+
+  if (lifeTab === "journal") {
+    const back = onThisDay();
+    if (back) card(back.label, back.text);
+    const on = card("Journal", "Each night Opal writes up your day from your chats, habits, spending and calendar.");
+    const toggle = document.createElement("label");
+    toggle.className = "toggle";
+    toggle.innerHTML = `<span>Write my journal</span><input type="checkbox">`;
+    toggle.querySelector("input").checked = store.get("journalOn", true);
+    toggle.querySelector("input").onchange = (e) => store.set("journalOn", e.target.checked);
+    on.append(toggle);
+    for (const j of [...journal].reverse().slice(0, 60)) {
+      card(new Date(j.day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text);
+    }
+  }
+}
+
+// ---------- Live translator ----------
+// Two buttons: one for the user, one for the person they're talking to. Each listens in its own language,
+// translates, and speaks the result in the other. Tap a translation to show it large.
+const LANGS = [["Spanish", "es-ES"], ["French", "fr-FR"], ["German", "de-DE"], ["Italian", "it-IT"], ["Portuguese", "pt-PT"],
+  ["Dutch", "nl-NL"], ["Polish", "pl-PL"], ["Greek", "el-GR"], ["Turkish", "tr-TR"], ["Romanian", "ro-RO"], ["Russian", "ru-RU"],
+  ["Ukrainian", "uk-UA"], ["Arabic", "ar-SA"], ["Hindi", "hi-IN"], ["Chinese", "zh-CN"], ["Japanese", "ja-JP"], ["Korean", "ko-KR"],
+  ["Thai", "th-TH"], ["Vietnamese", "vi-VN"], ["Swedish", "sv-SE"], ["Norwegian", "nb-NO"], ["Danish", "da-DK"], ["Czech", "cs-CZ"], ["Hungarian", "hu-HU"]];
+const myLang = () => navigator.language || "en-GB";
+let trLang = store.get("trLang", "Spanish");
+let trBusy = false;
+
+let trFrom = "life";
+function openTranslator(lang = trLang) {
+  const from = document.querySelector(".screen:not([hidden])")?.id;
+  if (from && from !== "translate") trFrom = from;
+  trLang = LANGS.some(([n]) => n === lang) ? lang : "Spanish";
+  store.set("trLang", trLang);
+  $("tr-lang").value = trLang;
+  $("tr-them").querySelector("span").textContent = trLang;
+  $("tr-me").querySelector("span").textContent = new Intl.DisplayNames(["en"], { type: "language" }).of(myLang().slice(0, 2)) ?? "English";
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
+  show("translate");
+}
+
+function trListen(side) {
+  if (trBusy || recognizer) return;
+  if (!Recognition) return alert("Speech recognition isn't available here. Type instead.");
+  quiet();
+  const code = side === "me" ? myLang() : LANGS.find(([n]) => n === trLang)[1];
+  const button = $(side === "me" ? "tr-me" : "tr-them");
+  button.classList.add("listening");
+  let heard = "";
+  recognizer = new Recognition();
+  recognizer.interimResults = true;
+  recognizer.lang = code;
+  const rec = recognizer;
+  rec.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); $("tr-live").textContent = heard; stopAfterPause(rec, 1800); };
+  rec.onerror = (e) => log(`Translator voice: ${e.error}`);
+  rec.onend = () => {
+    clearTimeout(hush);
+    if (recognizer === rec) recognizer = null;
+    button.classList.remove("listening");
+    $("tr-live").textContent = "";
+    if (heard.trim()) translateTurn(side, heard.trim());
+  };
+  hush = setTimeout(() => { if (recognizer === rec && !heard) try { rec.stop(); } catch {} }, 8000);
+  startRecognizer(rec);
+}
+
+async function translateTurn(side, text) {
+  trBusy = true;
+  const from = side === "me" ? "the user's language" : trLang;
+  const to = side === "me" ? trLang : new Intl.DisplayNames(["en"], { type: "language" }).of(myLang().slice(0, 2)) ?? "English";
+  const row = document.createElement("div");
+  row.className = `tr-turn ${side}`;
+  row.innerHTML = `<small></small><p class="said"></p><p class="into">…</p>`;
+  row.querySelector("small").textContent = side === "me" ? "You" : "Them";
+  row.querySelector(".said").textContent = text;
+  $("tr-log").append(row);
+  row.scrollIntoView({ behavior: "smooth", block: "end" });
+  try {
+    const into = await askQuietly([
+      { role: "system", content: `You are a live interpreter. Translate what's said from ${from} into ${to}, keeping the meaning, tone and register. It's spoken conversation, so keep it natural. Reply with ONLY the translation.` },
+      { role: "user", content: text },
+    ]);
+    row.querySelector(".into").textContent = into;
+    row.querySelector(".into").onclick = () => showLarge(into);
+    speakIn(into, side === "me" ? LANGS.find(([n]) => n === trLang)[1] : myLang());
+  } catch (err) {
+    row.querySelector(".into").textContent = `Couldn't translate: ${plainError(err.message)}`;
+  }
+  trBusy = false;
+}
+
+// Speaks in the right accent, with the best voice the phone has for that language.
+function speakIn(text, code) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = code;
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.replace("_", "-").toLowerCase().startsWith(code.slice(0, 2).toLowerCase()));
+  const best = voices.find((v) => v.lang.replace("_", "-") === code && /premium|enhanced/i.test(v.name)) ?? voices.find((v) => v.lang.replace("_", "-") === code) ?? voices[0];
+  if (best) u.voice = best;
+  speechSynthesis.speak(u);
+}
+
+function showLarge(text) {
+  $("tr-large").textContent = text;
+  $("tr-large").hidden = false;
+}
+
+// ---------- Notifications ----------
+// Web apps on iPhone can get real notifications once they're on the home screen, but something on the internet
+// has to send them. That's a tiny free Cloudflare Worker (server/push-worker.js) the user sets up once.
+// IMPERIAL tells it what's coming up; it sends each one on time, even when the app is closed.
+const pushUrl = () => store.get("pushUrl", "").trim().replace(/\/+$/, "");
+const pushOn = () => !!(pushUrl() && store.get("pushToken", ""));
+
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+async function enablePush() {
+  const url = $("push-url").value.trim().replace(/\/+$/, "");
+  const note = $("push-note");
+  if (!/^https:\/\//.test(url)) return (note.textContent = "Paste your worker's address first. It starts with https://");
+  if (!("PushManager" in window) || !navigator.serviceWorker) return (note.textContent = "Notifications need IMPERIAL opened from your home screen, on iOS 16.4 or later.");
+  try {
+    note.textContent = "Asking your iPhone…";
+    if ((await Notification.requestPermission()) !== "granted") return (note.textContent = "Notifications are turned off for IMPERIAL. Allow them in Settings › Notifications › IMPERIAL, then try again.");
+    const key = (await (await fetch(`${url}/key`)).json()).key;
+    const reg = await navigator.serviceWorker.ready;
+    await (await reg.pushManager.getSubscription())?.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(key) });
+    const res = await fetch(`${url}/register`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON(), token: store.get("pushToken", "") }) });
+    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 120)}`);
+    store.set("pushUrl", url);
+    store.set("pushToken", (await res.json()).token);
+    tellWorker();
+    await syncSchedule();
+    note.textContent = "Notifications are on. Tap Test to check.";
+  } catch (err) {
+    note.textContent = `Couldn't turn notifications on: ${err.message}`;
+  }
+  renderPushCard();
+}
+
+// The service worker needs the address and token to fetch a notification's words when a push arrives.
+async function tellWorker() {
+  const cache = await caches.open("imperial-push");
+  await cache.put("config", new Response(JSON.stringify({ url: pushUrl(), token: store.get("pushToken", "") })));
+}
+
+async function testPush() {
+  $("push-note").textContent = "Sending a test. Lock your phone to see it.";
+  try {
+    const res = await fetch(`${pushUrl()}/test`, { method: "POST", body: JSON.stringify({ token: store.get("pushToken", "") }) });
+    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 160)}`);
+  } catch (err) {
+    $("push-note").textContent = `The test didn't send: ${err.message}`;
+  }
+}
+
+function renderPushCard() {
+  $("push-url").value = store.get("pushUrl", "");
+  $("push-test").hidden = !pushOn();
+  $("push-arrive-url").textContent = pushOn() ? `${pushUrl()}/arrive?token=${store.get("pushToken", "")}&place=home` : "Turn notifications on first, and the address appears here.";
+  $("watch-bg").checked = store.get("watchBackground", false);
+}
+
+// Everything worth a notification in the next week, worked out fresh each time.
+function upcomingNotices() {
+  const now = Date.now(), soon = now + 7 * 86400000, items = [];
+  const add = (id, at, body, go = "") => { if (at > now && at < soon) items.push({ id, at, title: "Opal", body, url: go ? `./?go=${go}` : "./" }); };
+  const at = (dayOffset, h, m = 0) => { const d = new Date(); d.setDate(d.getDate() + dayOffset); d.setHours(h, m, 0, 0); return d.getTime(); };
+  for (const p of promises.filter((p) => !p.done && p.due)) {
+    add(`due-${p.id}`, p.due - 15 * 60000, `Coming up: ${p.task}, ${new Date(p.due).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+    if (!p.followed) add(`cb-${p.id}`, p.due + 2 * 3600000, `How did ${firstLower(p.task)} go?`, `callback-${p.id}`);
+  }
+  for (const c of chats) for (const m of c.messages) for (const ev of m.events ?? []) {
+    const t = Date.parse(ev.start);
+    if (ev.reminder) add(`rem-${t}-${ev.title}`, t, ev.title);
+    else add(`ev-${t}-${ev.title}`, t - 30 * 60000, `In 30 minutes: ${ev.title}${ev.place ? ` at ${ev.place}` : ""}`);
+  }
+  for (const d of [0, 1, 2]) {
+    if (store.get("brief", true) && store.get("notifyBrief", true)) add(`brief-${dayKey(at(d, 7))}`, at(d, 7, 30), "Good morning. Your brief is ready.", "brief");
+    const undone = habits.filter((h) => d > 0 || !doneToday(h)).map((h) => h.name);
+    if (undone.length) add(`habits-${dayKey(at(d, 20))}`, at(d, 20), `Still to do today: ${undone.join(", ")}`, "habits");
+    if (store.get("debrief", true) && (d > 0 || store.get("debriefDay", "") !== new Date().toDateString())) add(`debrief-${dayKey(at(d, 21))}`, at(d, 21), "How did today go? I'm around for a quick debrief.", "debrief");
+  }
+  if (store.get("recap", true)) { const sunday = (7 - new Date().getDay()) % 7; add(`recap-${dayKey(at(sunday, 18))}`, at(sunday, 18), "Your week with me, looked back on. Your recap is ready.", "recap"); }
+  const back = journal.find((j) => j.day === dayKey(daysAgo(364)));
+  if (back) add(`otd-${back.day}`, at(1, 9), `A year ago today: ${back.text.slice(0, 90)}…`, "journal");
+  return items.sort((a, b) => a.at - b.at).slice(0, 60);
+}
+
+let syncTimer = 0;
+function syncSoon() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncSchedule, 2000);
+}
+async function syncSchedule() {
+  if (!pushOn()) return;
+  const server = serverBrain();
+  const background = store.get("watchBackground", false) && server && /groq\.com/.test(server.url);
+  try {
+    const res = await fetch(`${pushUrl()}/schedule`, { method: "POST", body: JSON.stringify({
+      token: store.get("pushToken", ""), items: upcomingNotices(),
+      places: placeReminders.map(({ id, what, place }) => ({ id, what, place })),
+      watches: background ? watches.map(({ id, what, last }) => ({ id, what, last })) : [],
+      groqKey: background ? server.key : "",
+    }) });
+    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 120)}`);
+    const back = await res.json();
+    // What the worker found for watches while the app was closed.
+    for (const hit of back.hits ?? []) {
+      const w = watches.find((x) => x.id === hit.id);
+      if (w && hit.text !== w.last) { w.last = hit.text; w.hits = [...(w.hits ?? []), { at: hit.at, text: hit.text }].slice(-20); w.unseen = true; w.checked = hit.at; }
+    }
+    for (const id of back.arrived ?? []) placeReminders = placeReminders.filter((r) => r.id !== id);
+    if (back.hits?.length) { store.set("watches", watches); if (!$("list").hidden) renderBanners(); }
+    if (back.arrived?.length) { store.set("placeReminders", placeReminders); store.set("arriveSetUp", true); }
+  } catch (err) {
+    log(`Notification schedule not sent: ${err.message}`);
+  }
+}
+
+// Where a notification, a Shortcut or a shared link sends the user: ?go=…, ?arrived=home, ?save=link.
+function route(params) {
+  const go = params.get("go") ?? "";
+  const arrivedAt = params.get("arrived");
+  const link = params.get("save");
+  if (!go && !arrivedAt && !link) return false;
+  history.replaceState(null, "", location.pathname);
+  if (arrivedAt) return arrived(arrivedAt) || (openList(), true);
+  if (link) { saveForLater(link); openLife("listen"); return true; }
+  if (go.startsWith("callback-")) { const p = promises.find((x) => x.id === go.slice(9)); if (p) { startCallback(p); return true; } }
+  if (go === "debrief" && serverBrain()) { startDebrief(); return true; }
+  if (go === "recap" && serverBrain()) { startRecap(); return true; }
+  if (go === "brief" && serverBrain()) { openBriefScreen(); return true; }
+  if (go === "habits") { openLife("habits"); return true; }
+  if (go === "journal") { openLife("journal"); return true; }
+  if (go.startsWith("watch-")) { const w = watches.find((x) => x.id === go.slice(6)); if (w?.last) { openWatch(w); return true; } }
+  openList();
+  return true;
 }
 
 // ---------- Helpers ----------
@@ -3792,6 +4790,50 @@ $("voice-type").onsubmit = (e) => {
   $("voice-heard").textContent = text;
   respond(text);
 };
+
+// Life, the translator and notifications.
+$("life-btn").onclick = () => openLife();
+$("life-back").onclick = openList;
+edgeSwipe($("life"), true, 1, () => $("life-back").click());
+document.querySelectorAll("#life-tabs button").forEach((b) => (b.onclick = () => openLife(b.dataset.tab)));
+$("life-translate").onclick = () => openTranslator();
+$("receipt-input").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; snapReceipt(f); };
+$("tr-back").onclick = () => {
+  try { recognizer?.abort(); } catch {}
+  recognizer = null;
+  quiet();
+  if (trFrom === "chat" && current) show("chat"); else if (trFrom === "list") openList(); else openLife();
+};
+edgeSwipe($("translate"), true, 1, () => $("tr-back").click());
+$("tr-lang").append(...LANGS.map(([name]) => new Option(name, name)));
+$("tr-lang").onchange = (e) => openTranslator(e.target.value);
+$("tr-me").onclick = () => trListen("me");
+$("tr-them").onclick = () => trListen("them");
+$("tr-type").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("tr-input").value.trim();
+  if (!text || trBusy) return;
+  $("tr-input").value = "";
+  translateTurn("me", text);
+};
+$("tr-large").onclick = () => ($("tr-large").hidden = true);
+$("use-location").checked = store.get("useLocation", false);
+$("use-location").onchange = async (e) => {
+  store.set("useLocation", e.target.checked);
+  if (e.target.checked && !(await locate())) $("location-note").textContent = "Couldn't get your location. Allow it for IMPERIAL in Settings › Privacy & Security › Location Services › Safari Websites.";
+  else $("location-note").textContent = here?.name ? `You're near ${here.name}.` : "";
+};
+$("push-on").onclick = enablePush;
+$("push-test").onclick = testPush;
+$("copy-worker").onclick = async (e) => {
+  try { await navigator.clipboard.writeText(await (await fetch("server/push-worker.js")).text()); e.target.textContent = "Copied"; }
+  catch (err) { e.target.textContent = `Couldn't copy: ${err.message}`; }
+};
+$("copy-arrive").onclick = (e) => { if (pushOn()) { navigator.clipboard?.writeText($("push-arrive-url").textContent); e.target.textContent = "Copied"; } };
+$("watch-bg").onchange = (e) => { store.set("watchBackground", e.target.checked); syncSoon(); };
+renderPushCard();
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) route(new URL(e.data.go, location.href).searchParams); });
+setInterval(() => { if (!document.hidden) checkWatches(); }, 30 * 60000);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();
