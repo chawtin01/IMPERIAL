@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.22.0";
-const BUILD = 67;
+const APP_VERSION = "1.22.1";
+const BUILD = 68;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2280,13 +2280,25 @@ function renderBackupNote() {
 // Kokoro, a small open voice model, runs on the iPhone itself and sounds far more human than the system voices.
 const KOKORO_VOICES = [["bm_george", "George · British, deep"], ["bm_lewis", "Lewis · British, calm"], ["bm_fable", "Fable · British, bright"],
   ["bf_emma", "Emma · British"], ["bf_isabella", "Isabella · British"], ["af_heart", "Heart · American"], ["am_michael", "Michael · American"]];
-let kokoroLoading = null;
-function loadKokoro(onProgress = () => {}) {
+let kokoroLoading = null, kokoro = null, kokoroProgress = 0;
+const kokoroListeners = new Set();
+function loadKokoro(onProgress) {
+  if (onProgress) kokoroListeners.add(onProgress);
   kokoroLoading ??= (async () => {
-    const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
-    return KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "wasm",
-      progress_callback: (e) => { if (e.status === "progress" && /onnx/.test(e.file ?? "")) onProgress(e.progress / 100); } });
-  })().catch((err) => { kokoroLoading = null; throw err; });
+    log("Neural voice: loading");
+    let KokoroTTS;
+    try { ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js")); }
+    catch (err) { log(`Neural voice: web build failed (${err.message}), trying another`); ({ KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm")); }
+    const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "wasm",
+      progress_callback: (e) => {
+        if (e.status !== "progress" || !/onnx/.test(e.file ?? "")) return;
+        kokoroProgress = e.progress / 100;
+        for (const fn of kokoroListeners) fn(kokoroProgress);
+      } });
+    log("Neural voice: ready");
+    kokoroListeners.forEach((fn) => fn(1));
+    return (kokoro = tts);
+  })().catch((err) => { log(`Neural voice: couldn't load (${err.message})`); kokoroLoading = null; kokoroListeners.forEach((fn) => fn(-1)); throw err; });
   return kokoroLoading;
 }
 
@@ -2308,9 +2320,18 @@ function unlockAudio() {
 
 async function sayNeural(plain, voice, then, onProgress) {
   const token = ++speakToken;
+  // Until the voice has downloaded, keep talking in the iPhone's voice rather than going quiet.
+  if (!kokoro) {
+    loadKokoro(onProgress).catch(() => {});
+    if (onProgress) return;  // "Hear it" in Settings waits for the download instead
+    return saySystem(plain, then);
+  }
+  const fallback = (why) => { log(`Neural voice: ${why}, using the iPhone voice`); if (token === speakToken) { speakToken++; saySystem(plain, then); } };
   try {
-    const tts = await loadKokoro(onProgress);
+    const tts = kokoro;
     unlockAudio();
+    if (audio?.state !== "running") await Promise.race([audio?.resume(), new Promise((r) => setTimeout(r, 800))]);
+    if (audio?.state !== "running") return fallback(`audio is ${audio?.state ?? "unavailable"}`);
     // Play out loud even with the silent switch on, like a call or a video would.
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
     const parts = (plain.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) ?? [plain]).map((p) => p.trim()).filter(Boolean)
@@ -2318,8 +2339,10 @@ async function sayNeural(plain, voice, then, onProgress) {
     const speed = store.get("voiceSpeed", 1);
     let next = tts.generate(parts[0], { voice, speed });
     for (let i = 0; i < parts.length; i++) {
-      const raw = await next;
+      // A slow phone shouldn't leave the user waiting in silence.
+      const raw = await Promise.race([next, new Promise((r) => setTimeout(() => r(null), i ? 20000 : 10000))]);
       if (token !== speakToken) return;
+      if (!raw) return fallback("speech took too long");
       if (i + 1 < parts.length) next = tts.generate(parts[i + 1], { voice, speed });
       await new Promise((resolve) => {
         const buffer = audio.createBuffer(1, raw.audio.length, raw.sampling_rate);
@@ -2330,13 +2353,14 @@ async function sayNeural(plain, voice, then, onProgress) {
         src.onended = resolve;
         speakSource = src;
         src.start();
+        // iOS sometimes never reports the end, so don't wait longer than the clip itself.
+        setTimeout(resolve, buffer.duration * 1000 + 600);
       });
       if (token !== speakToken) return;
     }
     then();
   } catch (err) {
-    log(`Neural voice: ${err.message}`);
-    if (token === speakToken) saySystem(plain, then);
+    fallback(err.message);
   } finally {
     try { if (navigator.audioSession && token === speakToken) navigator.audioSession.type = "auto"; } catch {}
   }
@@ -3441,7 +3465,10 @@ function fillVoices() {
 fillVoices();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
 $("voice-pick").onfocus = fillVoices;
-$("voice-pick").onchange = () => store.set("voiceName", $("voice-pick").value);
+$("voice-pick").onchange = () => {
+  store.set("voiceName", $("voice-pick").value);
+  if ($("voice-pick").value.startsWith("kokoro:")) $("voice-try").click();
+};
 $("voice-speed").value = store.get("voiceSpeed", 1);
 $("voice-pitch").value = store.get("voicePitch", 1);
 $("voice-speed").onchange = () => store.set("voiceSpeed", Number($("voice-speed").value));
@@ -3449,7 +3476,10 @@ $("voice-pitch").onchange = () => store.set("voicePitch", Number($("voice-pitch"
 $("voice-try").onclick = () => {
   const button = $("voice-try");
   say("Good evening. All systems are running, and I'm at your service.", () => (button.textContent = "Hear it"),
-    (f) => (button.textContent = f < 1 ? `Downloading voice ${Math.round(f * 100)}%` : "Hear it"));
+    (f) => {
+      button.textContent = f < 0 ? "Couldn't load the voice. Tap to retry" : f < 1 ? `Downloading voice ${Math.round(f * 100)}%` : "Hear it";
+      if (f === 1 && store.get("voiceName", "").startsWith("kokoro:")) setTimeout(() => say("Good evening. All systems are running, and I'm at your service.", () => {}), 100);
+    });
 };
 $("backup-now").onclick = backup;
 $("sync-btn").onclick = syncLife;
