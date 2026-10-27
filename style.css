@@ -359,3 +359,23 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 /* Small line icons inside text, used instead of emojis */
 .inline-icon { width: 15px; height: 15px; vertical-align: -2px; margin-right: 6px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .with-icon .inline-icon { color: var(--opal-bright); width: 17px; height: 17px; vertical-align: -3px; margin-right: 8px; }
+
+/* Voice mode heads-up display */
+#voice { background: radial-gradient(70% 45% at 50% 42%, #1a0930 0%, var(--bg) 70%); }
+.hud-top { position: absolute; top: calc(env(safe-area-inset-top) + 16px); left: 20px; right: 20px; display: flex; justify-content: space-between;
+  font: 600 12px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.2em; text-transform: uppercase; color: var(--opal-bright); opacity: 0.8; }
+.hud { position: relative; width: 250px; height: 250px; display: grid; place-items: center; }
+.hud-rings { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hud-rings circle { fill: none; stroke: var(--opal); transform-origin: 100px 100px; }
+.hud-rings .r1 { stroke-width: 1; stroke-dasharray: 1 5; opacity: 0.7; animation: hud-spin 40s linear infinite; }
+.hud-rings .r2 { stroke-width: 2.5; stroke-dasharray: 70 40 16 40; opacity: 0.55; animation: hud-spin 18s linear infinite reverse; }
+.hud-rings .r3 { stroke-width: 0.8; opacity: 0.35; }
+.hud-rings .r4 { stroke-width: 5; stroke-dasharray: 2 10; opacity: 0.25; animation: hud-spin 60s linear infinite; }
+#voice[data-state="thinking"] .hud-rings .r2 { animation-duration: 3s; opacity: 0.9; }
+#voice[data-state="thinking"] .hud-rings .r1 { animation-duration: 8s; }
+#voice[data-state="speaking"] .hud-rings .r2 { opacity: 0.9; stroke: var(--opal-bright); }
+#voice[data-state="standby"] .hud-rings { opacity: 0.45; }
+#voice[data-state="standby"] #voice-ring { animation: pulse 3.5s ease-in-out infinite; opacity: 0.8; }
+.voice-status { letter-spacing: 0.04em; }
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hud-rings circle { animation: none !important; } }

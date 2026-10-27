@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.14.4";
-const BUILD = 54;
+const APP_VERSION = "1.15.0";
+const BUILD = 55;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1805,6 +1805,8 @@ function openVoice() {
   if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
   voiceOn = true;
   quietTurns = 0;
+  standbySince = 0;
+  hudTick();
   // iOS only lets a page talk after a tap, so say nothing now to unlock speech for later.
   try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
   show("voice");
@@ -1839,24 +1841,70 @@ function listen() {
     $("voice-heard").textContent = heard;
   };
   recognizer.onerror = (e) => log(`Voice: ${e.error}`);
-  recognizer.onend = async () => {
+  recognizer.onend = () => {
     recognizer = null;
     if (!voiceOn) return;
     if (!heard.trim()) {
-      // After a couple of silent turns, wait for a tap rather than listening forever.
-      if (++quietTurns >= 2) return voiceState("idle", "Tap the ring to talk");
+      // After a couple of silent turns, stand by for her name instead.
+      if (++quietTurns >= 2) return standby();
       return listen();
     }
-    quietTurns = 0;
-    voiceState("thinking", "Thinking…");
-    const answer = await send(heard);
-    if (!voiceOn) return;
-    if (!answer) return listen();
-    voiceState("speaking", "Speaking… tap to interrupt");
-    $("voice-heard").textContent = "";
-    say(answer, listen);
+    respond(heard);
   };
   recognizer.start();
+}
+
+async function respond(heard) {
+  quietTurns = 0;
+  voiceState("thinking", "Thinking…");
+  const answer = await send(heard);
+  if (!voiceOn) return;
+  if (!answer) return listen();
+  voiceState("speaking", "Speaking… tap to interrupt");
+  $("voice-heard").textContent = "";
+  say(answer, listen);
+}
+
+// Hands-free: while voice mode is open and quiet, Opal listens for her name, like Jarvis.
+// "Opal, what's the weather?" is answered straight away; just "Opal" gets a "Yes?".
+// After ten quiet minutes she stops listening, to save battery.
+let standbySince = 0;
+function standby() {
+  if (!voiceOn || recognizer) return;
+  if (!standbySince) standbySince = Date.now();
+  if (Date.now() - standbySince > 10 * 60000) {
+    standbySince = 0;
+    return voiceState("idle", "Tap the ring to talk");
+  }
+  voiceState("standby", "Standing by. Say “Opal”");
+  $("voice-heard").textContent = "";
+  let heard = "";
+  recognizer = new Recognition();
+  recognizer.interimResults = true;
+  recognizer.lang = navigator.language || "en-GB";
+  recognizer.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); };
+  recognizer.onerror = (e) => log(`Standby: ${e.error}`);
+  recognizer.onend = () => {
+    recognizer = null;
+    if (!voiceOn) return;
+    const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
+    if (!m) return setTimeout(standby, 250);
+    standbySince = 0;
+    quietTurns = 0;
+    if (m[1].trim()) return respond(m[1].trim());
+    voiceState("speaking", "Yes?");
+    say("Yes?", listen);
+  };
+  recognizer.start();
+}
+
+// The heads-up display around the ring: the time and which brain is listening.
+function hudTick() {
+  if (!voiceOn) return;
+  $("hud-time").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const server = serverBrain();
+  $("hud-brain").textContent = server ? shortModel(server.model) : "on-device";
+  setTimeout(hudTick, 15000);
 }
 
 // Pick the most natural voice the phone has for the user's language.

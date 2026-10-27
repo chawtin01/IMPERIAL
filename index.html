@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=54">
+  <link rel="stylesheet" href="style.css?v=55">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -163,7 +163,16 @@
 
   <!-- Voice conversation -->
   <section id="voice" class="screen center" hidden>
-    <button id="voice-ring" class="ring big" aria-label="Tap to talk or interrupt"></button>
+    <div class="hud-top"><span id="hud-time"></span><span id="hud-brain"></span></div>
+    <div class="hud">
+      <svg class="hud-rings" viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="r1" cx="100" cy="100" r="97"/>
+        <circle class="r2" cx="100" cy="100" r="88"/>
+        <circle class="r3" cx="100" cy="100" r="80"/>
+        <circle class="r4" cx="100" cy="100" r="74"/>
+      </svg>
+      <button id="voice-ring" class="ring big" aria-label="Tap to talk or interrupt"></button>
+    </div>
     <p id="voice-status" class="voice-status">Listening…</p>
     <p id="voice-heard" class="muted voice-heard"></p>
     <button id="voice-end" class="pill end">End</button>
@@ -295,6 +304,6 @@
     <button id="unlock" class="pill">Unlock with Face ID</button>
   </div>
 
-  <script type="module" src="app.js?v=54"></script>
+  <script type="module" src="app.js?v=55"></script>
 </body>
 </html>
