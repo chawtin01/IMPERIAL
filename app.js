@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.15.0";
-const BUILD = 55;
+const APP_VERSION = "1.15.1";
+const BUILD = 56;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1806,6 +1806,8 @@ function openVoice() {
   voiceOn = true;
   quietTurns = 0;
   standbySince = 0;
+  voiceBlocked = "";
+  $("voice-input").value = "";
   hudTick();
   // iOS only lets a page talk after a tap, so say nothing now to unlock speech for later.
   try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
@@ -1815,11 +1817,40 @@ function openVoice() {
 
 function closeVoice() {
   voiceOn = false;
-  recognizer?.abort();
-  recognizer = null;
-  speechSynthesis?.cancel();
-  if (busy) { controller?.abort(); engine?.interruptGenerate(); }
+  clearTimeout(hush);
+  // Leave first, so a stuck microphone or answer can never keep the user here.
   show("chat");
+  try { recognizer?.abort(); } catch {}
+  recognizer = null;
+  try { speechSynthesis?.cancel(); } catch {}
+  try { if (busy) { controller?.abort(); engine?.interruptGenerate(); } } catch {}
+}
+
+// iPhones often keep listening after the user stops talking, so stop by ourselves after a short pause.
+let hush = 0;
+function stopAfterPause(rec, ms = 1400) {
+  clearTimeout(hush);
+  hush = setTimeout(() => { if (recognizer === rec) try { rec.stop(); } catch {} }, ms);
+}
+
+// Errors that mean the phone won't let IMPERIAL hear, so trying again won't help.
+const BLOCKED = ["not-allowed", "service-not-allowed", "audio-capture"];
+let voiceBlocked = "";
+function voiceError(e, where) {
+  log(`${where}: ${e.error}`);
+  if (!BLOCKED.includes(e.error)) return;
+  voiceBlocked = e.error === "audio-capture"
+    ? "Opal can't reach the microphone. Close other apps using it, then tap the ring."
+    : "Your iPhone isn't letting Opal hear you. In Settings, open Privacy & Security, then Speech Recognition and Microphone, and allow Safari. Until then, type below or use the keyboard's microphone.";
+}
+
+function startRecognizer(rec) {
+  try { rec.start(); } catch (err) { log(`Voice start: ${err.message}`); recognizer = null; showBlocked(); }
+}
+
+function showBlocked() {
+  voiceState("idle", "Tap the ring to talk");
+  $("voice-heard").textContent = voiceBlocked || "Opal couldn't start listening. Tap the ring to try again, or type below.";
 }
 
 function voiceState(state, text) {
@@ -1836,22 +1867,28 @@ function listen() {
   recognizer = new Recognition();
   recognizer.interimResults = true;
   recognizer.lang = navigator.language || "en-GB";
-  recognizer.onresult = (e) => {
+  const rec = recognizer;
+  rec.onresult = (e) => {
     heard = Array.from(e.results).map((r) => r[0].transcript).join("");
     $("voice-heard").textContent = heard;
+    stopAfterPause(rec);
   };
-  recognizer.onerror = (e) => log(`Voice: ${e.error}`);
-  recognizer.onend = () => {
-    recognizer = null;
-    if (!voiceOn) return;
+  rec.onerror = (e) => voiceError(e, "Voice");
+  rec.onend = () => {
+    clearTimeout(hush);
+    if (recognizer === rec) recognizer = null;
+    if (!voiceOn || recognizer) return;
     if (!heard.trim()) {
+      if (voiceBlocked) return showBlocked();
       // After a couple of silent turns, stand by for her name instead.
       if (++quietTurns >= 2) return standby();
       return listen();
     }
     respond(heard);
   };
-  recognizer.start();
+  // If nothing is said at all, give up this turn after a while.
+  hush = setTimeout(() => { if (recognizer === rec && !heard) try { rec.stop(); } catch {} }, 8000);
+  startRecognizer(rec);
 }
 
 async function respond(heard) {
@@ -1882,20 +1919,26 @@ function standby() {
   recognizer = new Recognition();
   recognizer.interimResults = true;
   recognizer.lang = navigator.language || "en-GB";
-  recognizer.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); };
-  recognizer.onerror = (e) => log(`Standby: ${e.error}`);
-  recognizer.onend = () => {
-    recognizer = null;
-    if (!voiceOn) return;
+  const rec = recognizer;
+  const began = Date.now();
+  rec.onresult = (e) => { heard = Array.from(e.results).map((r) => r[0].transcript).join(""); stopAfterPause(rec); };
+  rec.onerror = (e) => voiceError(e, "Standby");
+  rec.onend = () => {
+    clearTimeout(hush);
+    if (recognizer === rec) recognizer = null;
+    if (!voiceOn || recognizer) return;
+    if (voiceBlocked) return showBlocked();
     const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
-    if (!m) return setTimeout(standby, 250);
+    // Wait longer before trying again if listening ended straight away, so a failing microphone doesn't spin.
+    if (!m) return setTimeout(standby, Date.now() - began < 1000 ? 3000 : 250);
     standbySince = 0;
     quietTurns = 0;
     if (m[1].trim()) return respond(m[1].trim());
     voiceState("speaking", "Yes?");
     say("Yes?", listen);
   };
-  recognizer.start();
+  hush = setTimeout(() => { if (recognizer === rec) try { rec.stop(); } catch {} }, 15000);
+  startRecognizer(rec);
 }
 
 // The heads-up display around the ring: the time and which brain is listening.
@@ -2565,11 +2608,31 @@ $("cam-ask").onsubmit = (e) => { e.preventDefault(); askCamera($("cam-input").va
 $("cam-mic").hidden = !Recognition;
 $("cam-mic").onclick = cameraListen;
 $("voice-end").onclick = closeVoice;
+// Tapping the ring always starts a fresh turn: it interrupts Opal, or wakes her from standby.
 $("voice-ring").onclick = () => {
   if (busy) return;
   quietTurns = 0;
-  recognizer?.stop();
+  standbySince = 0;
+  voiceBlocked = "";
+  clearTimeout(hush);
+  const old = recognizer;
+  recognizer = null;
+  try { old?.abort(); } catch {}
   listen();
+};
+// Typing works even when the phone won't share the microphone, and the keyboard's own dictation works too.
+$("voice-type").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("voice-input").value.trim();
+  if (!text || busy) return;
+  $("voice-input").value = "";
+  $("voice-input").blur();
+  clearTimeout(hush);
+  const old = recognizer;
+  recognizer = null;
+  try { old?.abort(); } catch {}
+  $("voice-heard").textContent = text;
+  respond(text);
 };
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
