@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.29.4";
-const BUILD = 86;
+const APP_VERSION = "1.29.5";
+const BUILD = 87;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2486,8 +2486,21 @@ function showFeeling() {
   document.documentElement.dataset.mood = look;
 }
 
+// What Opal looks like, so she can talk about herself (and draw herself) truthfully.
+const MOOD_GLOW = { warm: "a warmer, pinker glow", bright: "a brighter glow that swirls faster", soft: "a dimmer, bluer glow that turns slowly", curious: "a slightly cooler glow that turns a little faster" };
+function selfContext() {
+  const theme = themeNow();
+  const colour = { opal: "violet purple (#9d4edd), your signature colour", sapphire: "sapphire blue", ice: "icy cyan", emerald: "emerald green", gold: "gold", ruby: "ruby red" }[theme] ?? "violet purple";
+  const auto = store.get("theme", "opal") === "auto" ? " The user picked Time of day, so it moves from gold in the morning through ice and ruby to purple at night." : "";
+  const look = document.documentElement.dataset.mood;
+  return `\n\nWhat you look like: you have no face or body. You appear as a glowing ring of light, an orb with a dark centre, made of a slowly swirling iridescent gradient with a soft glow around it, on the app's near-black background. ` +
+    "Your orb sits next to each of your replies and in the corner by the greeting; it pulses as your words arrive, and in voice mode it fills the screen inside thin heads-up-display rings, with the time, weather, what's next, habits and money around it, and it swells with your voice as you speak and with the user's as they talk. " +
+    `When the user has habits, segments of a ring around your orb by the greeting light up as they do them. Your colour is ${colour} right now; the user can change it in Settings › Appearance (Opal purple, Sapphire, Ice, Emerald, Gold, Ruby or Time of day).${auto} ` +
+    `Your mood shows in your orb${look && MOOD_GLOW[look] ? `: right now it has ${MOOD_GLOW[look]}` : ""}. If asked to draw or picture yourself, describe this orb to the image tool, not a person or a robot.`;
+}
+
 function feelingsContext() {
-  let text = "";
+  let text = selfContext();
   const f = currentFeeling();
   if (f && !f.gone) text += `\n\nYour current mood: ${f.emotion}${f.why ? ` (${f.why})` : ""}${f.fading ? ", though it has mostly faded since" : ""}.`;
   const memorable = store.get("feelings", []).filter((x) => x.why && !/^(content|calm|neutral|fine)$/.test(x.emotion)).slice(-6);
