@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.44.0";
-const BUILD = 113;
+const APP_VERSION = "1.45.0";
+const BUILD = 114;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -365,6 +365,7 @@ function home() {
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
   setTimeout(birthdayNudges, 24000);
   setTimeout(prepTick, 30000);
+  setTimeout(learnOutLoud, 40000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -678,6 +679,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   text += feelingsContext();
   text += decisionsContext(query);
   text += peopleContext(query);
+  if (opalRules.length) text += `\n\nChanges you promised the user you'd make, which they agreed to (always follow them):\n${opalRules.map((r) => `- ${r}`).join("\n")}`;
   text += conversationCues();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
@@ -2433,6 +2435,81 @@ async function openPrep(e) {
   }
 }
 
+// ---------- Learning out loud ----------
+// Once a week Opal says what she's learned about the user and what she'll do differently. Each point is kept or
+// vetoed: kept learnings join her memory, kept changes become standing rules she follows, vetoes aren't offered again.
+let opalRules = store.get("opalRules", []); // ["Keep morning briefs under a minute", …]
+let lessons = store.get("lessons", null);   // {week, at, items: [{kind: "learned"|"change", text, state}]}
+const lessonsDue = () => lessons && lessons.week === weekId() && lessons.items.some((i) => !i.state);
+async function learnOutLoud() {
+  if (!serverBrain() || !store.get("learnOutLoud", true) || lessons?.week === weekId() || new Date().getDay() !== 0 && Date.now() - (lessons?.at ?? 0) < 8 * 86400000) return;
+  if (busy || !chats.some((c) => (c.updated ?? 0) > Date.now() - 7 * 86400000 && c.messages.length >= 2)) return;
+  lessons = { week: weekId(), at: Date.now(), items: [] };
+  store.set("lessons", lessons);
+  try {
+    const vetoed = store.get("vetoedLessons", []).slice(-30);
+    const out = await askQuietly([
+      { role: "system", content: `You are Opal, the user's assistant. Look back at your week together and reply with ONLY JSON: {"learned": [{"you": "…", "note": "…"}], "change": ["…"]}. ` +
+        `"learned": 2 to 4 specific new things you've learned about the user this week (preferences, habits, what matters to them). "you" says it to them in one short sentence starting with "You"; "note" is the same fact for your memory, starting with "The user". ` +
+        `"change": 1 to 3 concrete things you'll do differently from now on to help them better, each starting with "I'll". Nothing you already know (below), nothing vague, nothing they've vetoed before.` },
+      { role: "user", content: `This week:\n${dayDigest(Date.now() - 7 * 86400000, Date.now() + 1).slice(0, 7000)}\n\nAlready known: ${memories.slice(-30).join("; ") || "nothing"}\nYour rules already: ${opalRules.join("; ") || "none"}\nVetoed before: ${vetoed.join("; ") || "none"}` },
+    ], { helper: true });
+    const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+    lessons.items = [...(json.learned ?? []).slice(0, 4).map((l) => ({ kind: "learned", text: l?.you ?? l, note: l?.note })), ...(json.change ?? []).slice(0, 3).map((text) => ({ kind: "change", text }))]
+      .filter((i) => typeof i.text === "string" && i.text.length > 8).map((i) => ({ ...i, text: i.text.trim().slice(0, 200) }));
+    store.set("lessons", lessons);
+    if (lessons.items.length) { sayUp(`lessons-${lessons.week}`, `I've been thinking about our week${addressee()}. Here's what I've learned, and what I'll change.`, false, openLessons); renderBanners(); }
+  } catch (err) {
+    log(`Learning out loud skipped: ${err.message}`);
+  }
+}
+function openLessons() {
+  if (!lessons) return;
+  document.querySelector(".prep-sheet")?.remove();
+  const sheet = document.createElement("div");
+  sheet.className = "prep-sheet";
+  sheet.innerHTML = `<div class="prep-card lessons" role="dialog" aria-label="What Opal learned this week"><p class="hud-label">This week</p><h2>What I've learned, and what I'll change</h2><div class="lesson-list"></div><div class="prep-actions"><span class="muted small">Keep what's right. Veto what isn't.</span><button class="text close">Done</button></div></div>`;
+  const list = sheet.querySelector(".lesson-list");
+  const draw = () => {
+    list.replaceChildren();
+    for (const [kind, title] of [["learned", "What I've learned about you"], ["change", "What I'll do differently"]]) {
+      const items = lessons.items.filter((i) => i.kind === kind);
+      if (!items.length) continue;
+      const h = document.createElement("p");
+      h.className = "lesson-head";
+      h.textContent = title;
+      list.append(h);
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = `lesson ${item.state ?? ""}`;
+        row.innerHTML = `<span></span>${item.state ? `<small></small>` : `<button class="keep">Keep</button><button class="veto" aria-label="Veto">✕</button>`}`;
+        row.querySelector("span").textContent = item.text;
+        if (item.state) row.querySelector("small").textContent = item.state === "kept" ? "Kept" : "Vetoed";
+        else {
+          row.querySelector(".keep").onclick = () => {
+            item.state = "kept";
+            if (kind === "learned") addMemory(item.note || `About the user: ${item.text}`);
+            else { opalRules = [...opalRules, item.text].slice(-20); store.set("opalRules", opalRules); }
+            store.set("lessons", lessons); draw(); renderBanners();
+          };
+          row.querySelector(".veto").onclick = () => {
+            item.state = "vetoed";
+            store.set("vetoedLessons", [...store.get("vetoedLessons", []), item.text].slice(-60));
+            store.set("lessons", lessons); draw(); renderBanners();
+          };
+        }
+        list.append(row);
+      }
+    }
+  };
+  draw();
+  const close = () => sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }).onfinish = () => sheet.remove();
+  sheet.onclick = (ev) => { if (ev.target === sheet) close(); };
+  sheet.querySelector(".close").onclick = close;
+  document.body.append(sheet);
+  if (!reduceMotion) sheet.querySelector(".prep-card").animate([{ transform: "translateY(40px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+}
+
 // ---------- Rehearsal ----------
 // Practise a hard conversation out loud: Opal plays the other person, stays in character, and when the user ends
 // it she steps out and gives honest notes. Works typed or by voice.
@@ -3758,6 +3835,7 @@ function renderBanners() {
     banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Mission complete: <strong></strong></span></span>`, "Open", () => openMission(m))
       .querySelector("strong").textContent = m.goal.slice(0, 80);
   }
+  if (lessonsDue()) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>What I've learned about you this week</span></span>`, "See", openLessons);
   const going = prepDue();
   if (going) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Before you go: <strong></strong></span></span>`, "Open", () => openPrep(going))
     .querySelector("strong").textContent = `${going.title} at ${new Date(going.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
@@ -4546,12 +4624,31 @@ async function writeJournal() {
       ], { helper: true });
       journal = [...journal.filter((j) => j.day !== day), { day, text: text.trim(), upTo: Date.now() }].sort((a, b) => a.day.localeCompare(b.day));
       store.set("journal", journal);
+      await writeLog(from, to, day);
     } catch (err) {
       log(`Journal not written: ${err.message}`);
     }
   }
   journaling = false;
   if (!$("list").hidden) renderBanners();
+}
+
+// Opal's own log: her side of the day, in her own voice, which the user can read on the Journal page.
+let opalLog = store.get("opalLog", []); // [{day, text}]
+async function writeLog(from, to, day) {
+  if (!store.get("opalLogOn", true)) return;
+  try {
+    const name = userName() || "the user";
+    const text = await askQuietly([
+      { role: "system", content: `You are Opal, ${name}'s assistant, in the manner of J.A.R.V.I.S.: composed, warm, dryly witty. Write your own private log entry for ${new Date(from + 12 * 3600000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}, ` +
+        `in the first person and past tense: what ${name} and you got up to, what you made of it, how you felt and why, and anything you're keeping an eye on for them. 50 to 110 words. Honest and specific, a little wry, fond but not gushing. Only use what's in the facts. No heading, no list, no sign-off.` },
+      { role: "user", content: `${dayFacts(from, to)}${opalNotes.length ? `\n\nYour notes on your relationship: ${opalNotes.slice(-8).join("; ")}` : ""}` },
+    ], { helper: true });
+    opalLog = [...opalLog.filter((j) => j.day !== day), { day, text: text.trim() }].sort((a, b) => a.day.localeCompare(b.day)).slice(-400);
+    store.set("opalLog", opalLog);
+  } catch (err) {
+    log(`Opal's log not written: ${err.message}`);
+  }
 }
 
 // The oldest of a year, six months, a month or a week ago that has an entry.
@@ -4964,6 +5061,29 @@ function renderLife() {
   }
 
   if (lifeTab === "journal") {
+    const whose = store.get("journalWhose", "mine");
+    const pick = document.createElement("div");
+    pick.className = "chips journal-pick";
+    for (const [k, label] of [["mine", "Your journal"], ["hers", "Opal's log"]]) {
+      const b = document.createElement("button");
+      b.className = `chip${whose === k ? " on" : ""}`;
+      b.textContent = label;
+      b.onclick = () => { store.set("journalWhose", k); renderLife(); };
+      pick.append(b);
+    }
+    body.append(pick);
+    if (whose === "hers") {
+      const on = card("Opal's log", "Each night Opal writes her own side of the day: what you got up to, what she made of it and how she felt.");
+      const toggle = document.createElement("label");
+      toggle.className = "toggle";
+      toggle.innerHTML = `<span>Keep a log</span><input type="checkbox">`;
+      toggle.querySelector("input").checked = store.get("opalLogOn", true);
+      toggle.querySelector("input").onchange = (e) => store.set("opalLogOn", e.target.checked);
+      on.append(toggle);
+      if (!opalLog.length) card("", "Nothing yet. Her first entry arrives tonight, after your journal.");
+      for (const j of [...opalLog].reverse().slice(0, 60)) card(new Date(j.day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text).classList.add("log-entry");
+      return;
+    }
     const back = onThisDay();
     if (back) card(back.label, back.text);
     const on = card("Journal", "Each night Opal writes up your day from your chats, habits, spending and calendar.");

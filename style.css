@@ -934,3 +934,15 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
 .prep-card dd { margin: 0; overflow-wrap: anywhere; }
 .prep-card dd.link { color: var(--opal-bright); cursor: pointer; }
 .prep-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
+
+/* Opal's log and learning out loud */
+.journal-pick { padding: 0 0 4px; }
+.log-entry p { font-style: italic; color: color-mix(in srgb, var(--fg) 85%, var(--muted)); }
+.lesson-head { margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
+.lesson { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.lesson span { flex: 1; }
+.lesson .keep { color: var(--opal-bright); font-weight: 600; font-size: 13px; }
+.lesson .veto { color: var(--muted); font-size: 14px; padding: 0 2px; }
+.lesson small { color: var(--muted); font-size: 12px; }
+.lesson.vetoed span { color: var(--muted); text-decoration: line-through; }
+.prep-card .small { font-size: 12px; }
