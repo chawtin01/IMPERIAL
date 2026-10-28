@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.48.0";
-const BUILD = 122;
+const APP_VERSION = "1.49.0";
+const BUILD = 123;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2800,6 +2800,7 @@ function openSheet() {
   $("deep-memory").checked = store.get("deepMemory", true);
   indexMemories();
   $("haptics").checked = store.get("haptics", true);
+  $("light-mode").checked = store.get("lightMode", false);
   $("reminders-shortcut").checked = store.get("remindersShortcut", false);
   $("auto-memory").checked = store.get("autoMemory", true);
   renderProtocols();
@@ -6219,6 +6220,10 @@ function applyTheme() {
   const t = themeNow();
   if (t === "opal") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+  const light = store.get("lightMode", false);
+  if (light) document.documentElement.dataset.mode = "light";
+  else delete document.documentElement.dataset.mode;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f6f4fa" : "#000000");
 }
 function renderThemes() {
   const box = $("themes");
@@ -7389,6 +7394,7 @@ $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("sounds").onchange = () => store.set("sounds", $("sounds").checked);
 $("haptics").onchange = () => store.set("haptics", $("haptics").checked);
+$("light-mode").onchange = () => { store.set("lightMode", $("light-mode").checked); applyTheme(); };
 $("radial").onclick = closeRadial;
 
 // Jump to the latest message, with a turning ring while Opal is still writing.

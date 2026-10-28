@@ -947,3 +947,33 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
 .lesson small { color: var(--muted); font-size: 12px; }
 .lesson.vetoed span { color: var(--muted); text-decoration: line-through; }
 .prep-card .small { font-size: 12px; }
+
+/* Light mode (Settings › Appearance). Black stays the default; this keeps Opal's colours on a soft white. */
+:root[data-mode="light"] {
+  --bg: #f6f4fa; --fg: #1a1622; --muted: #6e6878; --line: #e2dde9; --field: #fff; --raised: #fff;
+  --opal-bright: var(--opal); --tint: color-mix(in srgb, var(--opal) 16%, #fff); --aurora: 0.12;
+  color-scheme: light;
+}
+:root[data-mode="light"] .wordmark .word { background: linear-gradient(180deg, #2a2433 0%, #4a4352 55%, #7a7385 100%); -webkit-background-clip: text; background-clip: text; }
+:root[data-mode="light"] .field { background: rgba(255, 255, 255, 0.85); border-color: var(--line); box-shadow: 0 6px 24px rgba(40, 20, 70, 0.1); }
+:root[data-mode="light"] .toggle input:not(:checked) { background: #d9d4e0; }
+:root[data-mode="light"] .voice-type input { background: #fff; }
+:root[data-mode="light"] .trail .step.live { background: linear-gradient(90deg, var(--muted) 30%, var(--fg) 50%, var(--muted) 70%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; }
+:root[data-mode="light"] .radial, :root[data-mode="light"] .prep-sheet { background: rgba(30, 20, 45, 0.3); }
+:root[data-mode="light"] .radial-item small { text-shadow: 0 1px 6px #fff; }
+:root[data-mode="light"] .orb-wheel { background: radial-gradient(circle at var(--cx) var(--cy), rgba(246, 244, 250, 0.6), rgba(246, 244, 250, 0.85) 60%); }
+:root[data-mode="light"] .habit-rows .tick { border-color: rgba(0, 0, 0, 0.2); }
+:root[data-mode="light"] .habit-rows .week i, :root[data-mode="light"] .stack-dots i { background: rgba(0, 0, 0, 0.12); }
+:root[data-mode="light"] .habit-rings .seg { stroke: rgba(0, 0, 0, 0.1); }
+:root[data-mode="light"] .habit-rings .week { stroke: rgba(0, 0, 0, 0.07); }
+:root[data-mode="light"] .sat:active { background: rgba(0, 0, 0, 0.05); }
+:root[data-mode="light"] .wx-days div { background: rgba(0, 0, 0, 0.04); }
+:root[data-mode="light"] .desk-hint { color: #8e8799; }
+:root[data-mode="light"] .file-chip { background: rgba(0, 0, 0, 0.04); }
+:root[data-mode="light"] .jump, :root[data-mode="light"] .mini-player, :root[data-mode="light"] .speak-up, :root[data-mode="light"] .orb-glance {
+  background: rgba(255, 255, 255, 0.9); border-color: var(--line); box-shadow: 0 8px 26px rgba(40, 20, 70, 0.14); }
+:root[data-mode="light"] .msg.flash { animation-name: flash-light; }
+@keyframes flash-light { 15% { background: rgba(0, 0, 0, 0.05); box-shadow: 0 0 0 6px rgba(0, 0, 0, 0.05); border-radius: 14px; } }
+/* Words on Opal's colour stay white. */
+:root[data-mode="light"] :is(.msg.user, .choices button, #diag-copy, .pill:not(.end, .finish, .open-translator), .brief-q, .chip.habit.on, .next-chips .chip:active, .tr-btn.them) { color: #fff; }
+:root[data-mode="light"] .tr-btn.them svg { color: #fff; }
