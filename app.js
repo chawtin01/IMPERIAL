@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.47.1";
-const BUILD = 119;
+const APP_VERSION = "1.47.2";
+const BUILD = 120;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1233,12 +1233,27 @@ document.addEventListener("visibilitychange", () => {
     if (lockOn() && Date.now() - hiddenAt < 60000 && !lockNeeded) $("lock").hidden = true;
     else if (lockOn()) lockNeeded = true;
     if (Date.now() - hiddenAt > 120000) setTimeout(wakeOrb, 150);
+    checkForUpdate();
     processQueue();
     setTimeout(() => { checkWatches(); writeJournal(); syncSoon(); }, 3000);
     setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 8000);
   }
 });
 let hiddenAt = 0;
+
+// iPhone keeps a home-screen app paused in memory rather than starting it afresh, so a new version would
+// otherwise only arrive after the app is swiped away. Coming back to it, check for one and load it straight
+// away, unless Opal is busy answering or talking.
+async function checkForUpdate() {
+  try {
+    const page = await (await fetch("./", { cache: "no-store" })).text();
+    const latest = Number(page.match(/app\.js\?v=(\d+)/)?.[1] ?? 0);
+    if (latest <= BUILD) return;
+    log(`Build ${latest} is out (this is ${BUILD}), reloading`);
+    await new Promise((r) => { const wait = () => (busy || voiceOn || cameraOn ? setTimeout(wait, 2000) : r()); wait(); });
+    location.reload();
+  } catch {}
+}
 const whenOpen = () => new Promise((resolve) => {
   if (!document.hidden) return resolve();
   const back = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", back); resolve(); };
