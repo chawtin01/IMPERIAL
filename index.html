@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=125">
+  <link rel="stylesheet" href="style.css?v=126">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -394,6 +394,7 @@
       <h3>Privacy</h3>
       <div class="card rows">
         <label class="toggle"><span>Lock with Face ID<small>Asks for Face ID when you open IMPERIAL. To lock a single chat instead, press and hold it in your chats list.</small></span><input type="checkbox" id="lock-app"></label>
+        <div class="steps-buttons" id="owner-row" hidden><button id="copy-owner" class="text" type="button">Copy owner key</button></div>
       </div>
 
       <h3>Vault</h3>
@@ -711,6 +712,55 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=125"></script>
+  <!-- The site is public, but IMPERIAL only opens for its owner: Face ID with the owner's passkey, which lives in their
+       iCloud Keychain and nowhere else, or their backup code. Anyone else sees this screen and nothing more. -->
+  <div id="gate" hidden>
+    <div class="ring big"></div>
+    <p>IMPERIAL is private</p>
+    <button id="gate-unlock" class="pill" type="button">Unlock with Face ID</button>
+    <button id="gate-code" class="text" type="button">Use backup code</button>
+    <small id="gate-note" class="muted"></small>
+  </div>
+  <script type="module">
+    // Passkey IDs that belong to the owner (Settings › Privacy › Copy owner key). Empty means the gate is off.
+    const OWNER = [];
+    // SHA-256 of the owner's backup code, without its dashes.
+    const BACKUP = "b1262c4a9538c49a1ebe508f717366ce42d20154e17f91c33aa087da53d10957";
+    const WORKER = "https://opal-push.conahhawtin.workers.dev";
+    const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+    const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+    const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=126"); };
+    const owned = () => { window.ownerUnlocked = true; start(); };
+    if (!OWNER.length) start();
+    else {
+      document.getElementById("splash").hidden = true;
+      document.getElementById("gate").hidden = false;
+      const note = (t) => (document.getElementById("gate-note").textContent = t);
+      // Someone other than the owner might be here, so let the owner know (their worker sends a notification).
+      if (String(read("pushUrl") ?? "").trim().replace(/\/+$/, "").toLowerCase() !== WORKER) {
+        try { if (!sessionStorage.getItem("visitReported")) { sessionStorage.setItem("visitReported", "1"); fetch(`${WORKER}/visit`, { method: "POST", keepalive: true, body: "{}" }).catch(() => {}); } } catch {}
+      }
+      document.getElementById("gate-unlock").onclick = async () => {
+        try {
+          const cred = await navigator.credentials.get({ publicKey: {
+            challenge: crypto.getRandomValues(new Uint8Array(32)),
+            allowCredentials: OWNER.map((id) => ({ type: "public-key", id: bytes(id) })),
+            userVerification: "required", timeout: 60000 } });
+          // A new install of the owner's: link the app's own Face ID lock to the same passkey.
+          if (!read("lockId")) save("lockId", btoa(String.fromCharCode(...new Uint8Array(cred.rawId))));
+          owned();
+        } catch {
+          note("That didn't unlock. Only the owner's Face ID opens IMPERIAL.");
+        }
+      };
+      document.getElementById("gate-code").onclick = async () => {
+        const code = (prompt("Backup code") ?? "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+        if (!code) return;
+        const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        if (hash === BACKUP) owned(); else note("That code isn't right.");
+      };
+    }
+  </script>
 </body>
 </html>
