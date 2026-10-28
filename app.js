@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.31.3";
-const BUILD = 95;
+const APP_VERSION = "1.32.0";
+const BUILD = 96;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -63,8 +63,10 @@ const SLIDES = {
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function show(id) {
-  const from = document.querySelector(".screen:not([hidden])");
   const to = $(id);
+  // Mid-transition two screens are showing, so leave from whichever one isn't the destination.
+  const showing = [...document.querySelectorAll(".screen:not([hidden])")];
+  const from = showing.find((s) => s !== to) || showing[0];
   document.body.dataset.screen = id;
   renderMiniPlayer();
   if (from === to) return;
@@ -76,6 +78,7 @@ function show(id) {
     to.hidden = false;
     return;
   }
+  if (slide === "fade" && orbMorph(from, to)) return;
   if (slide === "fade") {
     to.hidden = false;
     from.style.zIndex = 2;
@@ -99,6 +102,49 @@ function show(id) {
     if (!to.hidden) from.hidden = true;
     from.style.zIndex = to.style.zIndex = "";
   };
+}
+
+// From a new chat to voice and back, the small orb grows into the voice orb instead of a plain fade.
+function orbMorph(from, to) {
+  const opening = from.id === "chat" && to.id === "voice";
+  if (!opening && !(from.id === "voice" && to.id === "chat")) return false;
+  const voice = opening ? to : from;
+  to.hidden = false;
+  const orb = document.querySelector("#empty .ring").getBoundingClientRect();
+  if (!orb.width) return false;
+  // A new morph takes over from one still running, so its end can't undo this one.
+  for (const a of voice.getAnimations({ subtree: true })) if (!(a instanceof CSSAnimation)) a.cancel();
+  const ring = $("voice-ring");
+  const big = ring.getBoundingClientRect();
+  const small = `translate(${orb.left + orb.width / 2 - big.left - big.width / 2}px, ${orb.top + orb.height / 2 - big.top - big.height / 2}px) scale(${orb.width / big.width})`;
+  const rings = voice.querySelector(".hud-rings");
+  const rest = [...voice.children].filter((el) => !el.classList.contains("hud"));
+  const done = () => {
+    if (document.body.dataset.screen !== from.id) from.hidden = true;
+    from.style.zIndex = to.style.zIndex = "";
+    for (const a of voice.getAnimations({ subtree: true })) if (!(a instanceof CSSAnimation)) a.cancel();
+  };
+  // The voice screen opens as a circle out of the orb, and the orb rides along to its place.
+  const x = orb.left + orb.width / 2, y = orb.top + orb.height / 2;
+  const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const shut = `circle(${orb.width / 2}px at ${x}px ${y}px)`, wide = `circle(${far}px at ${x}px ${y}px)`;
+  const ease = "cubic-bezier(0.6, 0, 0.2, 1)";
+  voice.style.zIndex = 2;
+  (opening ? from : to).style.zIndex = 1;
+  if (opening) {
+    voice.animate([{ clipPath: shut }, { clipPath: wide }], { duration: 700, easing: ease }).onfinish = done;
+    ring.animate([{ transform: small }, { transform: "none" }], { duration: 700, easing: ease });
+    rings.animate([{ opacity: 0, transform: "scale(0.8) rotate(-30deg)" }, { opacity: 1, transform: "none" }],
+                  { duration: 500, delay: 380, easing: "ease-out", fill: "backwards" });
+    for (const el of rest) el.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
+                                      { duration: 400, delay: 420, easing: "ease-out", fill: "backwards" });
+  } else {
+    for (const el of rest) el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-in", fill: "forwards" });
+    rings.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.5) rotate(50deg)" }], { duration: 380, easing: ease, fill: "forwards" });
+    ring.animate([{ transform: "none" }, { transform: small }], { duration: 600, delay: 100, easing: ease, fill: "forwards" });
+    voice.animate([{ clipPath: wide }, { clipPath: shut }], { duration: 600, delay: 100, easing: ease, fill: "forwards" }).onfinish = done;
+  }
+  return true;
 }
 
 // Swipe a chat to the right to go back, and swipe settings away to the left.
