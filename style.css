@@ -849,3 +849,20 @@ summary .linked:empty { display: none; }
 .wx-days div { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: 12px; background: rgba(0, 0, 0, 0.18); font-size: 13px; }
 .wx-days small { font-size: 11px; }
 .wx-days b { font-variant-numeric: tabular-nums; }
+
+/* Life overview: tiles with tiny charts */
+.dash-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dash-tile { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); color: var(--fg); min-width: 0; }
+.dash-tile:active { background: var(--raised); }
+.dash-tile .hud-label { font-size: 9px; }
+.dash-tile strong { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dash-tile small { font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-bars { display: flex; gap: 3px; align-items: flex-end; height: 36px; }
+.dash-bars span { flex: 1; border-radius: 2px; background: var(--opal-deep); }
+.dash-bars span.today { background: var(--opal-bright); box-shadow: 0 0 6px var(--opal); }
+.dash-spark { width: 100%; height: 36px; overflow: visible; }
+.dash-spark .area { fill: var(--opal-deep); opacity: 0.45; }
+.dash-spark .line { fill: none; stroke: var(--opal-bright); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.dash-spark .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.dash-journal { display: grid; gap: 6px; text-align: left; width: 100%; color: var(--fg); margin-top: 10px; }
+.dash-journal p { margin: 0; color: var(--muted); line-height: 1.45; font-size: 14px; }
