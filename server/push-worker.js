@@ -50,6 +50,24 @@ export default {
       return Response.redirect(`${back}${back.includes("?") ? "&" : "?"}linked=google`, 302);
     }
 
+    // Messages through Opal: a page anyone with the link can use to leave the user a message. The link has its own
+    // key, separate from the app's token, and the user can change it from the app to shut an old link off.
+    if (url.pathname === "/leave") {
+      const key = String(body.k ?? url.searchParams.get("k") ?? "");
+      if (!state.leaveKey || key !== state.leaveKey) return reply("This link isn't active any more.", 404);
+      if (request.method !== "POST") return new Response(leavePage(state.ownerName || "them", key), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      const from = String(body.from ?? "").trim().slice(0, 40), text = String(body.text ?? "").trim().slice(0, 600);
+      if (!from || !text) return reply("Add your name and a message.", 400);
+      const day = new Date().toISOString().slice(0, 10);
+      state.leaveCount = state.leaveCount?.day === day ? state.leaveCount : { day, n: 0 };
+      if (++state.leaveCount.n > 30) return reply("Too many messages today. Try again tomorrow.", 429);
+      state.messages = [...(state.messages ?? []), { id: crypto.randomUUID(), from, text, at: now() }].slice(-30);
+      queue(state, `${from} left you a message`, "./?go=messages", "Message for you");
+      await push(env, state).catch(() => {});
+      await save(env, state);
+      return reply({ ok: true });
+    }
+
     if (!allowed) return reply("Wrong or missing token.", 403);
 
     if (url.pathname === "/schedule") {
@@ -63,8 +81,11 @@ export default {
       };
       await env.OPAL.put("app", JSON.stringify(app));
       Object.assign(state, merged(state, app));
+      state.ownerName = String(body.ownerName ?? state.ownerName ?? "").slice(0, 40);
+      if (body.rotateLeave || !state.leaveKey) state.leaveKey = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
       const back = { hits: state.hits, arrived: state.arrived, briefs: state.briefs, missionsDone: state.missionsDone, inbox: state.inbox, siri: state.siriLog,
-        google: !!state.google?.refresh };
+        google: !!state.google?.refresh, leaveKey: state.leaveKey, messages: state.messages ?? [] };
+      state.messages = [];
       state.hits = [];
       state.arrived = [];
       state.briefs = [];
@@ -227,6 +248,24 @@ async function onTheMinute(env, soon) {
     await push(env, state);
     await save(env, state);
   }
+}
+
+// The page behind a message link: a name, a message and a send button, in Opal's colours.
+function leavePage(name, key) {
+  const who = name.replace(/[<>&"]/g, "");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Leave ${who} a message</title><style>
+:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(70% 50% at 50% 30%,#1d0b33,#0b0910 70%);color:#f2eefa;font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{width:min(420px,calc(100% - 32px));display:grid;gap:12px}.orb{width:64px;height:64px;border-radius:50%;margin:0 auto 6px;background:conic-gradient(#2a0a5c,#7b2fd0,#c39bff,#9d4edd,#3c0f7a,#d9b8ff,#2a0a5c);-webkit-mask:radial-gradient(circle closest-side,transparent 78%,#000 80%);mask:radial-gradient(circle closest-side,transparent 78%,#000 80%);animation:s 10s linear infinite}
+@keyframes s{to{transform:rotate(1turn)}}h1{margin:0;font-size:22px;text-align:center}p{margin:0;color:#8e8799;text-align:center}
+input,textarea,button{font:inherit;color:inherit;border-radius:14px;border:1px solid #2a2433;background:#141118;padding:12px 14px}textarea{min-height:130px;resize:vertical}
+button{background:#9d4edd;border-color:#9d4edd;color:#fff;font-weight:600}#done{display:none}</style></head><body><main>
+<div class="orb"></div><h1>Leave ${who} a message</h1><p>I'm Opal, ${who}'s assistant. I'll pass it on at a good moment.</p>
+<form id="f"><div style="display:grid;gap:10px"><input id="from" placeholder="Your name" maxlength="40" required><textarea id="text" placeholder="Your message" maxlength="600" required></textarea><button>Send</button></div></form>
+<p id="done">Thank you. I'll make sure ${who} gets it.</p></main>
+<script>f.onsubmit=async(e)=>{e.preventDefault();const b=f.querySelector("button");b.disabled=true;b.textContent="Sending…";
+const r=await fetch(location.pathname,{method:"POST",body:JSON.stringify({k:${JSON.stringify(key)},from:from.value,text:text.value})}).catch(()=>null);
+if(r&&r.ok){f.style.display="none";done.style.display="block"}else{b.disabled=false;b.textContent="Send";alert(r?await r.text():"Couldn't send. Check your connection.")}};</script></body></html>`;
 }
 
 function queue(state, body, url = "./", title = "Opal", id = crypto.randomUUID()) {
@@ -514,7 +553,7 @@ async function load(env) {
   const [saved, app] = await Promise.all([env.OPAL.get("state", "json"), env.OPAL.get("app", "json")]);
   const state = { token: "", subscription: null, items: [], places: [], watches: [], groqKey: "", pending: [], hits: [], arrived: [], sent: [], checked: {},
     mainframe: false, context: "", prefs: {}, done: {}, briefs: [], missions: [], missionsDone: [], inbox: [], siri: null, siriLog: [], google: null, googleNonce: null,
-    siriItems: [], watchLast: {}, placesDone: [], missionSeen: [], ...saved };
+    siriItems: [], watchLast: {}, placesDone: [], missionSeen: [], leaveKey: "", ownerName: "", messages: [], leaveCount: null, ...saved };
   // Before version 1.31.3 everything was in "state".
   if (!app && saved) {
     state.siriItems = state.items.filter((i) => String(i.id).startsWith("siri-"));
