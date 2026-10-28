@@ -977,3 +977,17 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
 /* Words on Opal's colour stay white. */
 :root[data-mode="light"] :is(.msg.user, .choices button, #diag-copy, .pill:not(.end, .finish, .open-translator), .brief-q, .chip.habit.on, .next-chips .chip:active, .tr-btn.them) { color: #fff; }
 :root[data-mode="light"] .tr-btn.them svg { color: #fff; }
+
+/* Vault: IMPERIAL's own code, read-only */
+.vault-files { display: grid; gap: 10px; padding: 8px 16px 24px; overflow-y: auto; }
+.vault-file { display: flex; gap: 12px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--raised); border: 1px solid var(--line); }
+.vault-file svg { color: var(--opal-bright); flex: none; }
+.vault-file strong { display: block; font-size: 15px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.vault-file small { display: block; color: var(--muted); font-size: 13px; }
+.vault-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vault-find { display: flex; align-items: center; gap: 10px; padding: 4px 16px 8px; }
+.vault-find small { flex: none; font-size: 12px; }
+#vault-code { flex: 1; min-height: 0; overflow: auto; margin: 0 12px 12px; padding: 12px; border-radius: 14px; background: var(--field); border: 1px solid var(--line);
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; tab-size: 2; }
+#vault-code mark { background: color-mix(in srgb, var(--opal) 35%, transparent); color: inherit; border-radius: 3px; }
+#vault-code mark.here { background: var(--opal); color: #fff; }

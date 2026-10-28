@@ -288,6 +288,19 @@
   </section>
 
   <!-- Live translator: each person taps their own button and speaks -->
+  <section id="vault" class="screen" hidden>
+    <header class="bar">
+      <button id="vault-back" class="icon" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+      <h2 id="vault-title">Vault</h2>
+      <span class="icon"></span>
+    </header>
+    <div id="vault-files" class="vault-files"></div>
+    <div id="vault-view" class="vault-view" hidden>
+      <div class="vault-find"><input id="vault-find" type="search" placeholder="Find in this file" enterkeyhint="search"><small id="vault-count" class="muted"></small></div>
+      <pre id="vault-code"></pre>
+    </div>
+  </section>
+
   <section id="translate" class="screen" hidden>
     <header class="bar">
       <button id="tr-back" class="icon" aria-label="Back"><svg><use href="#i-back"/></svg></button>
@@ -381,6 +394,12 @@
       <h3>Privacy</h3>
       <div class="card rows">
         <label class="toggle"><span>Lock with Face ID<small>Asks for Face ID when you open IMPERIAL. To lock a single chat instead, press and hold it in your chats list.</small></span><input type="checkbox" id="lock-app"></label>
+      </div>
+
+      <h3>Vault</h3>
+      <div class="card rows">
+        <p class="muted">The code that makes IMPERIAL and Opal work, for you to read. It opens with Face ID, can't be changed from here, and is never shown to Opal.</p>
+        <button id="vault-open" class="pill" type="button"><svg class="inline-icon"><use href="#i-lock"/></svg>Open the vault</button>
       </div>
 
       <h3>Backup</h3>
