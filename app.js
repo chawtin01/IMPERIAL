@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.32.0";
-const BUILD = 96;
+const APP_VERSION = "1.32.1";
+const BUILD = 97;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -5614,14 +5614,14 @@ async function openLiveVoice(firstWords = "") {
   let stream;
   try {
     try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    stream = await getMic();
   } catch (err) {
     log(`Live voice: ${err.message}`);
     voiceState("idle", "Opal can't hear you");
     $("voice-heard").textContent = "Your iPhone isn't letting IMPERIAL use the microphone. Allow it in Settings › Safari › Microphone (or for IMPERIAL), then try again. You can type below meanwhile.";
     return;
   }
-  if (!voiceOn) return stream.getTracks().forEach((t) => t.stop());
+  if (!voiceOn) return releaseMic();
   const analyser = audio.createAnalyser();
   analyser.fftSize = 1024;
   audio.createMediaStreamSource(stream).connect(analyser);
@@ -5773,8 +5773,23 @@ function liveStop() {
   onStream = null;
   clearInterval(l.timer);
   try { l.rec?.stop(); } catch {}
-  l.stream.getTracks().forEach((t) => t.stop());
+  releaseMic();
   try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch {}
+}
+
+// Home-screen apps on iPhone ask for the microphone again every time a stream is stopped, so keep one
+// for the whole time the app is open and just mute it between conversations. Muted, the mic is off.
+let micStream = null;
+async function getMic() {
+  if (micStream?.getAudioTracks().every((t) => t.readyState === "live")) {
+    for (const t of micStream.getTracks()) t.enabled = true;
+    return micStream;
+  }
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  return micStream;
+}
+function releaseMic() {
+  for (const t of micStream?.getTracks() ?? []) t.enabled = false;
 }
 
 // ---------- Spotify ----------
