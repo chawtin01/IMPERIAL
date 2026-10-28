@@ -774,3 +774,4 @@ summary .linked:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .wheel-item, .orb-wheel { transition: none; } }
 .orb-wheel::after { content: ""; position: absolute; left: var(--cx); top: var(--cy); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
   background: var(--opal-bright); box-shadow: 0 0 18px var(--opal); }
+.orb-touch, .orb-touch *, body.no-select, body.no-select * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
