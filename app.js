@@ -1,5 +1,5 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
-import { instructions } from "./persona.js";
+import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.46.2";
-const BUILD = 117;
+const APP_VERSION = "1.47.0";
+const BUILD = 118;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -664,12 +664,24 @@ function scrollDown(force = false) {
   if (stick) box.scrollTop = box.scrollHeight;
 }
 
-// Opal's instructions for this answer, including today's date and her tools.
+// What Opal is told about the app. It never changes, so it sits in the unchanging opening of her instructions.
+const ABOUT_APP = "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both below, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown below when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
+
+// Opal's instructions for one answer. The parts that never change come first, then what changes rarely
+// (memories, protocols, notes), then what changes every time (the time, the chat's summary, files, mood).
+// Groq remembers the opening of a prompt it has just seen, and those remembered tokens don't count against
+// the free allowance, so keeping the unchanging part first and identical makes most of each request free.
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
-  let text = instructions(memories, store.get("custom", ""), serverModel);
-  text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
+  let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
+  text += ABOUT_APP;
+  text += aboutUser(memories, store.get("custom", ""));
+  if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
+    protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
+  if (opalRules.length) text += `\n\nChanges you promised the user you'd make, which they agreed to (always follow them):\n${opalRules.map((r) => `- ${r}`).join("\n")}`;
+  if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
+  text += `\n\nToday is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}.`;
   // Messages too old to send in full are passed on as a summary, so Opal keeps the thread.
   if (current?.summary) text += `\n\nEarlier in this chat (summary of messages no longer shown to you):\n${current.summary}`;
   const project = projects.find((p) => p.id === current?.project);
@@ -680,8 +692,6 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   }
   if (project) text += projectContext(project, room);
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
-  if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
-    protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
   const life = store.get("lifeData", null);
   if (life && Date.now() - life.at < 36 * 3600000) text += `\n\nFrom the user's iPhone Calendar and Health (synced ${timeLabel(life.at)}):\n${life.text.slice(0, 1500)}`;
   text += lifeContext(room);
@@ -690,10 +700,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   text += feelingsContext();
   text += decisionsContext(query);
   text += peopleContext(query);
-  if (opalRules.length) text += `\n\nChanges you promised the user you'd make, which they agreed to (always follow them):\n${opalRules.map((r) => `- ${r}`).join("\n")}`;
   text += conversationCues();
-  if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
-  text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   text += rehearsalContext();
   return text;
@@ -787,13 +794,13 @@ async function send(text, { hidden = false } = {}) {
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
     // Older messages reach the brain as the running summary, which saves a lot of the free allowance.
-    ...current.messages.slice(server ? (current.summary ? -10 : -16) : -PHONE_WINDOW).map(({ role, content, photo: had }, i, arr) =>
+    ...trimHistory(current.messages.slice(historyStart(current, server))).map(({ role, content, photo: had }, i, arr) =>
       ({ role, content: (had && i < arr.length - 1 ? "[I shared a photo here] " : "") +
         (i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content) })),
   ];
   // In the main conversation, older parts that match what's being asked come back as context.
   if (current.main) {
-    const earlier = recallEarlier(current, text, server ? (current.summary ? 10 : 16) : PHONE_WINDOW);
+    const earlier = recallEarlier(current, text, current.messages.length - historyStart(current, server));
     if (earlier.length) {
       messages[0].content += `\n\nEarlier in your conversation with the user:\n${earlier.map((h) => `- ${new Date(h.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${h.role === "user" ? "they said" : "you said"}: ${h.text}`).join("\n")}`;
       trailStep(`Remembering what we said ${dayGroup(earlier[0].at) === "Yesterday" ? "yesterday" : `on ${new Date(earlier[0].at).toLocaleDateString([], { day: "numeric", month: "short" })}`}`).classList.remove("live");
@@ -1627,15 +1634,22 @@ async function askServer(server, messages, onText) {
 async function askServerSized(server, messages, onText) {
   try {
     // The long-reading brain thinks before it answers, and that counts towards the reply length, so give it more room.
-    return await askServerOnce(server, messages, onText, server.long ? 8000 : serverMaxTokens);
+    return await askServerOnce(server, messages, onText, server.long ? 8000 : replyRoom(server));
   } catch (err) {
     // Only shrink the reply for a limit on reply length, not on the whole request.
     const limit = err.message.match(/Request too large(?=[\s\S]*(?:OTPM|output))[\s\S]*?Limit (\d+)/);
     if (!limit) throw err;
     serverMaxTokens = Math.floor(Number(limit[1]) * 0.8);
     log(`Server reply limit is ${limit[1]} tokens, retrying with ${serverMaxTokens}`);
-    return await askServerOnce(server, messages, onText, serverMaxTokens);
+    return await askServerOnce(server, messages, onText, replyRoom(server));
   }
+}
+
+// Small jobs (a one-line summary, a list of names) ask for a short reply, since the free allowance counts the room
+// asked for. Brains that think before answering spend that room on thinking too, so they always get the full amount.
+function replyRoom(server) {
+  if (!server.maxTokens || /gpt-oss|qwen|r1\b|reason|think/i.test(server.model)) return serverMaxTokens;
+  return Math.min(serverMaxTokens, server.maxTokens);
 }
 
 async function askServerOnce(server, messages, onText, maxTokens) {
@@ -1728,9 +1742,30 @@ function render(text) {
 }
 
 // ---------- Conversation summary ----------
-// The server sees the last 20 messages and the phone the last 6. Whatever is older gets
-// folded into a short running summary, done quietly on the server after an answer.
+// The phone sees the last 6 messages. Whatever is older gets folded into a short running summary,
+// done quietly on the server after an answer.
 const PHONE_WINDOW = 6;
+// Where the messages sent with a question start. The summary covers everything before chat.summarised,
+// so the server is sent only what came after it (6 to 9 messages), rather than repeating what the summary says.
+// Until a chat has a summary, the server gets up to 16.
+function historyStart(chat, server) {
+  const n = chat.messages.length;
+  if (!server) return Math.max(0, n - PHONE_WINDOW);
+  if (!chat.summary) return Math.max(0, n - 16);
+  return Math.max(0, Math.min(chat.summarised ?? 0, n - PHONE_WINDOW), n - 10);
+}
+// Older answers are sent shorter: long code, documents and apps in them become a one-line mention, except in the
+// latest answer that has one (so Opal can still change it), and very long messages are cut. The last four stay whole.
+function trimHistory(history) {
+  const lastBlock = history.findLastIndex((m) => typeof m.content === "string" && m.content.includes("```"));
+  return history.map((m, i) => {
+    if (typeof m.content !== "string" || i >= history.length - 4) return m;
+    let content = i === lastBlock ? m.content : m.content.replace(/```([\w-]*)[^\n]*\n([^\n]*)[\s\S]*?(?:```|$)/g, (block, kind, first) =>
+      block.length > 800 ? `[an earlier ${kind || "code"} block${first.trim() ? ` ("${first.trim().slice(0, 60)}")` : ""}, ${block.split("\n").length} lines, not repeated here]` : block);
+    if (content.length > 3000) content = content.slice(0, 3000) + " […]";
+    return content === m.content ? m : { ...m, content };
+  });
+}
 async function summarise(chat) {
   const server = serverBrain();
   const older = chat.messages.length - PHONE_WINDOW;
@@ -1740,7 +1775,7 @@ async function summarise(chat) {
   let out = "";
   try {
     const helper = await helperBrain(server);
-    const ask = (model) => askServer({ ...server, model }, [
+    const ask = (model) => askServer({ ...server, model, maxTokens: 400 }, [
       { role: "system", content: "You keep a running summary of a chat between a user and their assistant, Opal. Keep every fact, decision, name, number and open question. Write at most 150 words of plain notes. Reply with only the summary." },
       { role: "user", content: `Summary so far:\n${chat.summary || "(none)"}\n\nNew messages to fold in:\n${fresh}${/qwen/i.test(server.model) ? " /no_think" : ""}` },
     ], (t) => (out += t));
@@ -2352,7 +2387,7 @@ async function notePeople(chat) {
   let out = "";
   try {
     const helper = await helperBrain(server);
-    await askServer({ ...server, model: helper }, [
+    await askServer({ ...server, model: helper, maxTokens: 300 }, [
       { role: "system", content: `You read what a user told their assistant and pick out real people in their life (family, friends, partner, colleagues), not celebrities or businesses. For each fact write one line: Name | fact. Facts include who they are to the user ("my brother"), a birthday ("birthday 14 March"), what they like, and what's going on with them. Only facts the user actually said. At most 8 lines. If there are none, reply with only NONE.` },
       { role: "user", content: `${fresh}${/qwen/i.test(helper) ? " /no_think" : ""}` },
     ], (t) => (out += t));
@@ -2632,7 +2667,7 @@ async function noteDecisions(chat) {
   let out = "";
   try {
     const helper = await helperBrain(server);
-    await askServer({ ...server, model: helper }, [
+    await askServer({ ...server, model: helper, maxTokens: 400 }, [
       { role: "system", content: "You read a chat between a user and their assistant, Opal, and note the decisions the user made or settled on, each with the reason behind it. Decisions include choices about their projects and apps, plans, purchases, health, work and how they want things done. Write one per line as: decision, because reason. Use the user's own words for names. At most 6 lines, no bullets. Skip anything that wasn't actually decided. If nothing was decided, reply with only NONE." },
       { role: "user", content: `${done && chat.summary ? `Earlier in the chat (summary): ${chat.summary}\n\n` : ""}Chat "${chat.title}":\n${fresh}${/qwen/i.test(helper) ? " /no_think" : ""}` },
     ], (t) => (out += t));
@@ -3539,7 +3574,7 @@ async function renderGreeting() {
 // ---------- Quiet answers ----------
 // One-off answers for features like fact-checking and second opinions: no chat bubbles, just the text.
 // Tries the usual server brain first, or Gemini first when prefer is "gemini".
-async function askQuietly(messages, { prefer, helper } = {}) {
+async function askQuietly(messages, { prefer, helper, maxTokens } = {}) {
   const order = [];
   const big = await builder();
   const server = serverBrain();
@@ -3553,7 +3588,7 @@ async function askQuietly(messages, { prefer, helper } = {}) {
     const asked = messages.map((m) => ({ ...m }));
     if (/qwen/i.test(brain.model)) asked.at(-1).content += " /no_think";
     try {
-      await askServer({ ...brain }, asked, (t) => (out += t));
+      await askServer({ ...brain, maxTokens }, asked, (t) => (out += t));
       if (visible(out).trim()) return visible(out).trim();
     } catch (err) {
       failure = err;
@@ -3795,7 +3830,7 @@ async function notePromises(text, chat, bubble) {
     const out = await askQuietly([
       { role: "system", content: `You find commitments and coming events in the user's message: things they say they need, plan or promise to do themselves, and things coming up in their own life (an interview, exam, appointment, match, trip). Today is ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}. Reply with ONLY a JSON array like [{"task":"Call the dentist","due":"2026-10-30 09:00"}], with due as null when no day is given. Ignore wishes, opinions, past events and things for other people. If there are none, reply [].` },
       { role: "user", content: text },
-    ], { helper: true });
+    ], { helper: true, maxTokens: 300 });
     const found = JSON.parse(out.match(/\[[\s\S]*\]/)?.[0] ?? "[]");
     for (const p of found) {
       if (!p?.task || typeof p.task !== "string") continue;
@@ -5667,7 +5702,7 @@ function renderToday() {
 }
 
 // One line from Opal under the greeting: a plain summary straight away, then her own words when the server brain
-// is about, kept for an hour unless the day changes underneath it.
+// is about, kept for three hours unless the day changes underneath it.
 function plainHomeLine() {
   const items = restOfToday(), timed = items.filter((i) => i.when !== "Today");
   const h = new Date().getHours(), part = h < 12 ? "morning" : h < 18 ? "afternoon" : "evening";
@@ -5681,7 +5716,7 @@ async function renderHomeLine() {
   const items = restOfToday(), weather = store.get("greetWeather", null)?.text ?? "";
   const sig = JSON.stringify([new Date().toDateString(), items.map((i) => i.title + i.when), weather]);
   const saved = store.get("homeLine", null);
-  const fresh = saved && saved.sig === sig && Date.now() - saved.at < 3600000;
+  const fresh = saved && saved.sig === sig && Date.now() - saved.at < 3 * 3600000;
   el.textContent = fresh ? saved.text : saved?.sig === sig ? saved.text : plainHomeLine();
   if (fresh || homeLineAsking || !serverBrain() || document.hidden) return;
   homeLineAsking = true;
@@ -5690,7 +5725,7 @@ async function renderHomeLine() {
     const text = (await askQuietly([
       { role: "system", content: `You are Opal, the user's assistant, in the manner of J.A.R.V.I.S. Write ONE short sentence (two at most, under 22 words in all) for the top of their home screen, summing up the rest of their day. Calm, warm, a touch of dry wit is fine. No greeting, no name, no emoji, no markdown.` },
       { role: "user", content: `It's ${now}. Rest of today: ${items.map((i) => `${i.when} ${i.title}`).join("; ") || "nothing"}. Weather: ${weather || "unknown"}.` },
-    ], { helper: true })).trim().replace(/^["']|["']$/g, "");
+    ], { helper: true, maxTokens: 100 })).trim().replace(/^["']|["']$/g, "");
     if (text.length >= 20 && text.length < 200) {
       store.set("homeLine", { sig, at: Date.now(), text });
       if (document.body.dataset.screen === "home") el.textContent = text;
