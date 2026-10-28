@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=126">
+  <link rel="stylesheet" href="style.css?v=127">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -723,14 +723,14 @@
   </div>
   <script type="module">
     // Passkey IDs that belong to the owner (Settings › Privacy › Copy owner key). Empty means the gate is off.
-    const OWNER = [];
+    const OWNER = ["re4QeYH9WnpKbluR3lZcYUJKvPA="];
     // SHA-256 of the owner's backup code, without its dashes.
     const BACKUP = "b1262c4a9538c49a1ebe508f717366ce42d20154e17f91c33aa087da53d10957";
     const WORKER = "https://opal-push.conahhawtin.workers.dev";
     const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
     const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=126"); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=127"); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {
