@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.35.0";
-const BUILD = 102;
+const APP_VERSION = "1.36.0";
+const BUILD = 103;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -432,10 +432,36 @@ function renderList() {
   }
   renderBanners();
   renderHabitStrip();
+  renderGauges();
   const none = chats.every((c) => c.messages.length === 0);
   $("no-chats").hidden = !none;
   $("search").parentElement.hidden = none;
   $("list-hint").hidden = none || store.get("swipedOnce", false);
+}
+
+// HUD gauges over the chats: habits done, budget used, things due today. Each opens its page.
+function renderGauges() {
+  const box = $("gauges");
+  const budget = store.get("budget", 0), spent = total(monthSpends());
+  const endOfToday = startOfDay(Date.now()) + 86400000;
+  const due = promises.filter((p) => !p.done && p.due && p.due < endOfToday).length;
+  const done = habits.filter(doneToday).length;
+  const gauges = [
+    habits.length && { label: "Habits", value: `${done}/${habits.length}`, part: done / habits.length, open: () => openLife("habits") },
+    budget && { label: "Budget", value: `${Math.round((spent / budget) * 100)}%`, part: Math.min(1, spent / budget), warn: spent > budget * 0.8, open: () => openLife("money") },
+    { label: "Due today", value: String(due), part: Math.min(1, due / 5), open: () => openLife("lists") },
+  ].filter(Boolean);
+  box.replaceChildren(...gauges.map((g) => {
+    const b = document.createElement("button");
+    b.className = `gauge${g.warn ? " warn" : ""}`;
+    const len = 2 * Math.PI * 25;
+    b.innerHTML = `<svg viewBox="0 0 60 60" aria-hidden="true"><circle class="track" cx="30" cy="30" r="25"/><circle class="fill" cx="30" cy="30" r="25" stroke-dasharray="${(g.part * len).toFixed(1)} ${len.toFixed(1)}"/></svg><strong></strong><small></small>`;
+    b.querySelector("strong").textContent = g.value;
+    b.querySelector("small").textContent = g.label;
+    b.setAttribute("aria-label", `${g.label}: ${g.value}`);
+    b.onclick = g.open;
+    return b;
+  }));
 }
 
 function dayGroup(time) {
