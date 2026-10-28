@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.34.1";
-const BUILD = 100;
+const APP_VERSION = "1.34.2";
+const BUILD = 101;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -4993,17 +4993,22 @@ const WHEEL = [
 ];
 function openWheel(ring) {
   const r = ring.getBoundingClientRect();
-  const cx = Math.min(innerWidth - 122, Math.max(122, r.left + r.width / 2)), cy = Math.min(innerHeight - 110, Math.max(110, r.top + r.height / 2));
+  // The wheel stays centred on the orb. Near an edge, the options fan out in an arc towards the open side.
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, room = 122;
+  const cramped = cx < room || cx > innerWidth - room || cy < room || cy > innerHeight - room;
+  const facing = Math.atan2(cy < room ? 1 : cy > innerHeight - room ? -1 : 0, cx < room ? 1 : cx > innerWidth - room ? -1 : 0);
+  const reach = cramped ? 100 : 84;
   const box = document.createElement("div");
   box.className = "orb-wheel";
   box.style.setProperty("--cx", `${cx}px`);
   box.style.setProperty("--cy", `${cy}px`);
   const items = WHEEL.map(([label, icon, run], i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / WHEEL.length;
+    const a = cramped ? facing + (((WHEEL.length - 1) / 2 - i) * Math.PI) / (WHEEL.length - 1)
+                      : -Math.PI / 2 + (i * 2 * Math.PI) / WHEEL.length;
     const b = document.createElement("div");
     b.className = "wheel-item";
-    b.style.setProperty("--x", `${Math.cos(a) * 84}px`);
-    b.style.setProperty("--y", `${Math.sin(a) * 84}px`);
+    b.style.setProperty("--x", `${Math.cos(a) * reach}px`);
+    b.style.setProperty("--y", `${Math.sin(a) * reach}px`);
     b.style.transitionDelay = `${i * 25}ms`;
     b.innerHTML = `<span><svg><use href="#${icon}"/></svg></span><small></small>`;
     b.querySelector("small").textContent = label;
