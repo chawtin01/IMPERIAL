@@ -53,17 +53,16 @@ export default {
     if (!allowed) return reply("Wrong or missing token.", 403);
 
     if (url.pathname === "/schedule") {
-      const sent = new Set(state.sent.map((s) => s.id));
-      // Reminders set through Siri live here, not in the app, so keep them.
-      state.items = [...state.items.filter((i) => String(i.id).startsWith("siri-")), ...(body.items ?? []).filter((i) => i.id && i.at && !sent.has(i.id))].slice(0, 90);
-      state.places = body.places ?? [];
-      state.watches = body.watches ?? [];
-      state.groqKey = body.groqKey ?? "";
-      state.mainframe = !!body.mainframe;
-      state.context = String(body.context ?? "").slice(0, 6000);
-      state.prefs = { ...state.prefs, ...(body.prefs ?? {}) };
-      const known = new Set([...state.missions, ...state.missionsDone].map((m) => m.id));
-      for (const m of body.missions ?? []) if (m.id && m.goal && !known.has(m.id)) state.missions.push({ id: m.id, goal: String(m.goal).slice(0, 400), made: now() });
+      // What the app sends lives under its own key. The 5-minute run reads it but never writes it,
+      // so a run that started from an older copy can't wipe out a reminder that was just set.
+      const app = {
+        items: (body.items ?? []).filter((i) => i.id && i.at).slice(0, 90),
+        places: body.places ?? [], watches: body.watches ?? [], groqKey: body.groqKey ?? "", mainframe: !!body.mainframe,
+        context: String(body.context ?? "").slice(0, 6000), prefs: { ...state.prefs, ...(body.prefs ?? {}) },
+        missions: (body.missions ?? []).filter((m) => m.id && m.goal).map((m) => ({ id: m.id, goal: String(m.goal).slice(0, 400) })),
+      };
+      await env.OPAL.put("app", JSON.stringify(app));
+      Object.assign(state, merged(state, app));
       const back = { hits: state.hits, arrived: state.arrived, briefs: state.briefs, missionsDone: state.missionsDone, inbox: state.inbox, siri: state.siriLog,
         google: !!state.google?.refresh };
       state.hits = [];
@@ -84,7 +83,10 @@ export default {
     }
 
     if (url.pathname === "/test") {
-      queue(state, "Notifications are working. I'll be in touch.");
+      // Says what's lined up too, which shows whether the app's reminders are reaching the worker.
+      const next = [...state.items].filter((i) => i.at > now()).sort((a, b) => a.at - b.at);
+      const when = next[0] && new Date(next[0].at).toLocaleString("en-GB", { timeZone: state.prefs?.tz || "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit" });
+      queue(state, `Notifications are working. ${next.length ? `I have ${next.length} lined up, the next at ${when}.` : "Nothing is lined up yet."}`);
       const result = await push(env, state);
       await save(env, state);
       return result.ok ? reply({ ok: true }) : reply(`Apple's push service said ${result.status}: ${result.text}`, 502);
@@ -152,6 +154,7 @@ export default {
       const list = things.length > 1 ? `${things.slice(0, -1).join(", ")} and ${things.at(-1)}` : things[0];
       queue(state, `${place === "home" ? "Welcome home." : `You're at ${place}.`} You asked me to remind you: ${list}.`);
       state.places = state.places.filter((p) => !due.includes(p));
+      state.placesDone = [...state.placesDone, ...due.map((p) => p.id)].slice(-100);
       state.arrived.push(...due.map((p) => p.id));
       await push(env, state);
       await save(env, state);
@@ -187,6 +190,7 @@ export async function tick(env, now = Date.now()) {
       const found = await checkWatch(watch, state.groqKey);
       if (found) {
         watch.last = found;
+        state.watchLast[watch.id] = found;
         state.hits.push({ id: watch.id, at: now, text: found });
         fresh = true;
         queue(state, `${watch.what}: ${found.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").trim()}`, `./?go=watch-${watch.id}`);
@@ -503,12 +507,45 @@ async function checkWatch(watch, key) {
 }
 
 // ---------- Storage ----------
+// Two keys: "app" holds what IMPERIAL sends (written only by /schedule), "state" holds what the worker keeps.
+// KV copies can be up to a minute out of date in another data centre, so each writer only writes its own key.
+const APP_FIELDS = ["items", "places", "watches", "groqKey", "mainframe", "context", "prefs"];
 async function load(env) {
-  const state = (await env.OPAL.get("state", "json")) ?? {};
-  return { token: "", subscription: null, items: [], places: [], watches: [], groqKey: "", pending: [], hits: [], arrived: [], sent: [], checked: {},
-    mainframe: false, context: "", prefs: {}, done: {}, briefs: [], missions: [], missionsDone: [], inbox: [], siri: null, siriLog: [], google: null, googleNonce: null, ...state };
+  const [saved, app] = await Promise.all([env.OPAL.get("state", "json"), env.OPAL.get("app", "json")]);
+  const state = { token: "", subscription: null, items: [], places: [], watches: [], groqKey: "", pending: [], hits: [], arrived: [], sent: [], checked: {},
+    mainframe: false, context: "", prefs: {}, done: {}, briefs: [], missions: [], missionsDone: [], inbox: [], siri: null, siriLog: [], google: null, googleNonce: null,
+    siriItems: [], watchLast: {}, placesDone: [], missionSeen: [], ...saved };
+  // Before version 1.31.3 everything was in "state".
+  if (!app && saved) {
+    state.siriItems = state.items.filter((i) => String(i.id).startsWith("siri-"));
+    await env.OPAL.put("app", JSON.stringify({ items: state.items.filter((i) => !String(i.id).startsWith("siri-")), places: state.places, watches: state.watches,
+      groqKey: state.groqKey, mainframe: state.mainframe, context: state.context, prefs: state.prefs, missions: [] }));
+    return state;
+  }
+  if (!app) return state;
+  return Object.assign(state, merged(state, app));
 }
-const save = (env, state) => env.OPAL.put("state", JSON.stringify(state));
+// The app's copy, less what the worker has already sent or done, plus the worker's own Siri reminders.
+function merged(state, app) {
+  const sent = new Set(state.sent.map((x) => x.id));
+  const done = new Set(state.placesDone);
+  const seen = new Set([...state.missionSeen, ...state.missions.map((m) => m.id)]);
+  const missions = [...state.missions];
+  const missionSeen = [...state.missionSeen];
+  for (const m of app.missions ?? []) if (!seen.has(m.id)) { missions.push({ ...m, made: now() }); missionSeen.push(m.id); }
+  return {
+    items: [...state.siriItems, ...(app.items ?? [])].filter((i) => !sent.has(i.id)),
+    places: (app.places ?? []).filter((p) => !done.has(p.id)),
+    watches: (app.watches ?? []).map((w) => ({ ...w, last: state.watchLast[w.id] ?? w.last })),
+    groqKey: app.groqKey ?? "", mainframe: !!app.mainframe, context: app.context ?? "", prefs: app.prefs ?? {},
+    missions, missionSeen: missionSeen.slice(-200),
+  };
+}
+const save = (env, state) => {
+  const own = { ...state, siriItems: state.items.filter((i) => String(i.id).startsWith("siri-")) };
+  for (const f of APP_FIELDS) delete own[f];
+  return env.OPAL.put("state", JSON.stringify(own));
+};
 
 // ---------- Web Push (VAPID) ----------
 // The worker makes its own key pair the first time, and keeps it.
