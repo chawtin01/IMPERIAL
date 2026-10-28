@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.33.0";
-const BUILD = 98;
+const APP_VERSION = "1.34.0";
+const BUILD = 99;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -3418,7 +3418,8 @@ function renderBanners() {
   const soon = Date.now() + 3600000;
   const waiting = (serverBrain() && callbackDue()) || watches.some((w) => w.unseen) || missions.some((m) => m.done && !m.seen) ||
     prepared.some((p) => !p.seen && Date.now() - p.at < 2 * 86400000) || promises.some((p) => !p.done && p.due && p.due < soon);
-  $("greet-orb").classList.toggle("calling", !!waiting);
+  const sig = waitingSig();
+  $("greet-orb").classList.toggle("calling", !!waiting && sig !== store.get("hushedSig", null));
   const box = $("banners");
   box.replaceChildren();
   const banner = (html, label, run) => {
@@ -4945,6 +4946,168 @@ function ripple(level) {
                { duration: 1100, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" }).onfinish = () => ring.remove();
 }
 
+// ---------- Touching the orb ----------
+// Tap for a glance, double tap for what matters most, hold for the command wheel, flick to hush her.
+function orbGestures(el, ring) {
+  let start = null, holdTimer = 0, tapTimer = 0, lastTap = 0, wheel = null;
+  el.style.touchAction = "none";
+  el.addEventListener("pointerdown", (e) => {
+    start = { x: e.clientX, y: e.clientY, t: performance.now() };
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { wheel = openWheel(ring); }, 380);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    if (wheel) return wheel.point(e.clientX, e.clientY);
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) clearTimeout(holdTimer);
+  });
+  const end = (e, cancelled) => {
+    if (!start) return;
+    clearTimeout(holdTimer);
+    const dx = e.clientX - start.x, dy = e.clientY - start.y, dist = Math.hypot(dx, dy), ms = performance.now() - start.t;
+    start = null;
+    if (wheel) { const w = wheel; wheel = null; return w.close(!cancelled); }
+    if (cancelled) return;
+    if (dist > 40 && dist / ms > 0.5) return hushOrb(ring, dx / dist, dy / dist);
+    if (dist > 12) return;
+    if (performance.now() - lastTap < 300) { clearTimeout(tapTimer); lastTap = 0; return whatsUp(ring); }
+    lastTap = performance.now();
+    tapTimer = setTimeout(() => glance(ring), 280);
+  };
+  el.addEventListener("pointerup", (e) => end(e, false));
+  el.addEventListener("pointercancel", (e) => end(e, true));
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+// Hold: a ring of commands fans out round the orb. Slide onto one and let go.
+const WHEEL = [
+  ["Talk", "i-voice", () => openVoice()],
+  ["Translate", "i-globe", () => openTranslator()],
+  ["Habits", "i-check", () => openLife("habits")],
+  ["New chat", "i-new", () => newChat()],
+  ["Camera", "i-camera", () => openCamera()],
+];
+function openWheel(ring) {
+  const r = ring.getBoundingClientRect();
+  const cx = Math.min(innerWidth - 122, Math.max(122, r.left + r.width / 2)), cy = Math.min(innerHeight - 110, Math.max(110, r.top + r.height / 2));
+  const box = document.createElement("div");
+  box.className = "orb-wheel";
+  box.style.setProperty("--cx", `${cx}px`);
+  box.style.setProperty("--cy", `${cy}px`);
+  const items = WHEEL.map(([label, icon, run], i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / WHEEL.length;
+    const b = document.createElement("div");
+    b.className = "wheel-item";
+    b.style.setProperty("--x", `${Math.cos(a) * 84}px`);
+    b.style.setProperty("--y", `${Math.sin(a) * 84}px`);
+    b.style.transitionDelay = `${i * 25}ms`;
+    b.innerHTML = `<span><svg><use href="#${icon}"/></svg></span><small></small>`;
+    b.querySelector("small").textContent = label;
+    box.append(b);
+    return { b, a, run };
+  });
+  document.body.append(box);
+  ring.animate([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 300, easing: "ease-out" });
+  requestAnimationFrame(() => box.classList.add("open"));
+  let pick = null;
+  return {
+    point(x, y) {
+      const dx = x - cx, dy = y - cy;
+      const angle = Math.atan2(dy, dx);
+      const near = Math.hypot(dx, dy) > 34 ? items.reduce((best, it) => {
+        const off = Math.abs(Math.atan2(Math.sin(angle - it.a), Math.cos(angle - it.a)));
+        return !best || off < best.off ? { it, off } : best;
+      }, null).it : null;
+      if (near === pick) return;
+      pick?.b.classList.remove("on");
+      pick = near;
+      pick?.b.classList.add("on");
+    },
+    close(run) {
+      box.classList.remove("open");
+      setTimeout(() => box.remove(), 220);
+      if (run && pick) setTimeout(pick.run, 60);
+    },
+  };
+}
+
+// Tap: the orb spins and a glance card shows the time, what's next, the weather and today's habits.
+function glance(ring) {
+  document.querySelector(".orb-glance")?.remove();
+  if (!reduceMotion) ring.animate([{ transform: "perspective(200px) rotateY(0)" }, { transform: "perspective(200px) rotateY(360deg)" }], { duration: 650, easing: "cubic-bezier(0.3, 0.9, 0.3, 1)" });
+  const r = ring.getBoundingClientRect();
+  const card = document.createElement("div");
+  card.className = "orb-glance";
+  const next = nextUp()[0];
+  const weather = store.get("greetWeather", null)?.text;
+  const rows = [
+    ["Next", next ? `${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${next.title}` : "Nothing coming up"],
+    weather && ["Weather", weather],
+    habits.length && ["Habits", `${habits.filter(doneToday).length} of ${habits.length} done`],
+  ].filter(Boolean);
+  card.innerHTML = `<strong></strong><small></small>${rows.map(() => `<div><small></small><span></span></div>`).join("")}`;
+  card.querySelector("strong").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  card.querySelector("small").textContent = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  card.querySelectorAll("div").forEach((d, i) => { d.querySelector("small").textContent = rows[i][0]; d.querySelector("span").textContent = rows[i][1]; });
+  const below = r.bottom + 200 < innerHeight;
+  card.style.top = `${below ? r.bottom + 10 : Math.max(10, r.top - 10)}px`;
+  if (!below) card.style.transform = "translateY(-100%)";
+  card.style.left = `${Math.min(innerWidth - 246, Math.max(16, r.left + r.width / 2 - 115))}px`;
+  card.style.transformOrigin = `${r.left + r.width / 2 - parseFloat(card.style.left)}px ${below ? "0" : "100%"}`;
+  document.body.append(card);
+  card.animate([{ opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1 }], { duration: 260, easing: "cubic-bezier(0.3, 1.3, 0.5, 1)" });
+  const close = () => {
+    clearTimeout(card.timer);
+    removeEventListener("pointerdown", close, true);
+    card.animate([{ opacity: 1 }, { opacity: 0, scale: 0.8 }], { duration: 180 }).onfinish = () => card.remove();
+  };
+  card.timer = setTimeout(close, 5000);
+  setTimeout(() => addEventListener("pointerdown", close, true), 50);
+}
+
+// Double tap: she says the single most important thing right now.
+function whatsUp(ring) {
+  ring.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.8)" }, { filter: "brightness(1)" }], { duration: 500 });
+  const now = Date.now();
+  const when = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const late = promises.find((p) => !p.done && p.due && p.due < now && now - p.due < 12 * 3600000);
+  const soon = promises.filter((p) => !p.done && p.due > now && p.due - now < 2 * 3600000).sort((a, b) => a.due - b.due)[0];
+  const due = serverBrain() && callbackDue();
+  const watch = watches.find((w) => w.unseen);
+  const mission = missions.find((m) => m.done && !m.seen);
+  const prep = prepared.find((p) => !p.seen && now - p.at < 2 * 86400000);
+  const next = nextUp()[0];
+  const left = habits.filter((h) => !doneToday(h));
+  const weather = store.get("greetWeather", null)?.text;
+  const text =
+    late ? `${late.task} was due at ${when(late.due)}${addressee()}.` :
+    soon ? `${soon.task} in ${Math.max(1, Math.round((soon.due - now) / 60000))} minutes${addressee()}.` :
+    due ? `I'm still waiting to hear how ${firstLower(due.task)} went.` :
+    watch ? `News on ${watch.what}: ${watch.last.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").slice(0, 120)}` :
+    mission ? `Your mission is done: ${mission.goal.slice(0, 80)}.` :
+    prep ? `I've prepared some notes for ${firstLower(prep.title)}.` :
+    next ? `Next up, ${firstLower(next.title)} at ${when(next.at)}.` :
+    left.length ? `${left.length === 1 ? "One habit" : `${left.length} habits`} still to do today: ${left.map((h) => h.name).join(", ")}.` :
+    weather ? `All quiet${addressee()}. It's ${weather}.` : `All quiet${addressee()}. Nothing needs you right now.`;
+  sayUp(null, text, true);
+}
+
+// Flick: the orb is thrown aside and springs back, she stops talking, and what's waiting stops calling.
+function waitingSig() {
+  return [...watches.filter((w) => w.unseen).map((w) => w.id), ...missions.filter((m) => m.done && !m.seen).map((m) => m.id),
+          ...prepared.filter((p) => !p.seen).map((p) => p.id), ...promises.filter((p) => !p.done && p.due && p.due < Date.now() + 3600000).map((p) => p.id)].join(",");
+}
+function hushOrb(ring, ux, uy) {
+  if (!reduceMotion) ring.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${ux * 46}px, ${uy * 46}px) scale(0.7)`, opacity: 0.2, offset: 0.35 },
+                                   { transform: "none", opacity: 1 }], { duration: 650, easing: "cubic-bezier(0.3, 0.9, 0.3, 1)" });
+  quiet();
+  const box = $("speak-up");
+  if (!box.hidden) { box.classList.add("out"); setTimeout(() => (box.hidden = true), 300); }
+  store.set("hushedSig", waitingSig());
+  $("greet-orb").classList.remove("calling");
+}
+
 // ---------- The orb's presence ----------
 function visibleOrbs() {
   return [...document.querySelectorAll(".ring:not(.tiny)")].filter((r) => r.getClientRects().length && !r.closest("[hidden]"));
@@ -5183,10 +5346,12 @@ function renderScenes() {
 // While IMPERIAL is open, Opal mentions things as they come up: rain on the way, something starting soon,
 // two things at once, and news on what she's watching. Each is said once.
 const spoken = new Set(store.get("spokenUp", []));
-function sayUp(key, text) {
-  if (spoken.has(key)) return;
-  spoken.add(key);
-  store.set("spokenUp", [...spoken].slice(-80));
+function sayUp(key, text, aloud = false) {
+  if (key) {
+    if (spoken.has(key)) return;
+    spoken.add(key);
+    store.set("spokenUp", [...spoken].slice(-80));
+  }
   const box = $("speak-up");
   box.querySelector("p").textContent = text;
   box.hidden = false;
@@ -5196,7 +5361,7 @@ function sayUp(key, text) {
   box.classList.remove("open");
   // Long enough to read, then out of the way.
   box.timer = setTimeout(() => { box.classList.add("out"); setTimeout(() => (box.hidden = true), 300); }, Math.min(9000, 4000 + text.length * 35));
-  if (voiceOn ? $("voice").dataset.state === "standby" : store.get("speakUpAloud", true) && !busy) say(text);
+  if (voiceOn ? $("voice").dataset.state === "standby" : (aloud || store.get("speakUpAloud", true)) && !busy) say(text);
 }
 const addressee = () => { const n = userName(); return n ? `, ${n}` : ""; };
 
@@ -6471,8 +6636,10 @@ $("speak-up").addEventListener("touchstart", (e) => ($("speak-up").y0 = e.touche
 $("speak-up").addEventListener("touchmove", (e) => { if ($("speak-up").y0 - e.touches[0].clientY > 15) $("speak-up").hidden = true; }, { passive: true });
 
 // Look and feel.
-$("greet-orb").onclick = () => { if (Recognition) openVoice(); };
-longPress($("greet-orb"), () => openLife("habits"));
+// A keyboard press on the orb still talks; fingers get the gestures below.
+$("greet-orb").onclick = (e) => { if (e.detail === 0) openVoice(); };
+orbGestures($("greet-orb"), $("greet-orb").querySelector(".ring"));
+orbGestures(document.querySelector("#empty .ring"), document.querySelector("#empty .ring"));
 $("mp-open").onclick = () => openLife("listen");
 $("mp-stop").onclick = stopListen;
 $("mp-skip").onclick = () => { if (!listening) return; listening.item.done = true; saveListen(); quiet(); playListen(); };
