@@ -829,3 +829,23 @@ summary .linked:empty { display: none; }
 #banners .banner { position: relative; border-radius: 2px; border: 1px solid var(--opal-deep); background: color-mix(in srgb, var(--opal) 7%, var(--raised)); }
 #banners.stack .banner { position: absolute; }
 .search { border-radius: 4px; border: 1px solid var(--line); }
+
+/* Answers as cards: tables, to-do lists and the weather */
+.answer-table { overflow-x: auto; margin: 6px 0; border: 1px solid var(--line); border-radius: 12px; white-space: normal; }
+.answer-table table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+.answer-table th, .answer-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.answer-table th { font: 600 10px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: var(--opal-bright); background: var(--field); }
+.answer-table tr:last-child td { border-bottom: 0; }
+.tick { display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; margin: 2px 0; border-radius: 10px; background: var(--field); cursor: pointer; white-space: normal; }
+.tick input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--opal); }
+.tick input:checked + span { text-decoration: line-through; color: var(--muted); }
+.weather-card { display: grid; gap: 12px; padding: 14px; border-radius: 16px; background: linear-gradient(160deg, color-mix(in srgb, var(--opal) 16%, var(--raised)), var(--raised)); border: 1px solid var(--line); white-space: normal; }
+.wx-now { display: flex; align-items: center; gap: 12px; }
+.wx-now .wx-icon { font-size: 34px; line-height: 1; }
+.wx-now strong { font-size: 36px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.wx-now div { display: grid; gap: 2px; }
+.wx-now small { color: var(--muted); font-size: 13px; }
+.wx-days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wx-days div { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: 12px; background: rgba(0, 0, 0, 0.18); font-size: 13px; }
+.wx-days small { font-size: 11px; }
+.wx-days b { font-variant-numeric: tabular-nums; }
