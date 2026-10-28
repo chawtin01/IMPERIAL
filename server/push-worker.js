@@ -68,6 +68,24 @@ export default {
       return reply({ ok: true });
     }
 
+    // Someone opened IMPERIAL on a device that isn't the owner's. Tell the owner, a few times an hour at most.
+    if (url.pathname === "/visit") {
+      if (!state.subscription) return reply({ ok: false });
+      const hour = Math.floor(now() / HOUR);
+      state.visitCount = state.visitCount?.hour === hour ? state.visitCount : { hour, n: 0 };
+      if (++state.visitCount.n > 5) { await save(env, state); return reply({ ok: true }); }
+      const cf = request.cf ?? {};
+      const where = [cf.city, cf.country].filter(Boolean).join(", ");
+      const ua = request.headers.get("User-Agent") ?? "";
+      const device = /iPhone/.test(ua) ? "an iPhone" : /iPad/.test(ua) ? "an iPad" : /Android/.test(ua) ? "an Android phone"
+        : /Macintosh/.test(ua) ? "a Mac" : /Windows/.test(ua) ? "a Windows computer" : "a device";
+      const browser = /CriOS|Chrome/.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : "";
+      queue(state, `Someone opened IMPERIAL on ${device}${browser ? ` in ${browser}` : ""}${where ? `, near ${where}` : ""}.`, "./", "Visitor");
+      await push(env, state).catch(() => {});
+      await save(env, state);
+      return reply({ ok: true });
+    }
+
     if (!allowed) return reply("Wrong or missing token.", 403);
 
     if (url.pathname === "/schedule") {
