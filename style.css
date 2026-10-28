@@ -866,3 +866,14 @@ summary .linked:empty { display: none; }
 .dash-spark .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .dash-journal { display: grid; gap: 6px; text-align: left; width: 100%; color: var(--fg); margin-top: 10px; }
 .dash-journal p { margin: 0; color: var(--muted); line-height: 1.45; font-size: 14px; }
+
+/* Ambient mode */
+#desk { background: #000; gap: 22px; padding: 24px; cursor: pointer; transition: opacity 1.5s ease; }
+#desk .hud-label { opacity: 0.8; }
+.desk-clock { font-size: min(26vw, 140px); font-weight: 200; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+#desk-orb { padding: 0; border: 0; background: none; cursor: pointer; animation: home-breathe 6s ease-in-out infinite; transition: translate 4s ease; }
+.desk-line { margin: 0; color: var(--muted); font-size: 16px; text-align: center; }
+.desk-hint { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 18px); margin: 0; font-size: 12px; color: #4a4552; }
+#desk.night { filter: brightness(0.45) sepia(0.35); }
+@media (orientation: landscape) and (max-height: 500px) { #desk { flex-direction: row; flex-wrap: wrap; justify-content: center; align-content: center; gap: 12px 40px; } }
+@media (prefers-reduced-motion: reduce) { #desk-orb { animation: none; transition: none; } }

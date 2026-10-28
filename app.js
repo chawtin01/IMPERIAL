@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.38.0";
-const BUILD = 105;
+const APP_VERSION = "1.39.0";
+const BUILD = 106;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -77,7 +77,7 @@ function show(id) {
   document.body.dataset.screen = id;
   renderMiniPlayer();
   if (from === to) return;
-  const fades = from && ["splash", "voice", "camera", "brief"].some((s) => from.id === s || id === s);
+  const fades = from && ["splash", "voice", "camera", "brief", "desk"].some((s) => from.id === s || id === s);
   const slide = from && (fades ? "fade" : SLIDES[`${from.id}>${id}`]);
   for (const s of document.querySelectorAll(".screen")) s.hidden = s !== to && s !== from;
   if (!slide || reduceMotion) {
@@ -2440,7 +2440,7 @@ let quietTurns = 0;
 
 let voiceFrom = "chat";
 function voiceHome() {
-  voiceFrom = document.body.dataset.screen === "home" ? "home" : "chat";
+  voiceFrom = ["home", "desk"].includes(document.body.dataset.screen) ? document.body.dataset.screen : "chat";
   if (document.body.dataset.screen !== "chat" || !current) current = mainChat();
 }
 function openVoice(firstWords = "") {
@@ -2472,6 +2472,7 @@ function closeVoice() {
   clearTimeout(hush);
   // Leave first, so a stuck microphone or answer can never keep the user here.
   if (voiceFrom === "home") openHome();
+  else if (voiceFrom === "desk") openDesk();
   else openChat(current);
   try { recognizer?.abort(); } catch {}
   recognizer = null;
@@ -5165,6 +5166,37 @@ function renderHome() {
   $("home-orb").classList.toggle("calling", top.waiting && waitingSig() !== store.get("hushedSig", null));
 }
 
+// ---------- Ambient mode ----------
+// For a stand or a bedside: a big clock, Opal breathing, and the next thing that matters. The screen stays on,
+// dims at night, and the orb drifts a little each minute so nothing burns in. Tap anywhere but the orb to leave.
+let deskLock = null, deskTimer = 0;
+async function holdScreenOn() {
+  try { if (!deskLock && document.body.dataset.screen === "desk" && !document.hidden) deskLock = await navigator.wakeLock?.request("screen"); deskLock?.addEventListener?.("release", () => (deskLock = null)); } catch {}
+}
+function openDesk() {
+  renderDesk();
+  show("desk");
+  holdScreenOn();
+  clearInterval(deskTimer);
+  deskTimer = setInterval(() => {
+    if (document.body.dataset.screen !== "desk") { clearInterval(deskTimer); deskLock?.release?.().catch(() => {}); deskLock = null; return; }
+    renderDesk();
+  }, 15000);
+  setTimeout(ambient, 600);
+}
+function renderDesk() {
+  const now = new Date(), h = now.getHours();
+  $("desk").classList.toggle("night", h >= 22 || h < 7);
+  $("desk-clock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  $("desk-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const next = nextUp()[0], weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
+  $("desk-line").textContent = [next && `${next.title} at ${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, weather].filter(Boolean).join(" · ") || "All quiet";
+  $("desk-hint").textContent = store.get("alwaysListen", false) && Recognition ? `Say "Opal" to talk · tap to leave` : "Tap the orb to talk · tap anywhere else to leave";
+  const m = now.getMinutes();
+  $("desk-orb").style.translate = `${Math.sin(m / 3) * 14}px ${Math.cos(m / 4) * 10}px`;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) holdScreenOn(); });
+
 // ---------- Touching the orb ----------
 // Tap for a glance, double tap for what matters most, hold for the command wheel, flick to hush her.
 function orbGestures(el, ring, tap = glance) {
@@ -5205,6 +5237,7 @@ function orbGestures(el, ring, tap = glance) {
 // Hold: a ring of commands fans out round the orb. Slide onto one and let go.
 const WHEEL = [
   ["Talk", "i-voice", () => openVoice()],
+  ["Ambient", "i-sun", () => openDesk()],
   ["Translate", "i-globe", () => openTranslator()],
   ["Habits", "i-check", () => openLife("habits")],
   ["New chat", "i-new", () => newChat()],
@@ -5513,7 +5546,7 @@ function renderPods() {
 // With Settings › Always listening on, saying "Opal" anywhere in the app (while it's open) starts voice mode.
 let ambientRec = null, ambientOff = false, ambientWoke = false;
 const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !busy &&
-  !ambientOff && ["list", "chat", "life"].includes(document.body.dataset.screen);
+  !ambientOff && ["list", "chat", "life", "home", "desk"].includes(document.body.dataset.screen);
 function ambient() {
   if (ambientRec || !canAmbient()) return;
   let heard = "";
@@ -5531,7 +5564,8 @@ function ambient() {
     const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
     if (!m || !store.get("alwaysListen", false) || voiceOn) return;
     haptic();
-    if (document.body.dataset.screen !== "chat" || !current) newChat();
+    if (["home", "desk"].includes(document.body.dataset.screen)) { /* voice uses the main conversation */ }
+    else if (document.body.dataset.screen !== "chat" || !current) newChat();
     else if (current.messages.length && busy) return;
     ambientWoke = true;
     openVoice(m[1].trim());
@@ -6891,6 +6925,8 @@ $("home-ask").onsubmit = (e) => {
   if (text) send(text);
 };
 $("home-mic").onclick = () => openVoice();
+$("desk-orb").onclick = (e) => { e.stopPropagation(); openVoice(); };
+$("desk").onclick = () => { deskLock?.release?.().catch(() => {}); deskLock = null; openHome(); };
 // Ticking a box in one of Opal's to-do lists ticks it in the saved answer too.
 $("messages").addEventListener("change", (e) => {
   const box = e.target.closest("input[data-tick]");
