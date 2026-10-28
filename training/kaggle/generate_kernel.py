@@ -13,6 +13,8 @@ sys.path.insert(0, "/kaggle/temp/imperial/training")
 import generate as g
 
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm"], check=True)
+# vLLM brings its own PyTorch; Kaggle's torchaudio no longer matches it and isn't needed.
+subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchaudio"])
 
 import torch
 from transformers import AutoTokenizer

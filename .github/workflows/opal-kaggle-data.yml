@@ -60,7 +60,8 @@ jobs:
           mkdir -p out
           kaggle kernels output "$KAGGLE_USERNAME/opal-1-practice-conversations" -p out || true
           ls -la out
-          tail -c 4000 out/*.log 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+          python3 -c "import json,sys; print(''.join(x['data'] for x in json.load(open(sys.argv[1]))))" out/*.log > out/log.txt 2>/dev/null || cp out/*.log out/log.txt
+          { head -c 2500 out/log.txt; echo; echo ...; tail -c 3500 out/log.txt; } | tee -a "$GITHUB_STEP_SUMMARY" || true
           test -s out/synthetic.jsonl || { echo "::error::Kaggle didn't produce any conversations. See the log above."; exit 1; }
           wc -l out/synthetic.jsonl
 
