@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.36.0";
-const BUILD = 103;
+const APP_VERSION = "1.37.0";
+const BUILD = 104;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1078,6 +1078,7 @@ async function send(text, { hidden = false } = {}) {
           : "That isn't a web address. The text of the user's shared files is already in your instructions, so answer from it.";
       } else {
         result = await runTool(call, serverBrain());
+        if (call.name === "weather" && /^Weather for/.test(result)) extras.push({ kind: "weather", text: result });
       }
       // The phone brain has little room, so give it only the start of long results.
       if (!server && result.length > 1200) result = result.slice(0, 1200) + "\n[cut short]";
@@ -1635,6 +1636,7 @@ const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back u
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const parts = text.split(/```/);
+  let ticks = 0;
   return parts.map((part, i) => {
     // Drop the blank lines next to a block, which the block's own spacing replaces.
     if (i % 2 === 0) part = part.replace(i > 0 ? /^\n+/ : /^$/, "").replace(i < parts.length - 1 ? /\n+$/ : /^$/, "");
@@ -1657,6 +1659,13 @@ function render(text) {
       return "";
     });
     return lead + esc(part)
+      // Answers with a shape show in that shape: tables as tables, to-do lists as boxes to tick.
+      .replace(/^\|.*\|[ \t]*\n\|[ \t:|-]+\|[ \t]*(?:\n\|.*\|[ \t]*)*\n?/gm, (block) => {
+        const rows = block.trim().split("\n").filter((r, n) => n !== 1).map((r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+        const [head, ...body] = rows;
+        return `<div class="answer-table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      })
+      .replace(/^[ \t]*[-*] \[([ xX])\] +(.+)$\n?/gm, (m, mark, item) => `<label class="tick"><input type="checkbox" data-tick="${ticks++}"${mark === " " ? "" : " checked"}><span>${item}</span></label>`)
       .replace(/^#{1,4} +(.+)$/gm, "<strong class=\"h\">$1</strong>")
       .replace(/^(\s*)[-*] +/gm, "$1<span class=\"dot\">•</span>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -2617,6 +2626,9 @@ function say(text, then = () => {}, onProgress) {
     .replace(/\bSources?:[\s\S]*$/i, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "")
+    .replace(/^\|[ \t:|-]+\|[ \t]*$/gm, "")
+    .replace(/^\|(.*)\|[ \t]*$/gm, (m, row) => row.split("|").map((c) => c.trim()).join(", ") + ".")
+    .replace(/^[ \t]*[-*] \[[ xX]\] +/gm, "")
     .replace(/[*`#_>]/g, "")
     .trim();
   if (!plain) return then();
@@ -4415,11 +4427,39 @@ async function runLifeTool(call, extras) {
   return `Unknown tool ${call.name}`;
 }
 
+// The weather tool's report as a card: now, then the next three days.
+function weatherCard(text) {
+  const lines = text.split("\n");
+  const place = lines[0].replace(/^Weather for /, "").replace(/ \(Open-Meteo\):$/, "").replace(/,[^,]*$/, "");
+  const now = lines[1]?.match(/^Now: ([^,]+), (-?[\d.]+)°C/);
+  if (!now) return null;
+  const icon = (d) => /thunder/.test(d) ? "⛈️" : /snow/.test(d) ? "🌨️" : /rain|shower|drizzle/.test(d) ? "🌧️" : /fog/.test(d) ? "🌫️" : /overcast|cloud/.test(d) ? "☁️" : /clear/.test(d) ? "☀️" : "🌤️";
+  const days = lines.slice(2).map((l) => l.match(/^(\d{4}-\d\d-\d\d): ([^,]+), (-?[\d.]+)–(-?[\d.]+)°C, (\d+)%/)).filter(Boolean);
+  const el = document.createElement("div");
+  el.className = "weather-card";
+  el.innerHTML = `<div class="wx-now"><span class="wx-icon"></span><strong></strong><div><span class="hud-label"></span><small></small></div></div><div class="wx-days"></div>`;
+  el.querySelector(".wx-icon").textContent = icon(now[1]);
+  el.querySelector("strong").textContent = `${Math.round(now[2])}°`;
+  el.querySelector(".hud-label").textContent = place;
+  el.querySelector("small").textContent = now[1];
+  for (const [, day, d, lo, hi, rain] of days) {
+    const cell = document.createElement("div");
+    cell.innerHTML = `<small></small><span></span><b></b><small class="muted"></small>`;
+    cell.children[0].textContent = new Date(`${day}T12:00`).toLocaleDateString([], { weekday: "short" });
+    cell.children[1].textContent = icon(d);
+    cell.children[2].textContent = `${Math.round(hi)}° / ${Math.round(lo)}°`;
+    cell.children[3].textContent = `${rain}% rain`;
+    el.querySelector(".wx-days").append(cell);
+  }
+  return el;
+}
+
 function showExtras(bubble, extras) {
   for (const x of extras ?? []) {
     let el = null;
     if (x.kind === "list") el = listCard(x.name);
     else if (x.kind === "spending") el = spendingCard();
+    else if (x.kind === "weather") el = weatherCard(x.text);
     else if (x.kind === "habits" && habits.length) {
       el = document.createElement("div");
       el.className = "life-card";
@@ -6797,6 +6837,15 @@ $("home-ask").onsubmit = (e) => {
   if (text) send(text);
 };
 $("home-mic").onclick = () => openVoice();
+// Ticking a box in one of Opal's to-do lists ticks it in the saved answer too.
+$("messages").addEventListener("change", (e) => {
+  const box = e.target.closest("input[data-tick]");
+  const msg = box?.closest(".msg")?.msgRef;
+  if (!msg) return;
+  let n = -1;
+  msg.content = msg.content.replace(/^([ \t]*[-*] \[)([ xX])(\] +)/gm, (m, a, mark, b) => (++n === +box.dataset.tick ? a + (box.checked ? "x" : " ") + b : m));
+  store.set("chats", chats);
+});
 $("home-chats").onclick = openList;
 $("home-btn").onclick = openHome;
 $("home-settings").onclick = openSheet;
