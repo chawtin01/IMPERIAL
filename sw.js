@@ -1,7 +1,10 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v115";
+const CACHE = "imperial-v116";
 // Where the page keeps the notification service's address, so a push can fetch its words.
 const PUSH = "imperial-push";
+// Libraries the app loads from jsDelivr. Their addresses carry a version, so a saved copy never goes stale,
+// and keeping them is what lets IMPERIAL start with no signal.
+const LIBS = "imperial-libs";
 const SHELL = ["./", "index.html", "style.css", "app.js", "persona.js", "tools.js", "files.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/JosefinSans.woff2"];
 
@@ -12,12 +15,22 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) =>
-    Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH).map((k) => caches.delete(k)))));
+    Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH && k !== LIBS).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  if (url.hostname === "cdn.jsdelivr.net" && e.request.method === "GET") {
+    e.respondWith(caches.open(LIBS).then(async (c) => {
+      const saved = await c.match(e.request);
+      if (saved) return saved;
+      const res = await fetch(e.request);
+      if (res.ok) c.put(e.request, res.clone());
+      return res;
+    }));
+    return;
+  }
   if (url.origin !== location.origin) return;
   e.respondWith(
     // Skip the browser's HTTP cache so updates arrive straight away.
