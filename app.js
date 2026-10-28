@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.46.1";
-const BUILD = 116;
+const APP_VERSION = "1.46.2";
+const BUILD = 117;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -710,7 +710,6 @@ async function send(text, { hidden = false } = {}) {
   busy = true;
   if (current.rehearsal && REHEARSAL_END.test(text)) current.rehearsal.ending = true;
   if (!hidden) { store.set("lastSeen", Date.now()); noteActivity("chat", text); }
-  const awayAtStart = timesAway;
   $("input").value = "";
   autosize();
   clearPhoto();
@@ -851,6 +850,9 @@ async function send(text, { hidden = false } = {}) {
 
   // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
   async function think(onText) {
+    // Whether the user left the app during this attempt, which breaks the connection without anything being wrong.
+    const awayThink = timesAway;
+    const leftNow = () => document.hidden || timesAway > awayThink;
     if (server?.long) {
       let started = false;
       let failure = "";
@@ -866,6 +868,8 @@ async function send(text, { hidden = false } = {}) {
           return;
         } catch (err) {
           if (started || err.name === "AbortError") throw err;
+          // Leaving the app cuts the request off ("Load failed"): try the long-reading brain again on return.
+          if (leftNow()) throw err;
           log(`Long-reading brain ${model} failed: ${err.message}`);
           failure = err.message;
           // A retired model: Google names its replacement, so try that next and remember it.
@@ -874,7 +878,8 @@ async function send(text, { hidden = false } = {}) {
           if (retired) gone.add(model);
           if (instead && !tries.includes(instead)) { tries.splice(i + 1, 0, instead); longModels = [instead, ...(longModels ?? []).filter((x) => x !== model)]; }
           else if (retired && longModels) longModels = longModels.filter((x) => x !== model);
-          if (!retired && !/Server replied (429|5\d\d)/.test(err.message)) break;
+          // A dropped connection is worth another go, like a busy server.
+          if (!retired && !/Server replied (429|5\d\d)/.test(err.message) && !NETWORK_DROP.test(err.message)) break;
         }
       }
       {
@@ -930,7 +935,7 @@ async function send(text, { hidden = false } = {}) {
         // 429 is the exception: the free usage limit, so the phone brain takes over.
         if (started || err.name === "AbortError" || /Server replied 4(?!29)\d\d/.test(err.message)) throw err;
         // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
-        if (document.hidden || timesAway > awayAtStart) throw err;
+        if (leftNow()) throw err;
         const limited = /Server replied 429/.test(err.message);
         // Every Groq brain is out of allowance: Gemini has a separate one, so let it answer before the phone does.
         const gemini = limited && longReader();
@@ -1110,7 +1115,10 @@ async function send(text, { hidden = false } = {}) {
       );
     }
   } catch (err) {
-    answer += `\n\n(Something went wrong: ${err.message})`;
+    // Running out of free allowance isn't a fault, so say it plainly.
+    const spent = err.message.match(/every brain on the server has used its free allowance for now(?:\. (.*))?/);
+    answer += spent ? `\n\n(Something went wrong: every free brain is out of allowance for now.${spent[1] ? ` ${spent[1]}, so try again then` : " Try again in a little while"}${longReader() ? "" : ", or add a free Gemini key in Settings › Long reading so there's always a spare"}.)`
+      : `\n\n(Something went wrong: ${err.message})`;
   }
   // A reply that stops inside a block hit the brain's length limit. Close the block and say so.
   if (answer.split("```").length % 2 === 0) {
@@ -1544,6 +1552,15 @@ const BACKUP_BRAINS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonsh
   "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 let serverModels = null;
 
+// The brain on this server whose rest ends first: {model, at}.
+function soonestBack(onServer) {
+  const rest = store.get("resting", {});
+  const [model, at] = Object.entries(rest).filter(([id, t]) => t > Date.now() && onServer(id)).sort((a, b) => a[1] - b[1])[0] ?? [];
+  return model ? { model, at } : null;
+}
+// Safari says "Load failed" and Chrome "Failed to fetch" when the connection drops mid-request.
+const NETWORK_DROP = /Load failed|Failed to fetch|NetworkError|network connection was lost/i;
+
 function resting(model) {
   const rest = store.get("resting", {});
   return rest[model] > Date.now();
@@ -1580,7 +1597,17 @@ async function askServer(server, messages, onText) {
   for (let hop = 0; ; hop++) {
     if (resting(server.model)) {
       const next = await backupBrain(server);
-      if (!next) throw new Error("Server replied 429: every brain on the server has used its free allowance for now");
+      if (!next) {
+        // Per-minute limits come back within seconds, so wait for the first brain back rather than give up.
+        const back = server.long ? null : soonestBack((id) => id === chosen || serverModels?.includes(id));
+        if (back && back.at - Date.now() <= 25000 && hop < 4) {
+          log(`Every brain is resting, waiting ${Math.ceil((back.at - Date.now()) / 1000)}s for ${back.model}`);
+          await sleep(back.at - Date.now() + 500);
+          server.model = back.model;
+          continue;
+        }
+        throw new Error(`Server replied 429: every brain on the server has used its free allowance for now${back ? `. The first is back ${dayGroup(back.at) === "Today" ? "at " : ""}${timeLabel(back.at)}` : ""}`);
+      }
       log(`${server.model} is resting, ${next} is answering`);
       server.model = next;
     }
