@@ -1,5 +1,5 @@
-# Writes practice conversations for Opal-1 with Groq's free big models (needs the GROQ_API_KEY secret), a few hundred a day,
-# and keeps them on the opal-data branch. Runs daily until it reaches the target.
+# Writes practice conversations for Opal-1 with Groq's free big models (needs the GROQ_API_KEY secret), 
+# and keeps them on the opal-data branch. Run by hand only: Groq's daily allowance is shared with Opal.
 name: Opal-1 practice conversations
 
 on:
@@ -11,8 +11,6 @@ on:
       target:
         description: Stop once there are this many conversations
         default: "1000"
-  schedule:
-    - cron: "17 2 * * *"
 
 permissions:
   contents: write
