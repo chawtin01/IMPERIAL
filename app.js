@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.40.0";
-const BUILD = 107;
+const APP_VERSION = "1.40.1";
+const BUILD = 108;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -359,8 +359,7 @@ async function loadModel(id) {
 function home() {
   if (lockOn()) showLock();
   openHome();
-  const firstToday = !reduceMotion && store.get("startupDay", "") !== new Date().toDateString();
-  if (firstToday) startUp(); else setTimeout(wakeOrb, 450);
+  if (reduceMotion) setTimeout(wakeOrb, 450); else startUp();
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
@@ -5420,8 +5419,8 @@ function gazeLoop(now) {
 }
 if (!reduceMotion) requestAnimationFrame(gazeLoop);
 
-// Start-up: on the first launch of the day, Opal runs a systems check on your real data, then ignites into her orb
-// on home and your day comes out of her. Tap to skip. Later launches just wake the orb.
+// Start-up: every time the app opens, Opal runs a systems check on your real data, then ignites into her orb
+// on home and your day comes out of her. Tap to skip.
 async function startUp() {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const layer = document.createElement("div");
@@ -5454,7 +5453,6 @@ async function startUp() {
   // A beat of darkness after the splash. If launch went to a chat or the brief instead, step aside.
   await wait(700);
   if (!live()) return done();
-  store.set("startupDay", new Date().toDateString());
   const voice = (store.get("voiceName", "") || "Daniel").replace(/^\w+:/, "").split(/[ _(]/)[0];
   const today = nextUp().filter((e) => e.at < startOfDay(Date.now()) + 86400000).length;
   const weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
