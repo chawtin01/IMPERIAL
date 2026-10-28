@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.31.0";
-const BUILD = 92;
+const APP_VERSION = "1.31.1";
+const BUILD = 93;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1072,6 +1072,7 @@ let timesAway = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (handoff) handOff();
+    syncNow();
     timesAway++;
     hiddenAt = Date.now();
     // Cover the screen straight away, so the app switcher doesn't show your chats.
@@ -4670,7 +4671,14 @@ function upcomingNotices() {
 let syncTimer = 0;
 function syncSoon() {
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(syncSchedule, 2000);
+  syncTimer = setTimeout(() => { syncTimer = 0; syncSchedule(); }, 2000);
+}
+// Leaving the app pauses timers, so send anything waiting straight away.
+function syncNow() {
+  if (!syncTimer) return;
+  clearTimeout(syncTimer);
+  syncTimer = 0;
+  syncSchedule();
 }
 async function syncSchedule() {
   if (!pushOn()) return;
@@ -4678,7 +4686,8 @@ async function syncSchedule() {
   const background = store.get("watchBackground", false) && server && /groq\.com/.test(server.url);
   const brainy = mainframeOn() && server && /groq\.com/.test(server.url);
   try {
-    const res = await fetch(`${pushUrl()}/schedule`, { method: "POST", body: JSON.stringify({
+    // Sent as the app closes too, so a reminder set just before leaving still reaches the worker.
+    const res = await fetch(`${pushUrl()}/schedule`, { method: "POST", keepalive: document.hidden, body: JSON.stringify({
       token: store.get("pushToken", ""), items: upcomingNotices(),
       places: placeReminders.map(({ id, what, place }) => ({ id, what, place })),
       watches: background ? watches.map(({ id, what, last }) => ({ id, what, last })) : [],

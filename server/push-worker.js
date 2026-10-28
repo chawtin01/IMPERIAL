@@ -205,6 +205,24 @@ export async function tick(env, now = Date.now()) {
   }
   if (fresh) await push(env, state);
   if (changed) await save(env, state);
+  // The worker wakes every 5 minutes, so anything due before the next wake-up is sent on the minute,
+  // after a wait (waiting costs nothing: a scheduled run can last up to 15 minutes).
+  if (Math.abs(now - Date.now()) < 60000) await onTheMinute(env, state.items.filter((i) => i.at <= now + 5.5 * 60000));
+}
+
+async function onTheMinute(env, soon) {
+  for (const i of soon.sort((a, b) => a.at - b.at)) {
+    await new Promise((r) => setTimeout(r, Math.max(0, i.at - Date.now())));
+    // The app may have changed or cancelled it while this run was waiting.
+    const state = await load(env);
+    const item = state.items.find((x) => x.id === i.id);
+    if (!item || !state.subscription) continue;
+    queue(state, item.body, item.url, item.title, item.id);
+    state.items = state.items.filter((x) => x.id !== i.id);
+    state.sent = [...state.sent, { id: i.id, at: Date.now() }];
+    await push(env, state);
+    await save(env, state);
+  }
 }
 
 function queue(state, body, url = "./", title = "Opal", id = crypto.randomUUID()) {
