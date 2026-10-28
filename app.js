@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.47.2";
-const BUILD = 120;
+const APP_VERSION = "1.47.3";
+const BUILD = 121;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1012,9 +1012,21 @@ async function send(text, { hidden = false } = {}) {
           });
           break;
         } catch (err) {
-          if (attempt > 0 || timesAway === awayBefore || err.name === "AbortError") throw err;
+          // Coming back, the iPhone's connection often needs a moment, so the first retry can drop too ("Load failed"),
+          // and leaving again cuts the retry off. Keep trying a few times rather than give up after one.
+          const left = timesAway !== awayBefore;
+          if (err.name === "AbortError" || attempt >= 3 || !(left || NETWORK_DROP.test(err.message))) throw err;
+          if (!left) {
+            log(`Connection dropped, trying again: ${err.message}`);
+            await sleep(1500 * (attempt + 1));
+            await whenOpen();
+            if (!note.includes("connection dropped")) note += "*The connection dropped while I was answering, so I tried again.*\n\n";
+            show("");
+            continue;
+          }
           log(`Answer cut off while the app was closed: ${err.message}`);
           await whenOpen();
+          await sleep(1000);
           const sent = handoff?.sent && handoff;
           handoff = null;
           const finished = sent && await collectHandoff(sent.id);
@@ -1026,7 +1038,7 @@ async function send(text, { hidden = false } = {}) {
             show(withoutSuggestions(visible(raw)));
             break;
           }
-          note += "*You left while I was answering, so I picked it back up.*\n\n";
+          if (!note.includes("picked it back up")) note += "*You left while I was answering, so I picked it back up.*\n\n";
           show("");
         }
       }
@@ -1722,7 +1734,7 @@ function visible(raw) {
 }
 
 // Small, safe markdown: code blocks, inline code, bold, italics and links.
-const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back up|finished it)\.\*\n*)+/;
+const BRAIN_NOTES = /^(?:\*[^*\n]+(?:answered|allowance|instead|picked it back up|finished it|tried again)\.\*\n*)+/;
 function render(text) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const parts = text.split(/```/);
