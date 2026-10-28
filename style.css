@@ -749,3 +749,28 @@ summary .linked:empty { display: none; }
 #links-card input { margin-top: 8px; }
 #routines:empty { display: none; }
 .brain-note { display: block; width: fit-content; max-width: 100%; margin: 0 0 6px; padding: 2px 9px; border-radius: 10px; background: var(--line); color: var(--muted); font-size: 11px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+
+/* Touching the orb: the command wheel, the glance card */
+.orb-wheel { position: fixed; inset: 0; z-index: 60; pointer-events: none; background: radial-gradient(circle at var(--cx) var(--cy), rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.75) 60%);
+  opacity: 0; transition: opacity 0.2s ease; }
+.orb-wheel.open { opacity: 1; }
+.wheel-item { position: absolute; left: var(--cx); top: var(--cy); display: grid; justify-items: center; gap: 4px; width: 72px; margin: -27px 0 0 -36px;
+  transform: translate(0, 0) scale(0.3); opacity: 0; transition: transform 0.28s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.2s ease; }
+.orb-wheel.open .wheel-item { transform: translate(var(--x), var(--y)) scale(1); opacity: 1; }
+.wheel-item span { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: var(--raised);
+  border: 1px solid var(--opal-deep); box-shadow: 0 0 14px rgba(0, 0, 0, 0.5); transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease; }
+.wheel-item svg { width: 22px; height: 22px; color: var(--fg); }
+.wheel-item small { font-size: 11px; color: var(--muted); font-weight: 600; transition: color 0.15s ease; }
+.wheel-item.on span { transform: scale(1.18); background: var(--opal); border-color: var(--opal-bright); box-shadow: 0 0 22px var(--opal); }
+.wheel-item.on small { color: var(--fg); }
+.orb-glance { position: fixed; z-index: 55; width: 230px; box-sizing: border-box; padding: 14px 16px; border-radius: 18px; display: grid; gap: 8px;
+  background: rgba(27, 23, 33, 0.92); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--opal-deep);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6), 0 0 24px rgba(90, 30, 160, 0.35); }
+.orb-glance > strong { font-size: 28px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.orb-glance > small { color: var(--muted); font-size: 12px; margin-top: -4px; }
+.orb-glance div { display: grid; gap: 1px; padding-left: 9px; border-left: 1px solid var(--opal-deep); }
+.orb-glance div small { font: 600 9px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.16em; text-transform: uppercase; color: var(--opal-bright); }
+.orb-glance div span { font-size: 13px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .wheel-item, .orb-wheel { transition: none; } }
+.orb-wheel::after { content: ""; position: absolute; left: var(--cx); top: var(--cy); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  background: var(--opal-bright); box-shadow: 0 0 18px var(--opal); }
