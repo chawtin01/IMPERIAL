@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.45.0";
-const BUILD = 114;
+const APP_VERSION = "1.46.0";
+const BUILD = 115;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -366,6 +366,7 @@ function home() {
   setTimeout(birthdayNudges, 24000);
   setTimeout(prepTick, 30000);
   setTimeout(learnOutLoud, 40000);
+  setTimeout(passOnMessages, 8000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -2510,6 +2511,46 @@ function openLessons() {
   if (!reduceMotion) sheet.querySelector(".prep-card").animate([{ transform: "translateY(40px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
 }
 
+// ---------- Opal takes messages ----------
+// A link the user can give to people. They leave a message on a page from the user's worker, and Opal passes it on:
+// a notification straight away, then a word and a banner next time the app is open, and it lands in the main chat.
+let opalMessages = store.get("opalMessages", []); // [{id, from, text, at, seen}]
+const leaveLink = () => pushOn() && store.get("leaveKey", "") ? `${pushUrl()}/leave?k=${store.get("leaveKey", "")}` : "";
+function takeMessages(back) {
+  if (back.leaveKey === undefined) return; // an older worker
+  if (back.leaveKey !== store.get("leaveKey", "")) { store.set("leaveKey", back.leaveKey); store.set("rotateLeave", false); renderLeaveLink(); }
+  const fresh = (back.messages ?? []).filter((m) => !opalMessages.some((x) => x.id === m.id));
+  if (!fresh.length) return;
+  opalMessages = [...opalMessages, ...fresh.map((m) => ({ ...m, seen: false }))].slice(-60);
+  store.set("opalMessages", opalMessages);
+  passOnMessages();
+  renderBanners();
+}
+// "At a good moment": not mid-answer, not while talking, and once per message.
+function passOnMessages() {
+  const m = opalMessages.find((x) => !x.seen);
+  if (!m || busy || voiceOn || document.hidden) return;
+  const more = opalMessages.filter((x) => !x.seen).length - 1;
+  sayUp(`msg-${m.id}`, `${m.from} left you a message${addressee()}${more ? `, and there ${more === 1 ? "is one more" : `are ${more} more`}` : ""}. Tap to read it.`, false, () => openMessage(m));
+}
+function openMessage(m) {
+  const chat = mainChat();
+  for (const x of opalMessages.filter((x) => !x.seen)) {
+    x.seen = true;
+    const when = Date.now() - x.at < 86400000 ? `at ${new Date(x.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : timeLabel(x.at);
+    chat.messages.push({ role: "assistant", content: `**${x.from}** left you a message ${when}:\n\n*“${x.text.replace(/\s*\n+\s*/g, " ")}”*`, at: Date.now(), brain: "Message through Opal", opener: true });
+  }
+  chat.updated = Date.now();
+  store.set("opalMessages", opalMessages);
+  store.set("chats", chats);
+  openChat(chat);
+  renderBanners();
+}
+function renderLeaveLink() {
+  const link = leaveLink();
+  $("leave-url").textContent = link || (pushOn() ? "Your link appears here after the next sync. If it doesn't, copy the worker again and paste it over the old one." : "Turn notifications on first, and your link appears here.");
+}
+
 // ---------- Rehearsal ----------
 // Practise a hard conversation out loud: Opal plays the other person, stays in character, and when the user ends
 // it she steps out and gives honest notes. Works typed or by voice.
@@ -3835,6 +3876,9 @@ function renderBanners() {
     banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Mission complete: <strong></strong></span></span>`, "Open", () => openMission(m))
       .querySelector("strong").textContent = m.goal.slice(0, 80);
   }
+  const unread = opalMessages.filter((m) => !m.seen);
+  if (unread.length) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Message from <strong></strong></span></span>`, "Read", () => openMessage(unread[0]))
+    .querySelector("strong").textContent = unread.length > 1 ? `${unread[0].from} and ${unread.length - 1} more` : unread[0].from;
   if (lessonsDue()) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>What I've learned about you this week</span></span>`, "See", openLessons);
   const going = prepDue();
   if (going) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Before you go: <strong></strong></span></span>`, "Open", () => openPrep(going))
@@ -5246,6 +5290,7 @@ async function testPush() {
 function renderPushCard() {
   $("push-url").value = store.get("pushUrl", "");
   $("push-test").hidden = !pushOn();
+  renderLeaveLink();
   $("push-arrive-url").textContent = pushOn() ? `${pushUrl()}/arrive?token=${store.get("pushToken", "")}&place=home` : "Turn notifications on first, and the address appears here.";
   $("watch-bg").checked = store.get("watchBackground", false);
   renderLinks();
@@ -5298,7 +5343,7 @@ async function syncSchedule() {
   try {
     // Sent as the app closes too, so a reminder set just before leaving still reaches the worker.
     const res = await fetch(`${pushUrl()}/schedule`, { method: "POST", keepalive: document.hidden, body: JSON.stringify({
-      token: store.get("pushToken", ""), items: upcomingNotices(),
+      token: store.get("pushToken", ""), items: upcomingNotices(), ownerName: userName() || "", rotateLeave: store.get("rotateLeave", false),
       places: placeReminders.map(({ id, what, place }) => ({ id, what, place })),
       watches: background ? watches.map(({ id, what, last }) => ({ id, what, last })) : [],
       groqKey: background || brainy ? server.key : "",
@@ -5315,6 +5360,7 @@ async function syncSchedule() {
     if (back.hits?.length) { store.set("watches", watches); if (!$("list").hidden) renderBanners(); }
     if (back.arrived?.length) { store.set("placeReminders", placeReminders); store.set("arriveSetUp", true); }
     fromMainframe(back);
+    takeMessages(back);
   } catch (err) {
     log(`Notification schedule not sent: ${err.message}`);
   }
@@ -5342,6 +5388,7 @@ function route(params) {
   if (go === "debrief" && serverBrain()) { startDebrief(); return true; }
   if (go === "recap" && serverBrain()) { startRecap(); return true; }
   if (go === "brief" && serverBrain()) { openBriefScreen(); return true; }
+  if (go === "messages") { syncSchedule().then(() => { const m = opalMessages.find((x) => !x.seen); if (m) openMessage(m); }); return true; }
   if (go === "habits") { openLife("habits"); return true; }
   if (go === "journal") { openLife("journal"); return true; }
   if (go.startsWith("mission-")) { const m = missions.find((x) => x.id === go.slice(8)); if (m?.done) { openMission(m); return true; } }
@@ -7319,6 +7366,14 @@ $("recap-on").onchange = (e) => store.set("recap", e.target.checked);
 $("mainframe-on").onchange = (e) => { store.set("mainframe", e.target.checked); renderLinks(); syncSoon(); };
 $("brief-at").onchange = (e) => { store.set("briefAt", e.target.value || "07:30"); syncSoon(); };
 $("wrap-at").onchange = (e) => { store.set("wrapAt", e.target.value || "21:00"); syncSoon(); };
+$("copy-leave").onclick = (e) => { const link = leaveLink(); if (link) { navigator.clipboard?.writeText(link); e.target.textContent = "Copied"; } };
+$("share-leave").onclick = () => { const link = leaveLink(); if (link) navigator.share?.({ title: `Leave ${userName() || "me"} a message`, url: link }).catch(() => {}); };
+$("new-leave").onclick = (e) => {
+  if (!pushOn() || !confirm("Make a new link? The old one will stop working.")) return;
+  store.set("rotateLeave", true);
+  e.target.textContent = "Changing…";
+  syncSoon();
+};
 $("copy-siri").onclick = (e) => { navigator.clipboard?.writeText($("siri-url").textContent); e.target.textContent = "Copied"; };
 $("spotify-link").onclick = linkSpotify;
 $("ha-url").onchange = (e) => { store.set("haUrl", e.target.value.trim()); haAt = 0; };
