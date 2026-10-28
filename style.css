@@ -991,3 +991,9 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
   font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; tab-size: 2; }
 #vault-code mark { background: color-mix(in srgb, var(--opal) 35%, transparent); color: inherit; border-radius: 3px; }
 #vault-code mark.here { background: var(--opal); color: #fff; }
+
+/* The owner gate: what anyone but the owner sees */
+#gate { position: fixed; inset: 0; z-index: 70; background: var(--bg, #000); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; text-align: center; }
+#gate[hidden] { display: none; }
+#gate p { font-size: 18px; font-weight: 600; margin: 0; }
+#gate small { min-height: 1.2em; font-size: 13px; }

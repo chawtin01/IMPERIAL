@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.51.0";
-const BUILD = 125;
+const APP_VERSION = "1.52.0";
+const BUILD = 126;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -364,12 +364,13 @@ async function loadModel(id) {
 // On launch, go straight into a new chat if there's nothing to pick from.
 let introAfterUnlock = false;
 function home() {
-  if (lockOn()) showLock();
+  if (window.ownerUnlocked) lockNeeded = false;
+  else if (lockOn()) showLock();
   openHome();
   // The start-up shows the user's day, so behind Face ID it waits until they've unlocked.
   let intro = Promise.resolve();
   if (reduceMotion) setTimeout(wakeOrb, 450);
-  else if (lockOn()) introAfterUnlock = true;
+  else if (lockOn() && !window.ownerUnlocked) introAfterUnlock = true;
   else intro = startUp();
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
@@ -2787,6 +2788,7 @@ function openSheet() {
   renderMemories();
   renderPromises();
   $("lock-app").checked = lockOn();
+  $("owner-row").hidden = !lockOn();
   $("brief-on").checked = store.get("brief", true);
   $("brief-place").value = store.get("briefPlace", "");
   $("brief-topics").value = store.get("briefTopics", "");
@@ -4301,6 +4303,11 @@ const toBase64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 async function setLock(on) {
+  if (!on && window.ownerUnlocked) {
+    alert("Face ID stays on: it's what keeps IMPERIAL yours.");
+    $("lock-app").checked = true;
+    return;
+  }
   if (!on) {
     if (await unlock()) store.set("lockId", null);
     $("lock-app").checked = lockOn();
@@ -7361,6 +7368,7 @@ $("unlock").onclick = async () => {
   if (briefDue()) intro.then(() => { if (briefDue()) runBrief(); });
 };
 $("lock-app").onchange = (e) => setLock(e.target.checked);
+$("copy-owner").onclick = (e) => { navigator.clipboard?.writeText(store.get("lockId", "")); e.target.textContent = "Copied. Send it to Claude"; };
 $("brief-close").onclick = () => (briefFrom === "home" ? openHome() : openList());
 $("brief-refresh").onclick = runBrief;
 $("brief-ask").onsubmit = (e) => { e.preventDefault(); askBrief($("brief-input").value); };
