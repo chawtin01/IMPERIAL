@@ -141,6 +141,37 @@ def to_record(scenario, ctx, turns):
     return {"scenario": scenario, "messages": msgs}
 
 
+def new_job(n=PER_CALL):
+    """One request to the teacher: a situation, n contexts and the prompt asking for n conversations."""
+    _, name, detail = random.choices(SCENARIOS, [w for w, _, _ in SCENARIOS])[0]
+    ctxs = [random_context() for _ in range(n)]
+    contexts = "\n".join(f"Conversation {k + 1}: today is {c['date']}; mood: {c['mood'] or 'none'}; memory list: {c['memories'] or 'empty'}" for k, c in enumerate(ctxs))
+    prompt = TEACHER.format(persona=PERSONA, n=n, scenario=name, detail=detail, topics=", ".join(random.sample(TOPICS, 4)), contexts=contexts)
+    return {"name": name, "ctxs": ctxs, "prompt": prompt}
+
+
+def take(job, raw, rejected):
+    """The teacher's reply turned into checked training records; reasons for any rejects are counted."""
+    try:
+        raw = re.sub(r"^.*?</think>", "", raw, flags=re.S).strip()
+        raw = raw[raw.index("{"): raw.rindex("}") + 1]
+        convs = json.loads(raw, strict=False)["conversations"]
+    except Exception:
+        rejected["bad json"] = rejected.get("bad json", 0) + 1
+        return []
+    out = []
+    for ctx, conv in zip(job["ctxs"], convs):
+        why = check(conv.get("turns", []) if isinstance(conv, dict) else [])
+        if why:
+            rejected[why] = rejected.get(why, 0) + 1
+        else:
+            out.append(to_record(job["name"], ctx, conv["turns"]))
+    return out
+
+
+PERSONA = persona()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--batches", type=int, default=40)
@@ -151,36 +182,21 @@ def main():
     OUT.parent.mkdir(exist_ok=True)
     have = sum(1 for _ in OUT.open()) if OUT.exists() else 0
     print(f"{have} conversations so far, aiming for {args.target}")
-    text = persona()
-    weights = [w for w, _, _ in SCENARIOS]
     rejected = {}
     for i in range(args.batches):
         if have >= args.target:
             break
-        _, name, detail = random.choices(SCENARIOS, weights)[0]
-        ctxs = [random_context() for _ in range(PER_CALL)]
-        contexts = "\n".join(f"Conversation {k + 1}: today is {c['date']}; mood: {c['mood'] or 'none'}; memory list: {c['memories'] or 'empty'}" for k, c in enumerate(ctxs))
-        prompt = TEACHER.format(persona=text, n=PER_CALL, scenario=name, detail=detail, topics=", ".join(random.sample(TOPICS, 4)), contexts=contexts)
-        raw, by = ask(prompt)
+        job = new_job(PER_CALL)
+        raw, by = ask(job["prompt"])
         if raw is None:
             print("Every model is out of allowance for now. Stopping; the next run carries on.")
             break
-        try:
-            convs = json.loads(raw)["conversations"]
-        except Exception:
-            rejected["bad json"] = rejected.get("bad json", 0) + 1
-            continue
-        kept = 0
+        records = take(job, raw, rejected)
         with OUT.open("a") as f:
-            for ctx, conv in zip(ctxs, convs):
-                why = check(conv.get("turns", []))
-                if why:
-                    rejected[why] = rejected.get(why, 0) + 1
-                    continue
-                f.write(json.dumps(to_record(name, ctx, conv["turns"]), ensure_ascii=False) + "\n")
-                kept += 1
-        have += kept
-        print(f"[{i + 1}] {name}: kept {kept}/{len(convs)} via {by} (total {have})", flush=True)
+            for r in records:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        have += len(records)
+        print(f"[{i + 1}] {job['name']}: kept {len(records)}/{PER_CALL} via {by} (total {have})", flush=True)
         time.sleep(7)
     print(f"Done: {have} conversations. Rejected: {rejected or 'none'}")
 
