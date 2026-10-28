@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.49.0";
-const BUILD = 123;
+const APP_VERSION = "1.50.0";
+const BUILD = 124;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -66,6 +66,8 @@ const SLIDES = {
   "chat>home": ["-30%", "100%", "out"],
   "home>life": ["100%", "-30%", "in"],
   "life>home": ["-30%", "100%", "out"],
+  "sheet>vault": ["100%", "-30%", "in"],
+  "vault>sheet": ["-30%", "100%", "out"],
   "home>sheet": ["-100%", "30%", "in"],
   "sheet>home": ["30%", "-100%", "out"],
   "home>translate": ["100%", "-30%", "in"],
@@ -7703,6 +7705,110 @@ $("tr-back").onclick = () => {
   if (trFrom === "chat" && current) show("chat"); else if (trFrom === "list") openList(); else if (trFrom === "home") openHome(); else openLife();
 };
 edgeSwipe($("translate"), true, 1, () => $("tr-back").click());
+// ---------- Vault: IMPERIAL's own code, for you to read ----------
+// The files are fetched only to show on this screen. Nothing here is ever added to Opal's instructions,
+// so she can't see it, and there's no way to change the code from here.
+const VAULT_FILES = [
+  ["app.js", "The app: screens, chats, brains and everything Opal does"],
+  ["persona.js", "Who Opal is: her personality and rules"],
+  ["tools.js", "Her tools: search, weather, calculator and more"],
+  ["files.js", "Reading the files and photos you give her"],
+  ["index.html", "The layout of every screen"],
+  ["style.css", "Colours, fonts and animations"],
+  ["sw.js", "Keeps IMPERIAL working offline"],
+  ["server/push-worker.js", "The mainframe: finishes answers and sends reminders"],
+];
+let vaultText = "";
+let vaultHits = [];
+let vaultAt = 0;
+
+async function openVault() {
+  if (!lockOn()) return alert("Turn on Lock with Face ID in Privacy first, so the vault can ask for it.");
+  if (!(await unlock())) return;
+  vaultList();
+  show("vault");
+}
+
+function vaultList() {
+  $("vault-title").textContent = "Vault";
+  $("vault-view").hidden = true;
+  const box = $("vault-files");
+  box.hidden = false;
+  box.replaceChildren();
+  for (const [name, about] of VAULT_FILES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "vault-file";
+    b.innerHTML = `<svg><use href="#i-file"/></svg><span><strong></strong><small></small></span>`;
+    b.querySelector("strong").textContent = name;
+    b.querySelector("small").textContent = about;
+    b.onclick = () => vaultOpenFile(name);
+    box.append(b);
+  }
+}
+
+async function vaultOpenFile(name) {
+  $("vault-title").textContent = name;
+  $("vault-files").hidden = true;
+  $("vault-view").hidden = false;
+  $("vault-find").value = "";
+  $("vault-count").textContent = "";
+  $("vault-code").textContent = "Opening…";
+  try {
+    const res = await fetch(`./${name}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`it replied ${res.status}`);
+    vaultText = await res.text();
+    $("vault-count").textContent = `${vaultText.split("\n").length.toLocaleString()} lines`;
+    $("vault-code").textContent = vaultText;
+  } catch (err) {
+    vaultText = "";
+    $("vault-code").textContent = `Couldn't open ${name}: ${err.message}. It needs a connection the first time.`;
+  }
+  $("vault-code").scrollTop = 0;
+}
+
+// Highlights every match, and Enter jumps to the next one.
+function vaultFind() {
+  const q = $("vault-find").value.trim();
+  const code = $("vault-code");
+  if (!q) {
+    code.textContent = vaultText;
+    $("vault-count").textContent = `${vaultText.split("\n").length.toLocaleString()} lines`;
+    vaultHits = [];
+    return;
+  }
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const parts = vaultText.split(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
+  const found = vaultText.match(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")) ?? [];
+  code.innerHTML = parts.map((p, i) => esc(p) + (i < found.length ? `<mark>${esc(found[i])}</mark>` : "")).join("");
+  vaultHits = [...code.querySelectorAll("mark")];
+  vaultAt = 0;
+  $("vault-count").textContent = vaultHits.length ? `1 of ${vaultHits.length}` : "No matches";
+  vaultJump();
+}
+function vaultJump() {
+  if (!vaultHits.length) return;
+  vaultHits.forEach((m, i) => m.classList.toggle("here", i === vaultAt));
+  vaultHits[vaultAt].scrollIntoView({ block: "center", inline: "nearest" });
+  $("vault-count").textContent = `${vaultAt + 1} of ${vaultHits.length}`;
+}
+
+$("vault-open").onclick = () => openVault();
+let vaultTimer = 0;
+$("vault-find").oninput = () => { clearTimeout(vaultTimer); vaultTimer = setTimeout(vaultFind, 250); };
+$("vault-find").onkeydown = (e) => {
+  if (e.key !== "Enter" || !vaultHits.length) return;
+  e.preventDefault();
+  vaultAt = (vaultAt + 1) % vaultHits.length;
+  vaultJump();
+};
+$("vault-back").onclick = () => {
+  if (!$("vault-view").hidden) return vaultList();
+  vaultText = "";
+  show("sheet");
+};
+edgeSwipe($("vault"), true, 1, () => $("vault-back").click());
+
 $("tr-lang").append(...LANGS.map(([name]) => new Option(name, name)));
 $("tr-lang").onchange = (e) => openTranslator(e.target.value);
 $("tr-me").onclick = () => trListen("me");
