@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p training/data
           if git fetch -q origin opal-data; then git show origin/opal-data:training/data/synthetic.jsonl > training/data/synthetic.jsonl || true; fi
-          wc -l training/data/synthetic.jsonl || true
+          touch training/data/synthetic.jsonl && wc -l training/data/synthetic.jsonl
 
       - name: Write more
         env:

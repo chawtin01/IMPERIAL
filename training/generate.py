@@ -73,7 +73,12 @@ def ask(prompt):
             req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=180) as r:
-                    return json.load(r)["choices"][0]["message"]["content"], f"{name}:{model}"
+                    raw = r.read()
+                try:
+                    return json.loads(raw)["choices"][0]["message"]["content"], f"{name}:{model}"
+                except Exception:
+                    print(f"  {name}:{model} -> odd reply {r.status}: {raw[:300]!r}", flush=True)
+                    continue
             except urllib.error.HTTPError as e:
                 print(f"  {name}:{model} -> {e.code} {e.read()[:200]!r}", flush=True)
             except Exception as e:  # network trouble: try the next model
