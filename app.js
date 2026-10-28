@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.46.0";
-const BUILD = 115;
+const APP_VERSION = "1.46.1";
+const BUILD = 116;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -66,6 +66,10 @@ const SLIDES = {
   "chat>home": ["-30%", "100%", "out"],
   "home>life": ["100%", "-30%", "in"],
   "life>home": ["-30%", "100%", "out"],
+  "home>sheet": ["-100%", "30%", "in"],
+  "sheet>home": ["30%", "-100%", "out"],
+  "home>translate": ["100%", "-30%", "in"],
+  "translate>home": ["-30%", "100%", "out"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -356,10 +360,15 @@ async function loadModel(id) {
 
 // ---------- Chat list ----------
 // On launch, go straight into a new chat if there's nothing to pick from.
+let introAfterUnlock = false;
 function home() {
   if (lockOn()) showLock();
   openHome();
-  if (reduceMotion) setTimeout(wakeOrb, 450); else startUp();
+  // The start-up shows the user's day, so behind Face ID it waits until they've unlocked.
+  let intro = Promise.resolve();
+  if (reduceMotion) setTimeout(wakeOrb, 450);
+  else if (lockOn()) introAfterUnlock = true;
+  else intro = startUp();
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
@@ -376,7 +385,8 @@ function home() {
     requestAnimationFrame(() => { newChat(); send(q); });
     return;
   }
-  if (briefDue()) return requestAnimationFrame(runBrief);
+  // The morning brief opens once the start-up has finished.
+  if (briefDue()) return intro.then(() => { if (briefDue() && document.body.dataset.screen === "home") runBrief(); });
   // Pick up where the user left off, if they were in a chat in the last two hours.
   const last = store.get("lastChat", null);
   const chat = last && Date.now() - last.at < 2 * 3600000 && chats.find((c) => c.id === last.id && c.messages.length);
@@ -2665,7 +2675,9 @@ function renderOpalNotes() {
   });
 }
 
+let sheetFrom = "list";
 function openSheet() {
+  if (["home", "list"].includes(document.body.dataset.screen)) sheetFrom = document.body.dataset.screen;
   renderUsage();
   $("version").textContent = `IMPERIAL ${APP_VERSION}`;
   renderMemories();
@@ -2714,13 +2726,17 @@ let recognizer = null;
 let cameraOn = false;
 let cameraStream = null;
 
+let cameraFrom = "chat";
 async function openCamera() {
   stopAmbient();
+  const from = document.body.dataset.screen;
   try {
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
   } catch (err) {
     return alert(`Couldn't open the camera: ${err.message}. Check that IMPERIAL is allowed to use it in Settings.`);
   }
+  cameraFrom = from === "home" ? "home" : "chat";
+  if (from !== "chat" || !current) current = mainChat();
   cameraOn = true;
   try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch {}
   $("cam-video").srcObject = cameraStream;
@@ -2735,7 +2751,7 @@ function closeCamera() {
   recognizer?.abort();
   quiet();
   if (busy) { controller?.abort(); engine?.interruptGenerate(); }
-  openChat(current);
+  if (cameraFrom === "home") openHome(); else openChat(current);
 }
 
 function cameraFrame() {
@@ -4029,7 +4045,9 @@ async function runBrief() {
 // The brief is its own screen, not a chat. Questions about it are answered underneath and aren't saved.
 let briefQA = [];
 
+let briefFrom = "list";
 function openBriefScreen() {
+  if (["home", "list"].includes(document.body.dataset.screen)) briefFrom = document.body.dataset.screen;
   const hour = new Date().getHours();
   const name = memories.map((m) => m.match(/(?:name is|called|i'm|i am)\s+([A-Z][a-z]+)/)?.[1]).find(Boolean);
   $("brief-hello").textContent = `${hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`;
@@ -5125,7 +5143,7 @@ function renderLife() {
       toggle.querySelector("input").onchange = (e) => store.set("opalLogOn", e.target.checked);
       on.append(toggle);
       if (!opalLog.length) card("", "Nothing yet. Her first entry arrives tonight, after your journal.");
-      for (const j of [...opalLog].reverse().slice(0, 60)) card(new Date(j.day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text).classList.add("log-entry");
+      for (const j of [...opalLog].reverse().slice(0, 60)) card(new Date(`${j.day}T12:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text).classList.add("log-entry");
       return;
     }
     const back = onThisDay();
@@ -5138,7 +5156,7 @@ function renderLife() {
     toggle.querySelector("input").onchange = (e) => store.set("journalOn", e.target.checked);
     on.append(toggle);
     for (const j of [...journal].reverse().slice(0, 60)) {
-      card(new Date(j.day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text);
+      card(new Date(`${j.day}T12:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" }), j.text);
     }
   }
 }
@@ -7199,10 +7217,12 @@ $("unlock").onclick = async () => {
   if (!(await unlock())) return;
   lockNeeded = false;
   $("lock").hidden = true;
-  if (briefDue()) runBrief();
+  const intro = introAfterUnlock && document.body.dataset.screen === "home" ? startUp() : Promise.resolve();
+  introAfterUnlock = false;
+  if (briefDue()) intro.then(() => { if (briefDue()) runBrief(); });
 };
 $("lock-app").onchange = (e) => setLock(e.target.checked);
-$("brief-close").onclick = openList;
+$("brief-close").onclick = () => (briefFrom === "home" ? openHome() : openList());
 $("brief-refresh").onclick = runBrief;
 $("brief-ask").onsubmit = (e) => { e.preventDefault(); askBrief($("brief-input").value); };
 $("brief-on").onchange = (e) => store.set("brief", e.target.checked);
@@ -7211,7 +7231,7 @@ $("brief-topics").onchange = (e) => store.set("briefTopics", e.target.value.trim
 $("copy-shortcut").onclick = (e) => { navigator.clipboard?.writeText(shortcutRequest()); e.target.textContent = "Copied"; };
 $("copy-key").onclick = (e) => { navigator.clipboard?.writeText(store.get("serverKey", "")); e.target.textContent = "Copied"; };
 setInterval(processQueue, 5 * 60000);
-$("close-sheet").onclick = openList;
+$("close-sheet").onclick = () => (sheetFrom === "home" ? openHome() : openList());
 $("back-btn").onclick = () => { quiet(); if (current?.main) { store.set("lastChat", null); openHome(); } else leaveChat(); };
 $("delete-chat").onclick = () => {
   if (current.messages.length === 0) return leaveChat();
@@ -7552,7 +7572,7 @@ $("tr-back").onclick = () => {
   try { recognizer?.abort(); } catch {}
   recognizer = null;
   quiet();
-  if (trFrom === "chat" && current) show("chat"); else if (trFrom === "list") openList(); else openLife();
+  if (trFrom === "chat" && current) show("chat"); else if (trFrom === "list") openList(); else if (trFrom === "home") openHome(); else openLife();
 };
 edgeSwipe($("translate"), true, 1, () => $("tr-back").click());
 $("tr-lang").append(...LANGS.map(([name]) => new Option(name, name)));
