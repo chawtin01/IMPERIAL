@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.40.1";
-const BUILD = 108;
+const APP_VERSION = "1.40.2";
+const BUILD = 109;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -3862,7 +3862,7 @@ async function toggleChatLock(chat) {
 function protocolRequest(p) {
   const known = memories.length ? `\n\nWhat you know about the user:\n${memories.map((m) => `- ${m}`).join("\n")}` : "";
   const town = store.get("briefPlace", "");
-  const system = `You are Opal, the user's personal assistant, in the manner of J.A.R.V.I.S.: composed, crisp, with a dry wit.${known}${town ? `\nThe user lives in ${town}.` : ""}\n\nYour reply is read aloud or shown in a small window: a short spoken status report, no lists, links or markdown.`;
+  const system = `You are Opal (Operational Personal AI Layer), the user's personal assistant, made by IMPERIAL (Integrated Machine Platforms Engineering Responsive Intelligence And Logic), in the manner of J.A.R.V.I.S.: composed, crisp, with a dry wit.${known}${town ? `\nThe user lives in ${town}.` : ""}\n\nYour reply is read aloud or shown in a small window: a short spoken status report, no lists, links or markdown.`;
   return JSON.stringify({ model: "openai/gpt-oss-120b", max_tokens: 700, tools: [{ type: "browser_search" }],
     messages: [{ role: "system", content: system }, { role: "user", content: `Run my ${p.name} protocol. Today is ${new Date().toLocaleDateString("en-GB", { dateStyle: "full" })}, but check the real date if a step depends on it. Steps: ${p.steps}` }] });
 }
