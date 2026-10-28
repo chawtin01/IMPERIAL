@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.31.1";
-const BUILD = 93;
+const APP_VERSION = "1.31.2";
+const BUILD = 94;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -950,8 +950,10 @@ async function send(text, { hidden = false } = {}) {
         try {
           const [what, when] = call.arg.split("|").map((x) => x.trim());
           const ev = { ...parseEvent(`${what} | ${when} | 0m`), minutes: 0, reminder: true };
+          // Brains sometimes put a time just after midnight on yesterday's date, so it would never go off.
+          if (Date.parse(ev.start) < Date.now() - 60000) throw new Error(`${eventWhen(ev)} has already passed (it's now ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })})`);
           events.push(ev);
-          result = `Done. The user now sees an Add Reminder button for "${ev.title}" at ${eventWhen(ev)}. Confirm it in one short sentence.`;
+          result = `Done. ${pushOn() ? `Opal will send a notification for "${ev.title}" at ${eventWhen(ev)}, and the user can also add it to the Reminders app` : `The user now sees a Remind me button for "${ev.title}" at ${eventWhen(ev)}`}. Confirm it in one short sentence.`;
         } catch (err) {
           result = `The remind tool failed: ${err.message}. Use the format [[remind: what | YYYY-MM-DD HH:MM]].`;
         }
