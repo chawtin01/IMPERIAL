@@ -6,12 +6,13 @@
   <meta name="referrer" content="no-referrer">
   <title>IMPERIAL</title>
   <meta name="theme-color" content="#000000">
+  <script>try { if (JSON.parse(localStorage.getItem("lightMode"))) document.documentElement.dataset.mode = "light"; } catch {}</script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=122">
+  <link rel="stylesheet" href="style.css?v=123">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -604,6 +605,7 @@
       <div class="card">
         <p class="muted">Opal's colour, for the orb, buttons and glow. Time of day moves from gold in the morning through ice and ruby to purple at night.</p>
         <div id="themes" class="themes"></div>
+        <label class="toggle"><span>Light mode<small>A white background instead of black.</small></span><input type="checkbox" id="light-mode"></label>
       </div>
 
       <h3>Instructions</h3>
@@ -690,6 +692,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=122"></script>
+  <script type="module" src="app.js?v=123"></script>
 </body>
 </html>
