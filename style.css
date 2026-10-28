@@ -523,14 +523,40 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 
 /* Opal's mood shows in every orb */
 .ring::before, .ring::after { transition: filter 1.2s ease; filter: hue-rotate(var(--hue)); }
-:root[data-mood="warm"] .ring::before { filter: hue-rotate(calc(var(--hue) + 28deg)) saturate(1.25) brightness(1.08); }
+.ring { transition: box-shadow 1.2s ease; }
+:root[data-mood="warm"] .ring::before { filter: hue-rotate(calc(var(--hue) + 40deg)) saturate(1.3) brightness(1.1); }
 :root[data-mood="warm"] .ring { box-shadow: 0 0 26px rgba(214, 90, 200, 0.55), inset 0 0 18px rgba(150, 40, 140, 0.5); }
 :root[data-mood="bright"] .ring::before { filter: hue-rotate(var(--hue)) saturate(1.5) brightness(1.3); animation-duration: 4s; }
 :root[data-mood="bright"] .ring { box-shadow: 0 0 34px var(--opal-bright), inset 0 0 20px var(--opal); }
-:root[data-mood="soft"] .ring::before { filter: hue-rotate(calc(var(--hue) - 30deg)) saturate(0.75) brightness(0.85); animation-duration: 18s; }
+:root[data-mood="soft"] .ring::before { filter: hue-rotate(calc(var(--hue) - 40deg)) saturate(0.75) brightness(0.85); animation-duration: 18s; }
 :root[data-mood="soft"] .ring::after { animation-duration: 24s, 10s; }
 :root[data-mood="soft"] .ring { box-shadow: 0 0 18px rgba(70, 60, 170, 0.5), inset 0 0 16px rgba(40, 30, 110, 0.6); }
-:root[data-mood="curious"] .ring::before { filter: hue-rotate(calc(var(--hue) - 12deg)) brightness(1.1); animation-duration: 7s; }
+:root[data-mood="curious"] .ring::before { filter: hue-rotate(calc(var(--hue) - 20deg)) brightness(1.12); animation-duration: 7s; }
+:root[data-mood="fiery"] .ring::before { filter: hue-rotate(calc(var(--hue) + 75deg)) saturate(1.6) brightness(1.15); animation-duration: 3.5s; }
+:root[data-mood="fiery"] .ring::after { animation-duration: 8s, 3s; }
+:root[data-mood="fiery"] .ring { box-shadow: 0 0 30px rgba(235, 80, 60, 0.6), inset 0 0 18px rgba(160, 40, 30, 0.55); }
+:root[data-mood="calm"] .ring::before { filter: hue-rotate(calc(var(--hue) - 70deg)) saturate(0.9) brightness(0.95); animation-duration: 22s; }
+:root[data-mood="calm"] .ring::after { animation-duration: 30s, 12s; }
+:root[data-mood="calm"] .ring { box-shadow: 0 0 22px rgba(40, 140, 190, 0.5), inset 0 0 16px rgba(20, 80, 120, 0.55); }
+
+/* She looks at you: a glint on the band that drifts towards your finger */
+.ring > .glint { position: absolute; inset: 0; z-index: 1; border-radius: 50%; pointer-events: none; mix-blend-mode: screen;
+  background: radial-gradient(circle at calc(50% + var(--gx, 0) * 40%) calc(50% + var(--gy, -0.5) * 40%),
+    rgba(255, 240, 255, 0.85), rgba(225, 190, 255, 0.3) 12%, transparent 26%);
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - var(--w) - 0.5px), #000 calc(100% - var(--w)));
+  mask: radial-gradient(circle closest-side, transparent calc(100% - var(--w) - 0.5px), #000 calc(100% - var(--w))); }
+
+/* Voice ripples: rings of sound sent out from the orb */
+.ripple { position: absolute; inset: 0; margin: auto; width: 130px; height: 130px; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid var(--opal-bright); box-shadow: 0 0 14px var(--opal), inset 0 0 10px var(--opal-deep); }
+
+/* Something's waiting: the orb on the list breathes, with a halo going out from it */
+.greet-orb.calling .ring { animation: calling 2.6s ease-in-out infinite; }
+.greet-orb.calling::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid var(--opal-bright); animation: call-halo 2.6s ease-out infinite; }
+@keyframes calling { 50% { transform: scale(1.12); box-shadow: 0 0 26px var(--opal-bright), 0 0 50px var(--opal); } }
+@keyframes call-halo { from { transform: scale(0.7); opacity: 0.8; } to { transform: scale(1.35); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .greet-orb.calling .ring { animation: none; box-shadow: 0 0 26px var(--opal-bright); } .greet-orb.calling::after { animation: none; opacity: 0; } }
 
 /* The chats list header has two buttons on the right, so keep the wordmark centred on the screen */
 #list > .bar > .wordmark { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; pointer-events: none; }
@@ -627,7 +653,7 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 #greeting { display: flex; align-items: center; gap: 14px; }
 .greet-text { flex: 1; min-width: 0; }
 .greet-orb { position: relative; flex: none; width: 58px; height: 58px; display: grid; place-items: center; padding: 0; }
-.greet-orb .ring { --w: 4px; width: 34px; height: 34px; box-shadow: 0 0 16px var(--opal-deep); transition: transform 0.3s; }
+.greet-orb .ring { --w: 4px; width: 34px; height: 34px; box-shadow: 0 0 16px var(--opal-deep); transition: transform 0.3s, box-shadow 1.2s; }
 .greet-orb:not(.has-rings) .ring { --w: 5px; width: 44px; height: 44px; }
 .greet-orb:active .ring { transform: scale(0.92); }
 .habit-rings { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
