@@ -914,3 +914,11 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
 .home-today span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-height: 760px) { .home-today li:nth-child(n+3) { display: none; } }
 @media (max-height: 680px) { .home-today { display: none; } }
+
+/* Rehearsal: a slim bar while Opal is in character */
+.rehearsal-bar { display: flex; align-items: center; gap: 10px; margin: 6px 12px 0; padding: 8px 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); font-size: 13px; }
+.rehearsal-bar[hidden] { display: none; }
+.rehearsal-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; flex: none; animation: pulse 1.6s ease-in-out infinite; }
+.rehearsal-bar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.rehearsal-bar button { color: var(--opal-bright); font-weight: 600; font-size: 13px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .rehearsal-bar .dot { animation: none; } }

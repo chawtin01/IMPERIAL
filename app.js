@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.42.0";
-const BUILD = 111;
+const APP_VERSION = "1.43.0";
+const BUILD = 112;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -363,6 +363,7 @@ function home() {
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
+  setTimeout(birthdayNudges, 24000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -580,6 +581,7 @@ function openChat(chat) {
     if (m.extras) showExtras(div, m.extras);
   });
   renderPins();
+  renderRehearsal();
   const last = chat.messages.at(-1);
   if (last?.next && last.role === "assistant") renderNext($("messages").lastElementChild, last.next);
   updateEmpty();
@@ -674,10 +676,12 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   text += jarvisContext();
   text += feelingsContext();
   text += decisionsContext(query);
+  text += peopleContext(query);
   text += conversationCues();
   if (opalNotes.length) text += `\n\nYour own notes about your relationship with the user (stay consistent with them):\n${opalNotes.map((n) => `- ${n}`).join("\n")}`;
   text += "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both above, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown above when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
+  text += rehearsalContext();
   return text;
 }
 
@@ -690,6 +694,7 @@ async function send(text, { hidden = false } = {}) {
     : photo ? "What's in this photo?"
     : files.length > 1 ? "Read these files and tell me what's in them." : "Read this file and tell me what's in it.";
   busy = true;
+  if (current.rehearsal && REHEARSAL_END.test(text)) current.rehearsal.ending = true;
   if (!hidden) { store.set("lastSeen", Date.now()); noteActivity("chat", text); }
   const awayAtStart = timesAway;
   $("input").value = "";
@@ -1027,8 +1032,8 @@ async function send(text, { hidden = false } = {}) {
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
         watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running",
-        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:" }[call.name];
-      const shown = call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend"].includes(call.name) ? call.arg.split("|")[0].trim()
+        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:", person: "Remembering about", rehearse: "Setting the scene:" }[call.name];
+      const shown = call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend", "rehearse", "person"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
       thinkingRow = null;
@@ -1064,7 +1069,7 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
-      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda", "countdown"].includes(call.name)) {
+      } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda", "countdown", "person", "rehearse"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
         images.push({ prompt: call.arg, url: imageUrl(call.arg) });
@@ -1136,6 +1141,8 @@ async function send(text, { hidden = false } = {}) {
   summarise(current);
   setTimeout(() => indexMemories(), 4000);
   setTimeout(() => catchUpDecisions(), 9000);
+  setTimeout(() => catchUpPeople(), 20000);
+  if (current?.rehearsal?.ending) { delete current.rehearsal; store.set("chats", chats); renderRehearsal(); }
   return answer;
 }
 
@@ -2226,6 +2233,149 @@ function renderMemories() {
     };
     ul.append(li);
   });
+}
+
+// ---------- People who matter ----------
+// Opal keeps a small file on each person the user mentions: who they are to them, their birthday, what they're
+// into and what's going on with them. It comes back when they come up, and birthdays get a nudge with a gift idea.
+let people = store.get("people", []); // [{id, name, relation, birthday: "MM-DD", facts: [{text, at}], mentioned, made}]
+const savePeople = () => { store.set("people", people); if (document.body.dataset.screen === "life" && lifeTab === "people") renderLife(); };
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+function parseBirthday(text) {
+  const t = text.toLowerCase();
+  const month = MONTHS.findIndex((m) => new RegExp(`\\b${m.slice(0, 3)}`).test(t));
+  const day = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
+  if (month >= 0 && day && +day[1] >= 1 && +day[1] <= 31) return `${String(month + 1).padStart(2, "0")}-${day[1].padStart(2, "0")}`;
+  const iso = t.match(/\b(?:\d{4}-)?(\d{2})-(\d{2})\b/);
+  return iso ? `${iso[1]}-${iso[2]}` : null;
+}
+function findPerson(name, make = false) {
+  const n = name.trim().replace(/^(my|the)\s+/i, "");
+  if (!n) return null;
+  let p = people.find((x) => x.name.toLowerCase() === n.toLowerCase() || x.name.split(" ")[0].toLowerCase() === n.toLowerCase());
+  if (!p && make) people.push((p = { id: crypto.randomUUID(), name: n[0].toUpperCase() + n.slice(1), relation: "", birthday: null, facts: [], mentioned: Date.now(), made: Date.now() }));
+  return p;
+}
+function rememberAbout(p, fact) {
+  const text = fact.trim().replace(/\.$/, "");
+  if (!text) return;
+  if (/birthday|born/i.test(text)) { const b = parseBirthday(text); if (b) { p.birthday = b; return; } }
+  const rel = text.match(/^(?:is |they're |she's |he's )?(?:my |the user's |their )(\w[\w -]{1,24})$/i);
+  if (rel && !p.relation) { p.relation = rel[1].toLowerCase(); return; }
+  if (p.facts.some((f) => f.text.toLowerCase() === text.toLowerCase())) return;
+  p.facts.push({ text: text.slice(0, 200), at: Date.now() });
+  p.facts = p.facts.slice(-20);
+}
+function personTool(arg) {
+  const [name, ...rest] = arg.split("|").map((x) => x.trim());
+  const fact = rest.join(" | ");
+  const p = findPerson(name, true);
+  if (!p) return "Give a name.";
+  p.mentioned = Date.now();
+  if (fact) rememberAbout(p, fact);
+  savePeople();
+  return `Noted about ${p.name}. Say so in a few words, without a fuss.`;
+}
+const nextBirthday = (p) => {
+  if (!p.birthday) return null;
+  const [m, d] = p.birthday.split("-").map(Number), now = new Date(), today = startOfDay(Date.now());
+  let at = new Date(now.getFullYear(), m - 1, d).getTime();
+  if (at < today) at = new Date(now.getFullYear() + 1, m - 1, d).getTime();
+  return { at, days: Math.round((at - today) / 86400000) };
+};
+const birthdayLabel = (p) => { const b = p.birthday && new Date(2000, +p.birthday.slice(0, 2) - 1, +p.birthday.slice(3)); return b ? b.toLocaleDateString([], { day: "numeric", month: "long" }) : ""; };
+const personLine = (p) => `${p.name}${p.relation ? ` (${p.relation})` : ""}${p.birthday ? `, birthday ${birthdayLabel(p)}` : ""}${p.facts.length ? `: ${p.facts.map((f) => f.text).join("; ")}` : ""}`;
+function peopleContext(query) {
+  if (!people.length) return "";
+  const recent = `${query} ${(current?.messages ?? []).filter((m) => m.role === "user" && !m.hidden).slice(-3).map((m) => m.content).join(" ")}`.toLowerCase();
+  const named = people.filter((p) => new RegExp(`\\b${p.name.split(" ")[0].toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(recent));
+  for (const p of named) p.mentioned = Date.now();
+  if (named.length) store.set("people", people);
+  const soon = people.filter((p) => !named.includes(p) && (nextBirthday(p)?.days ?? 99) <= 14);
+  let text = "";
+  if (named.length) text += `\n\nWhat you know about people the user just mentioned (use it naturally, and add new facts with the person tool):\n${named.slice(0, 5).map((p) => `- ${personLine(p)}`).join("\n")}`;
+  if (soon.length) text += `\n\nBirthdays coming up: ${soon.map((p) => `${p.name} in ${nextBirthday(p).days} days`).join("; ")}.`;
+  text += `\nPeople you have files on: ${people.slice(0, 40).map((p) => p.name).join(", ")}.`;
+  return text;
+}
+
+// A quiet chat gets read once for people: who came up and what the user said about them.
+async function notePeople(chat) {
+  const server = serverBrain();
+  if (!server) return;
+  const done = chat.peopled ?? 0;
+  const fresh = chat.messages.slice(done).filter((m) => !m.hidden && m.content && m.role === "user").map((m) => `User: ${m.content.slice(0, 800)}`).join("\n").slice(-5000);
+  chat.peopled = chat.messages.length;
+  store.set("chats", chats);
+  if (fresh.length < 40) return;
+  let out = "";
+  try {
+    const helper = await helperBrain(server);
+    await askServer({ ...server, model: helper }, [
+      { role: "system", content: `You read what a user told their assistant and pick out real people in their life (family, friends, partner, colleagues), not celebrities or businesses. For each fact write one line: Name | fact. Facts include who they are to the user ("my brother"), a birthday ("birthday 14 March"), what they like, and what's going on with them. Only facts the user actually said. At most 8 lines. If there are none, reply with only NONE.` },
+      { role: "user", content: `${fresh}${/qwen/i.test(helper) ? " /no_think" : ""}` },
+    ], (t) => (out += t));
+    const lines = visible(out).split("\n").map((l) => l.replace(/^[-*\d.)\s]+/, "").trim()).filter((l) => l.includes("|") && !/^none\b/i.test(l)).slice(0, 8);
+    for (const line of lines) {
+      const [name, fact] = line.split("|").map((x) => x.trim());
+      if (!name || !fact || name.split(" ").length > 3 || /^(user|opal|i|me)$/i.test(name)) continue;
+      const p = findPerson(name, true);
+      p.mentioned = Math.max(p.mentioned ?? 0, chat.updated ?? Date.now());
+      rememberAbout(p, fact);
+    }
+    if (lines.length) { savePeople(); log(`Noted ${lines.length} things about people from "${chat.title}"`); }
+  } catch (err) {
+    log(`People notes skipped: ${err.message}`);
+  }
+}
+let peopleNoting = false;
+async function catchUpPeople() {
+  if (peopleNoting) return;
+  const chat = chats.find((c) => c !== current && !c.locked && Date.now() - (c.updated ?? 0) > 15 * 60000 &&
+    c.messages.filter((m) => !m.hidden && m.role === "user").length && c.messages.length - (c.peopled ?? 0) >= 4);
+  if (!chat) return;
+  peopleNoting = true;
+  try { await notePeople(chat); } finally { peopleNoting = false; }
+}
+// A week out, and the day before or on the day, Opal mentions a birthday, with a gift idea when she has one.
+function birthdayNudges() {
+  for (const p of people) {
+    const b = nextBirthday(p);
+    if (!b || b.days > 7) continue;
+    const stage = b.days === 0 ? "today" : b.days === 1 ? "tomorrow" : "week";
+    const when = stage === "today" ? "today" : stage === "tomorrow" ? "tomorrow" : `on ${new Date(b.at).toLocaleDateString([], { weekday: "long" })}`;
+    const hint = p.facts.find((f) => /like|love|into|want|fan|wish/i.test(f.text));
+    sayUp(`bday-${p.id}-${new Date(b.at).getFullYear()}-${stage}`, `${p.name}'s birthday is ${when}${addressee()}.${hint ? ` You told me ${hint.text.replace(/^(he|she|they) /i, "").replace(/^/, `${p.name.split(" ")[0]} `)}.` : ""}`);
+    return;
+  }
+}
+
+// ---------- Rehearsal ----------
+// Practise a hard conversation out loud: Opal plays the other person, stays in character, and when the user ends
+// it she steps out and gives honest notes. Works typed or by voice.
+const REHEARSAL_END = /\b(how did i do|end (the )?rehearsal|stop rehearsing|end (the )?(scene|practice)|let'?s stop there)\b/i;
+function rehearseTool(arg) {
+  const [role, ...rest] = arg.split("|").map((x) => x.trim());
+  const scene = rest.join(" | ") || role;
+  current.rehearsal = { role: role || "the other person", scene, at: Date.now() };
+  store.set("chats", chats);
+  renderRehearsal();
+  return `Rehearsal started: you're playing ${current.rehearsal.role} (${scene}). Now step straight into character and open the scene in one or two lines, the way they would. No preamble, no notes yet.`;
+}
+function rehearsalContext() {
+  const r = current?.rehearsal;
+  if (r?.ending) return `\n\nREHEARSAL OVER. You were playing ${r.role} so the user could practise (${r.scene}). Step out of character and give honest, specific notes on how they did, like a good coach: what landed, what to change with an example of a better line, and one thing to practise. Short parts with bold headings, then a mark out of 10. Be kind but don't flatter.`;
+  if (r) return `\n\nREHEARSAL IN PROGRESS. You are playing ${r.role}, for the user to practise this: ${r.scene}. Stay fully in character: reply only as ${r.role} would, realistically, including tough follow-up questions or push-back. Never coach, never break character, and use no tools, until the user says something like "how did I do" or "end rehearsal".`;
+  // Something worth practising soon: an interview, a pitch or a hard talk in the next two days.
+  const soon = nextUp().find((e) => e.at - Date.now() < 48 * 3600000 && /interview|presentation|pitch|appraisal|review|speech|exam|viva|negotiat|date\b/i.test(e.title));
+  return soon ? `\n\nThe user has "${soon.title}" coming up ${timeLabel(soon.at)}. If it fits naturally (once, not every message), offer to rehearse it with them, with you playing the other side.` : "";
+}
+function renderRehearsal() {
+  const bar = $("rehearsal-bar"), r = current?.rehearsal;
+  bar.hidden = !r || document.body.dataset.screen !== "chat" && !current;
+  if (!r) return;
+  bar.querySelector(".t").textContent = `Rehearsing · Opal is playing ${r.role}`;
+  bar.querySelector("button").onclick = () => send("How did I do?");
 }
 
 // ---------- Why memory ----------
@@ -4424,6 +4574,8 @@ async function runLifeTool(call, extras) {
     case "email": return await emailTool(arg);
     case "agenda": return await agendaTool(arg);
     case "countdown": return countdownTool(arg, extras);
+    case "person": return personTool(arg);
+    case "rehearse": return rehearseTool(arg);
   }
   return `Unknown tool ${call.name}`;
 }
@@ -4601,6 +4753,34 @@ function renderLife() {
   };
 
   if (lifeTab === "overview") return renderOverview(body);
+  if (lifeTab === "people") {
+    if (!people.length) card("", "Opal keeps a short file on the people you mention: who they are, birthdays, what they're into. Tell her \"my brother Sam's birthday is 3 May\", or add someone below.");
+    const sorted = [...people].sort((a, b) => (nextBirthday(a)?.days ?? 400) - (nextBirthday(b)?.days ?? 400) || (b.mentioned ?? 0) - (a.mentioned ?? 0));
+    for (const p of sorted) {
+      const b = nextBirthday(p);
+      const c = card(`${p.name}${p.relation ? ` · ${p.relation}` : ""}`, [p.birthday && `Birthday ${birthdayLabel(p)}${b.days <= 30 ? b.days === 0 ? " · today" : ` · in ${b.days} day${b.days === 1 ? "" : "s"}` : ""}`, p.mentioned && `Last came up ${timeLabel(p.mentioned)}`].filter(Boolean).join(" · ") || "Nothing noted yet");
+      const del = document.createElement("button");
+      del.className = "text corner";
+      del.textContent = "Forget";
+      del.onclick = () => { if (confirm(`Forget everything about ${p.name}?`)) { people = people.filter((x) => x !== p); savePeople(); renderLife(); } };
+      c.append(del);
+      if (p.facts.length) {
+        const ul = document.createElement("ul");
+        ul.className = "ticks";
+        for (const f of p.facts) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span></span><button aria-label="Remove">✕</button>`;
+          li.querySelector("span").textContent = f.text;
+          li.querySelector("button").onclick = () => { p.facts = p.facts.filter((x) => x !== f); savePeople(); renderLife(); };
+          ul.append(li);
+        }
+        c.append(ul);
+      }
+      c.append(form(`Something about ${p.name.split(" ")[0]}, or "birthday 3 May"`, (v) => { rememberAbout(p, v); savePeople(); renderLife(); }));
+    }
+    body.append(form("Add someone, e.g. Sam | my brother", (v) => { personTool(v); renderLife(); }));
+    return;
+  }
   if (lifeTab === "lists") {
     const all = Object.entries(lists);
     if (!all.length) card("", "No lists yet. Tell Opal \"add milk to the shopping list\", or start one below.");
@@ -5173,7 +5353,8 @@ function restOfToday() {
   const end = startOfDay(Date.now()) + 86400000;
   const timed = nextUp().filter((e) => e.at < end).map((e) => ({ when: new Date(e.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), title: e.title }));
   const habitsLeft = habits.filter((h) => !doneToday(h)).map((h) => ({ when: "Today", title: h.name }));
-  return [...timed, ...habitsLeft];
+  const birthdays = people.filter((p) => nextBirthday(p)?.days === 0).map((p) => ({ when: "Today", title: `${p.name}'s birthday` }));
+  return [...birthdays, ...timed, ...habitsLeft];
 }
 function renderToday() {
   const items = restOfToday(), box = $("home-today"), list = box.querySelector("ol");
