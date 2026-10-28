@@ -877,3 +877,22 @@ summary .linked:empty { display: none; }
 #desk.night { filter: brightness(0.45) sepia(0.35); }
 @media (orientation: landscape) and (max-height: 500px) { #desk { flex-direction: row; flex-wrap: wrap; justify-content: center; align-content: center; gap: 12px 40px; } }
 @media (prefers-reduced-motion: reduce) { #desk-orb { animation: none; transition: none; } }
+
+/* ---------- Start-up: systems check, then ignition ---------- */
+#startup { position: fixed; inset: 0; z-index: 60; background: #000; overflow: hidden; }
+#startup svg { position: absolute; left: var(--cx); top: var(--cy); width: 260px; height: 260px; margin: -130px 0 0 -130px; overflow: visible; }
+#startup circle { fill: none; stroke: var(--opal); transform-origin: 100px 100px; transform-box: view-box; opacity: 0; }
+#startup .scan { stroke: var(--opal-bright); }
+#startup .spark { position: absolute; left: var(--cx); top: var(--cy); width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 12px #fff, 0 0 30px var(--opal-bright); opacity: 0; }
+#startup .orb { position: absolute; left: var(--cx); top: var(--cy); width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2); --w: 12px; opacity: 0; }
+#startup .greet { position: absolute; left: 16px; right: 16px; top: var(--hy); margin: 0; text-align: center; font-size: 24px; font-weight: 600; color: var(--fg); min-height: 1.3em; }
+#startup .lines { position: absolute; left: 22px; right: 22px; bottom: calc(96px + env(safe-area-inset-bottom)); display: grid; gap: 4px;
+  font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.08em; color: var(--opal-bright); }
+#startup .lines div { display: flex; justify-content: space-between; gap: 12px; opacity: 0; }
+#startup .lines span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#startup .lines b { color: #7fe3a8; font-weight: 600; white-space: nowrap; }
+#startup .status { position: absolute; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); margin: 0; text-align: center;
+  font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.24em; text-transform: uppercase; color: var(--opal-bright); }
+#startup .flash { position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at var(--cx) var(--cy), rgba(214, 180, 255, 0.95), rgba(157, 78, 221, 0.35) 30%, transparent 60%); }
