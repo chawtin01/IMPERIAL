@@ -1,7 +1,7 @@
 """Writes practice conversations for Opal-1 with a big free model, checks them, and appends the good ones.
 
 Usage: python training/generate.py --batches 40 --target 1000
-Uses GitHub Models (GITHUB_TOKEN, free in Actions) and falls back to Groq if GROQ_API_KEY is set.
+Uses Groq's free big models through the GROQ_API_KEY repository secret.
 Each line of data/synthetic.jsonl is one conversation, ready for training:
 {"scenario": ..., "messages": [{"role": "system"|"user"|"assistant", "content": ...}, ...]}
 """
@@ -18,10 +18,11 @@ OUT = Path(__file__).parent / "data" / "synthetic.jsonl"
 PER_CALL = 3
 
 PROVIDERS = [
-    ("github", "https://models.github.ai/inference/chat/completions", "GITHUB_TOKEN", ["openai/gpt-4.1", "openai/gpt-4.1-mini"]),
-    ("github-azure", "https://models.inference.ai.azure.com/chat/completions", "GITHUB_TOKEN", ["gpt-4.1", "gpt-4o"]),
-    ("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]),
+    # Groq's big free models, avoiding the one Opal answers with day to day so her allowance is left alone.
+    ("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY",
+     ["openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct-0905", "moonshotai/kimi-k2-instruct", "llama-3.3-70b-versatile"]),
 ]
+dead = set()  # models that are gone or out of allowance for this run
 
 
 def persona():
@@ -69,6 +70,8 @@ def ask(prompt):
         if not key:
             continue
         for model in models:
+            if model in dead:
+                continue
             body = {"model": model, "temperature": 1.0, "max_tokens": 4000, "response_format": {"type": "json_object"},
                     "messages": [{"role": "user", "content": prompt}]}
             req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "imperial-opal-data/1.0"})
@@ -81,7 +84,10 @@ def ask(prompt):
                     print(f"  {name}:{model} -> odd reply {r.status}: {raw[:300]!r}", flush=True)
                     continue
             except urllib.error.HTTPError as e:
-                print(f"  {name}:{model} -> {e.code} {e.read()[:200]!r}", flush=True)
+                msg = e.read()[:300]
+                print(f"  {name}:{model} -> {e.code} {msg!r}", flush=True)
+                if e.code in (401, 403, 404) or (e.code == 429 and b"per day" in msg):
+                    dead.add(model)
             except Exception as e:  # network trouble: try the next model
                 print(f"  {name}:{model} -> {e}", flush=True)
     return None, None
@@ -140,6 +146,8 @@ def main():
     ap.add_argument("--batches", type=int, default=40)
     ap.add_argument("--target", type=int, default=1000)
     args = ap.parse_args()
+    if not any(os.environ.get(env) for _, _, env, _ in PROVIDERS):
+        sys.exit("::error::Add your Groq key as the GROQ_API_KEY repository secret first.")
     OUT.parent.mkdir(exist_ok=True)
     have = sum(1 for _ in OUT.open()) if OUT.exists() else 0
     print(f"{have} conversations so far, aiming for {args.target}")

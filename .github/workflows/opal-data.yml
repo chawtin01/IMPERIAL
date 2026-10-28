@@ -1,4 +1,4 @@
-# Writes practice conversations for Opal-1 with GitHub's free models, a few hundred a day,
+# Writes practice conversations for Opal-1 with Groq's free big models (needs the GROQ_API_KEY secret), a few hundred a day,
 # and keeps them on the opal-data branch. Runs daily until it reaches the target.
 name: Opal-1 practice conversations
 
@@ -7,7 +7,7 @@ on:
     inputs:
       batches:
         description: Requests to make (each writes up to 3 conversations)
-        default: "60"
+        default: "40"
       target:
         description: Stop once there are this many conversations
         default: "1000"
@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: write
-  models: read
 
 concurrency: opal-data
 
@@ -33,20 +32,10 @@ jobs:
           if git fetch -q origin opal-data; then git show origin/opal-data:training/data/synthetic.jsonl > training/data/synthetic.jsonl || true; fi
           touch training/data/synthetic.jsonl && wc -l training/data/synthetic.jsonl
 
-      - name: Check the model service
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          getent hosts models.github.ai || true
-          env | grep -i proxy || true
-          curl -sS -i -m 60 https://models.github.ai/inference/chat/completions -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" \
-            -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"Say hi"}],"max_tokens":5}' | head -c 1500 || true
-
       - name: Write more
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: python training/generate.py --batches "${{ inputs.batches || 60 }}" --target "${{ inputs.target || 1000 }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python training/generate.py --batches "${{ inputs.batches || 40 }}" --target "${{ inputs.target || 1000 }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save them to the opal-data branch
         run: |
