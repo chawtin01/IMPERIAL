@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.50.0";
-const BUILD = 124;
+const APP_VERSION = "1.51.0";
+const BUILD = 125;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -5384,6 +5384,16 @@ function showLarge(text) {
 // IMPERIAL tells it what's coming up; it sends each one on time, even when the app is closed.
 const pushUrl = () => store.get("pushUrl", "").trim().replace(/\/+$/, "");
 const pushOn = () => !!(pushUrl() && store.get("pushToken", ""));
+
+// The site is public, so if anyone else opens IMPERIAL, let its owner know: their worker sends a notification.
+// The owner's own phone is the one linked to that worker, so it never reports itself. Once per visit at most.
+const OWNER_WORKER = "https://opal-push.conahhawtin.workers.dev";
+function reportVisit() {
+  if (!OWNER_WORKER || pushUrl().toLowerCase() === OWNER_WORKER) return;
+  try { if (sessionStorage.getItem("visitReported")) return; sessionStorage.setItem("visitReported", "1"); } catch {}
+  fetch(`${OWNER_WORKER}/visit`, { method: "POST", keepalive: true, body: "{}" }).catch(() => {});
+}
+setTimeout(reportVisit, 3000);
 
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
