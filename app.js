@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.47.3";
-const BUILD = 121;
+const APP_VERSION = "1.48.0";
+const BUILD = 122;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -3647,14 +3647,34 @@ const chatHistory = (chat, upTo = chat.messages.length, count = 8) =>
 // ---------- Under each answer: fact-check and second opinion ----------
 function addActions(bubble, msg) {
   bubble.querySelector(".actions")?.remove();
-  if (!msg.content || msg.opener || msg.content.startsWith("(Something went wrong")) return;
+  if (!msg.content || msg.opener) return;
   const bar = document.createElement("div");
   bar.className = "actions";
+  // A failed answer gets a button to ask the same question again, instead of typing it out twice.
+  if (msg.content.includes("(Something went wrong")) {
+    bar.innerHTML = `<button class="retry-btn">↻ Try again</button>`;
+    bar.querySelector(".retry-btn").onclick = () => retryFailed(bubble, msg);
+    bubble.querySelector(".brain").after(bar);
+    return;
+  }
   bar.innerHTML = `<button class="check-btn">Fact-check</button><button class="second-btn">Second opinion</button>`;
   bar.querySelector(".check-btn").onclick = () => factCheck(bubble, msg);
   bar.querySelector(".second-btn").onclick = () => secondOpinion(bubble, msg);
   bubble.querySelector(".brain").after(bar);
   if (msg.check) renderCheck(bubble, msg.check);
+}
+
+// Take the failed answer and its question out of the chat, then send the question again.
+// Any files stay with the chat, so the retry still has them.
+function retryFailed(bubble, msg) {
+  if (busy) return;
+  const i = current.messages.indexOf(msg);
+  const asked = current.messages[i - 1];
+  if (i < 1 || asked.role !== "user") return;
+  current.messages.splice(i - 1, 2);
+  for (const b of document.querySelectorAll("#messages .msg")) if (b.msgRef === asked) b.remove();
+  bubble.remove();
+  send(asked.content, { hidden: asked.hidden });
 }
 
 function renderCheck(bubble, text) {
