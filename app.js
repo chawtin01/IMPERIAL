@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.40.2";
-const BUILD = 109;
+const APP_VERSION = "1.41.0";
+const BUILD = 110;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -448,7 +448,7 @@ function renderGauges() {
   const done = habits.filter(doneToday).length;
   const gauges = [
     habits.length && { label: "Habits", value: `${done}/${habits.length}`, part: done / habits.length, open: () => openLife("habits") },
-    budget && { label: "Budget", value: `${Math.round((spent / budget) * 100)}%`, part: Math.min(1, spent / budget), warn: spent > budget * 0.8, open: () => openLife("money") },
+    budget && { label: "Budget", value: `${Math.round((spent / budget) * 100)}%`, part: Math.min(1, spent / budget), warn: spent > budget, open: () => openLife("money") },
     { label: "Due today", value: String(due), part: Math.min(1, due / 5), open: () => openLife("lists") },
   ].filter(Boolean);
   box.replaceChildren(...gauges.map((g) => {
@@ -5451,7 +5451,7 @@ async function startUp() {
   layer.style.setProperty("--hy", `${hello.top}px`);
   const rings = ["c1", "c2", "c3", "c4"].map((c) => q(`.${c}`)), dim = [0.7, 0.6, 0.4, 0.3];
   // A beat of darkness after the splash. If launch went to a chat or the brief instead, step aside.
-  await wait(700);
+  await wait(400);
   if (!live()) return done();
   const voice = (store.get("voiceName", "") || "Daniel").replace(/^\w+:/, "").split(/[ _(]/)[0];
   const today = nextUp().filter((e) => e.at < startOfDay(Date.now()) + 86400000).length;
@@ -5470,11 +5470,11 @@ async function startUp() {
     row.append(Object.assign(document.createElement("span"), { textContent: k.toUpperCase() }), Object.assign(document.createElement("b"), { textContent: v.toUpperCase() }));
     q(".lines").append(row);
     row.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 180, fill: "both" });
-    await wait(260);
+    await wait(170);
     if (!live()) return done();
   }
   q(".status").textContent = "All systems online";
-  await wait(600);
+  await wait(400);
   if (!live()) return done();
   // 2. Ignition: the check clears, a spark appears and the scan spins it up.
   q(".lines").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: "both" });
@@ -5483,7 +5483,7 @@ async function startUp() {
   q(".spark").animate([{ opacity: 0, transform: "scale(.2)" }, { opacity: 1, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.6)" }], { duration: 700, delay: 200, easing: "ease-in", fill: "both" });
   q(".scan").animate([{ opacity: 0, transform: "rotate(0)" }, { opacity: 1, transform: "rotate(540deg)", offset: 0.85 }, { opacity: 0, transform: "rotate(720deg)" }],
     { duration: 1000, delay: 700, easing: "cubic-bezier(.5,0,.2,1)", fill: "both" });
-  await wait(1450);
+  await wait(1250);
   if (!live()) return done();
   navigator.vibrate?.(20);
   q(".spark").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, fill: "both" });
@@ -5495,10 +5495,10 @@ async function startUp() {
   [1, 3].forEach((i) => rings[i].animate([{ opacity: 0.15 }, { opacity: 0 }], { duration: 300, fill: "both" }));
   q(".status").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" });
   // 3. She greets you, then your day comes out of her into orbit.
-  await wait(600);
+  await wait(450);
   const text = $("home-hello").textContent;
-  for (let i = 1; i <= text.length && live(); i++) { q(".greet").textContent = text.slice(0, i); await wait(38); }
-  await wait(500);
+  for (let i = 1; i <= text.length && live(); i++) { q(".greet").textContent = text.slice(0, i); await wait(28); }
+  await wait(350);
   if (!live()) return done();
   done();
   document.querySelectorAll("#home .sat").forEach((s, i) => {
