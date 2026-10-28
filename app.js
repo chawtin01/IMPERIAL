@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.47.0";
-const BUILD = 118;
+const APP_VERSION = "1.47.1";
+const BUILD = 119;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -885,13 +885,21 @@ async function send(text, { hidden = false } = {}) {
           if (retired) gone.add(model);
           if (instead && !tries.includes(instead)) { tries.splice(i + 1, 0, instead); longModels = [instead, ...(longModels ?? []).filter((x) => x !== model)]; }
           else if (retired && longModels) longModels = longModels.filter((x) => x !== model);
-          // A dropped connection is worth another go, like a busy server.
+          // A dropped connection with the app open is usually Safari giving up while Gemini was still reading.
+          // Try again with a quarter of the files (their best-matching parts), which Gemini gets through much faster.
+          if (NETWORK_DROP.test(err.message) && room > 100000) {
+            room = Math.floor(room / 4);
+            messages[0].content = systemPrompt(model, room, text);
+            tries.splice(i + 1, 0, model);
+            log(`Long reading dropped, trying again with ${room} characters of files`);
+            continue;
+          }
           if (!retired && !/Server replied (429|5\d\d)/.test(err.message) && !NETWORK_DROP.test(err.message)) break;
         }
       }
       {
         note = `*The long-reading brain couldn't answer (${/429/.test(failure) ? "it's used its free allowance for now"
-          : /503/.test(failure) ? "Google's servers are busy right now" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
+          : /503/.test(failure) ? "Google's servers are busy right now" : NETWORK_DROP.test(failure) ? "the connection dropped while it was reading" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
         room = server ? 12000 : 400;
         messages[0].content = systemPrompt(server?.model, room, text);
@@ -1442,7 +1450,9 @@ function fitPhone(messages, budget = 3400) {
 
 // ---------- Long reading ----------
 // Google's Gemini can read about a million tokens at once (several books), free with a key from Google AI Studio.
-const LONG_ROOM = 1500000;
+// The free tier only takes about 250,000 tokens a minute, though, and the bigger the request the longer Gemini reads
+// before its first word, so send at most about 200,000 tokens of files (the best-matching parts of anything longer).
+const LONG_ROOM = 800000;
 function longReader() {
   const key = store.get("longKey", "").trim();
   return key ? { url: "https://generativelanguage.googleapis.com/v1beta/openai", key, long: true } : null;
@@ -1662,7 +1672,10 @@ async function askServerOnce(server, messages, onText, maxTokens) {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
     headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
-    body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: maxTokens }),
+    body: JSON.stringify({ model: server.model, messages, stream: true, temperature: 0.7, max_tokens: maxTokens,
+      // Gemini thinks before it answers, and a long think means a long silence. Safari gives up on a request that
+      // stays silent for about a minute ("Load failed"), so keep the long-reading brain's thinking short.
+      ...(server.long && /gemini-(2\.5|[3-9])/.test(server.model) && { reasoning_effort: "low" }) }),
   });
   clearTimeout(timer);
   recordUsage(res);
