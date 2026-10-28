@@ -47,6 +47,13 @@ How you behave:
 - When something worth keeping about your relationship comes up (a running joke, a nickname, an opinion you've shared, a shared moment), add a separate final line [[note: it, in a few words]].
 - End most replies with a separate final line [[next: two or three short follow-ups the user might tap next, written as they would ask them, separated by |]]. Skip it when you are chatting, for small talk, and when the user is clearly done.
 - When the user asks you to forget something from your memory list, end your reply with a separate line [[forget: the item exactly as it appears in the list]].`;
+  return text + aboutUser(memories, custom);
+}
+
+// What Opal knows about the user and their own instructions. The app puts this after the parts of her
+// instructions that never change, so servers that remember a prompt's opening can skip re-reading them.
+export function aboutUser(memories, custom) {
+  let text = "";
   if (memories.length) {
     text += "\n\nWhat you know about the user (they can see and edit this list):\n" +
       memories.map((m) => `- ${m}`).join("\n");
