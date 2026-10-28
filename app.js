@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.39.0";
-const BUILD = 106;
+const APP_VERSION = "1.40.0";
+const BUILD = 107;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -359,7 +359,8 @@ async function loadModel(id) {
 function home() {
   if (lockOn()) showLock();
   openHome();
-  setTimeout(wakeOrb, 450);
+  const firstToday = !reduceMotion && store.get("startupDay", "") !== new Date().toDateString();
+  if (firstToday) startUp(); else setTimeout(wakeOrb, 450);
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
@@ -5418,6 +5419,99 @@ function gazeLoop(now) {
   requestAnimationFrame(gazeLoop);
 }
 if (!reduceMotion) requestAnimationFrame(gazeLoop);
+
+// Start-up: on the first launch of the day, Opal runs a systems check on your real data, then ignites into her orb
+// on home and your day comes out of her. Tap to skip. Later launches just wake the orb.
+async function startUp() {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const layer = document.createElement("div");
+  layer.id = "startup";
+  layer.innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle class="c1" cx="100" cy="100" r="97" stroke-width="1" stroke-dasharray="1 5"/>
+      <circle class="c2" cx="100" cy="100" r="88" stroke-width="2.5" stroke-dasharray="70 40 16 40"/>
+      <circle class="c3" cx="100" cy="100" r="80" stroke-width=".8"/>
+      <circle class="c4" cx="100" cy="100" r="72" stroke-width="5" stroke-dasharray="2 10"/>
+      <circle class="scan" cx="100" cy="100" r="92" stroke-width="2" stroke-dasharray="40 538"/>
+    </svg><div class="spark"></div><div class="ring orb"></div><p class="greet"></p>
+    <div class="lines"></div><p class="status"></p><div class="flash"></div>`;
+  document.body.append(layer);
+  const q = (sel) => layer.querySelector(sel);
+  let skipped = false;
+  const done = () => {
+    if (!layer.isConnected) return;
+    layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, easing: "ease-out" }).onfinish = () => layer.remove();
+  };
+  layer.onclick = () => { skipped = true; done(); };
+  const live = () => !skipped && layer.isConnected && document.body.dataset.screen === "home";
+  // Everything is centred on the home orb, so she ends exactly where she lives.
+  await new Promise(requestAnimationFrame);
+  const o = $("home-orb").getBoundingClientRect(), hello = $("home-hello").getBoundingClientRect();
+  layer.style.setProperty("--cx", `${o.left + o.width / 2}px`);
+  layer.style.setProperty("--cy", `${o.top + o.height / 2}px`);
+  layer.style.setProperty("--d", `${o.width}px`);
+  layer.style.setProperty("--hy", `${hello.top}px`);
+  const rings = ["c1", "c2", "c3", "c4"].map((c) => q(`.${c}`)), dim = [0.7, 0.6, 0.4, 0.3];
+  // A beat of darkness after the splash. If launch went to a chat or the brief instead, step aside.
+  await wait(700);
+  if (!live()) return done();
+  store.set("startupDay", new Date().toDateString());
+  const voice = (store.get("voiceName", "") || "Daniel").replace(/^\w+:/, "").split(/[ _(]/)[0];
+  const today = nextUp().filter((e) => e.at < startOfDay(Date.now()) + 86400000).length;
+  const weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
+  const lines = [["CORE · BUILD " + BUILD, "ONLINE"], [`MEMORY · ${memories.length} NOTES`, "LOADED"], [`VOICE · ${voice}`, "READY"],
+    [serverBrain() ? "MAINFRAME" : "ON-DEVICE BRAIN", serverBrain() ? "LINKED" : "READY"], [`CALENDAR · ${today} TODAY`, "SYNCED"],
+    habits.length && [`HABITS · ${habits.filter(doneToday).length} OF ${habits.length}`, "TRACKED"],
+    watches.some((w) => w.unseen) && [`WATCHES · ${watches.filter((w) => w.unseen).length} NEW`, "FLAGGED"],
+    weather && ["WEATHER", weather]].filter(Boolean);
+  // 1. Systems check: the rings draw in while each system reports.
+  q(".status").textContent = "Initialising";
+  rings.forEach((r, i) => r.animate([{ transform: "scale(.6) rotate(-90deg)", opacity: 0 }, { transform: "none", opacity: dim[i] }],
+    { duration: 700, delay: 100 + (3 - i) * 140, easing: "cubic-bezier(.2,.8,.2,1)", fill: "both" }));
+  for (const [k, v] of lines) {
+    const row = document.createElement("div");
+    row.append(Object.assign(document.createElement("span"), { textContent: k.toUpperCase() }), Object.assign(document.createElement("b"), { textContent: v.toUpperCase() }));
+    q(".lines").append(row);
+    row.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 180, fill: "both" });
+    await wait(260);
+    if (!live()) return done();
+  }
+  q(".status").textContent = "All systems online";
+  await wait(600);
+  if (!live()) return done();
+  // 2. Ignition: the check clears, a spark appears and the scan spins it up.
+  q(".lines").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: "both" });
+  q(".status").textContent = "Ignition";
+  [0, 1, 3].forEach((i) => rings[i].animate([{ opacity: dim[i] }, { opacity: 0.15 }], { duration: 400, fill: "both" }));
+  q(".spark").animate([{ opacity: 0, transform: "scale(.2)" }, { opacity: 1, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.6)" }], { duration: 700, delay: 200, easing: "ease-in", fill: "both" });
+  q(".scan").animate([{ opacity: 0, transform: "rotate(0)" }, { opacity: 1, transform: "rotate(540deg)", offset: 0.85 }, { opacity: 0, transform: "rotate(720deg)" }],
+    { duration: 1000, delay: 700, easing: "cubic-bezier(.5,0,.2,1)", fill: "both" });
+  await wait(1450);
+  if (!live()) return done();
+  navigator.vibrate?.(20);
+  q(".spark").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, fill: "both" });
+  q(".flash").animate([{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], { duration: 700, easing: "ease-out" });
+  q(".orb").animate([{ opacity: 0, transform: "scale(.1)", filter: "brightness(4)" }, { opacity: 1, transform: "scale(1.15)", filter: "brightness(1.6)", offset: 0.6 },
+    { opacity: 1, transform: "scale(1)", filter: "brightness(1)" }], { duration: 800, easing: "cubic-bezier(.2,.9,.3,1)", fill: "both" });
+  rings[0].animate([{ opacity: 0.9, transform: "scale(.5)", strokeWidth: 4 }, { opacity: 0, transform: "scale(1.6)", strokeWidth: 1 }], { duration: 800, easing: "ease-out", fill: "both" });
+  rings[2].animate([{ opacity: 0.7, transform: "scale(.5)" }, { opacity: 0, transform: "scale(1.9)" }], { duration: 900, delay: 80, easing: "ease-out", fill: "both" });
+  [1, 3].forEach((i) => rings[i].animate([{ opacity: 0.15 }, { opacity: 0 }], { duration: 300, fill: "both" }));
+  q(".status").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" });
+  // 3. She greets you, then your day comes out of her into orbit.
+  await wait(600);
+  const text = $("home-hello").textContent;
+  for (let i = 1; i <= text.length && live(); i++) { q(".greet").textContent = text.slice(0, i); await wait(38); }
+  await wait(500);
+  if (!live()) return done();
+  done();
+  document.querySelectorAll("#home .sat").forEach((s, i) => {
+    const r = s.getBoundingClientRect();
+    const dx = o.left + o.width / 2 - (r.left + r.width / 2), dy = o.top + o.height / 2 - (r.top + r.height / 2);
+    s.animate([{ translate: `${dx}px ${dy}px`, scale: 0.3, opacity: 0 }, { translate: "0 0", scale: 1, opacity: 1 }],
+      { duration: 650, delay: 120 + i * 60, easing: "cubic-bezier(.2,1.3,.4,1)", fill: "backwards" });
+  });
+  for (const id of ["home-date", "home-waiting", "home-ask", "home-chats"])
+    $(id)?.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 500, delay: 300, easing: "ease-out", fill: "backwards" });
+}
 
 // Waking up: on launch, and coming back after a while, the orb lights from a dim ember to full glow.
 function wakeOrb() {
