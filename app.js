@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.43.0";
-const BUILD = 112;
+const APP_VERSION = "1.44.0";
+const BUILD = 113;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -364,6 +364,7 @@ function home() {
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
   setTimeout(birthdayNudges, 24000);
+  setTimeout(prepTick, 30000);
   // Notifications, the arrival automation and the share sheet open IMPERIAL with ?go=, ?arrived= or ?save=.
   if (route(new URLSearchParams(location.search))) return;
   // A link like …/IMPERIAL/?q=question (from a Siri Shortcut, say) starts a chat with that question.
@@ -2350,6 +2351,88 @@ function birthdayNudges() {
   }
 }
 
+// ---------- Before you go ----------
+// Half an hour before something, one sheet with what matters: when and where, roughly how long it takes to get there,
+// the weather, who's involved, and what the user has said about it before. Opal mentions it once; the Next item on
+// home and a banner open it any time in the last 45 minutes.
+const prepDue = () => nextUp().find((e) => e.at - Date.now() <= 45 * 60000 && e.at > Date.now());
+function prepTick() {
+  const e = nextUp().find((e) => e.at - Date.now() <= 35 * 60000 && e.at - Date.now() > 10 * 60000);
+  if (!e) return;
+  const mins = Math.round((e.at - Date.now()) / 60000);
+  sayUp(`prep-${e.title}-${e.at}`, `${e.title} in ${mins} minutes${addressee()}. Tap for the run-down.`, false, () => openPrep(e));
+}
+setInterval(() => { if (!document.hidden) prepTick(); }, 60000);
+const PREP_SKIP = new Set(["with", "the", "and", "for", "from", "appointment", "meeting", "call", "about", "at", "my"]);
+function saidBefore(title) {
+  const words = (title.toLowerCase().match(/[a-z0-9']{4,}/g) ?? []).filter((w) => !PREP_SKIP.has(w));
+  if (!words.length) return [];
+  const hits = [];
+  for (const c of chats) for (const m of c.messages) {
+    if (m.role !== "user" || m.hidden || !m.content) continue;
+    const t = m.content.toLowerCase();
+    const score = words.filter((w) => t.includes(w)).length;
+    if (score) hits.push({ score, at: m.at ?? c.updated ?? 0, text: m.content.replace(/\s+/g, " ").slice(0, 160), chat: c });
+  }
+  return hits.sort((a, b) => b.score - a.score || b.at - a.at).slice(0, 2);
+}
+async function travelTime(place) {
+  if (!place) return null;
+  const me = await locate();
+  if (!me) return null;
+  const there = await findPlace(place).catch(() => null);
+  if (!there) return null;
+  const km = distanceKm(me, { lat: there.latitude, lon: there.longitude });
+  // A rough door-to-door guess: winding roads, town speeds and a few minutes to park.
+  return km < 0.3 ? 0 : Math.round(((km * 1.3) / (km < 15 ? 32 : 60)) * 60 + 5);
+}
+async function openPrep(e) {
+  document.querySelector(".prep-sheet")?.remove();
+  const sheet = document.createElement("div");
+  sheet.className = "prep-sheet";
+  sheet.innerHTML = `<div class="prep-card" role="dialog" aria-label="Before you go"><p class="hud-label">Before you go</p><h2></h2><p class="prep-when"></p><dl></dl><div class="prep-actions"><button class="pill ask">Ask Opal about it</button><button class="text close">Done</button></div></div>`;
+  const time = new Date(e.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const mins = Math.round((e.at - Date.now()) / 60000);
+  sheet.querySelector("h2").textContent = e.title;
+  sheet.querySelector(".prep-when").textContent = `${time} · ${mins > 90 ? timeLabel(e.at) : mins > 0 ? `in ${mins} minute${mins === 1 ? "" : "s"}` : "now"}`;
+  const dl = sheet.querySelector("dl");
+  const row = (label, text, onclick) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = label;
+    dd.textContent = text;
+    if (onclick) { dd.classList.add("link"); dd.onclick = onclick; }
+    dl.append(dt, dd);
+    return dd;
+  };
+  if (e.place) row("Where", e.place);
+  const travel = e.place && row("Travel", "Working it out…");
+  const weather = store.get("greetWeather", null)?.text;
+  if (weather) row("Weather", weather[0].toUpperCase() + weather.slice(1));
+  const said = saidBefore(e.title);
+  const lower = `${e.title} ${said.map((s) => s.text).join(" ")}`.toLowerCase();
+  const who = people.filter((p) => new RegExp(`\\b${p.name.split(" ")[0].toLowerCase()}\\b`).test(lower));
+  for (const p of who.slice(0, 2)) row(p.name, [p.relation, ...p.facts.slice(-2).map((f) => f.text)].filter(Boolean).join(" · ") || "No notes yet");
+  for (const s of said) row("You said", `"${s.text}"`, () => { close(); openChat(s.chat); });
+  const ready = prepared.find((p) => p.title.toLowerCase().includes(e.title.toLowerCase().slice(0, 12)));
+  if (ready) row("Prepared", "Opal read up on this. Tap to open.", () => { close(); openPrepared(ready); });
+  if (!dl.children.length) row("Notes", "Nothing else on file. Tap below to ask Opal.");
+  const close = () => sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }).onfinish = () => sheet.remove();
+  sheet.onclick = (ev) => { if (ev.target === sheet) close(); };
+  sheet.querySelector(".close").onclick = close;
+  sheet.querySelector(".ask").onclick = () => { close(); openMain(); send(`I've got ${e.title} at ${time}${e.place ? ` at ${e.place}` : ""}. Anything I should know or do before I go?`); };
+  document.body.append(sheet);
+  if (!reduceMotion) sheet.querySelector(".prep-card").animate([{ transform: "translateY(40px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  if (travel) {
+    const t = await travelTime(e.place);
+    if (t == null) travel.textContent = "Turn on Use my location in Settings for travel times";
+    else if (t === 0) travel.textContent = "You're already there";
+    else {
+      const leave = new Date(e.at - t * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      travel.textContent = `About ${t} min by car · leave by ${leave}`;
+    }
+  }
+}
+
 // ---------- Rehearsal ----------
 // Practise a hard conversation out loud: Opal plays the other person, stays in character, and when the user ends
 // it she steps out and gives honest notes. Works typed or by voice.
@@ -3675,6 +3758,9 @@ function renderBanners() {
     banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Mission complete: <strong></strong></span></span>`, "Open", () => openMission(m))
       .querySelector("strong").textContent = m.goal.slice(0, 80);
   }
+  const going = prepDue();
+  if (going) banner(`<span class="with-icon"><svg class="inline-icon"><use href="#i-spark"/></svg><span>Before you go: <strong></strong></span></span>`, "Open", () => openPrep(going))
+    .querySelector("strong").textContent = `${going.title} at ${new Date(going.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   const budget = store.get("budget", 0), spent = total(monthSpends());
   if (budget && spent > budget * 0.8 && store.get("budgetWarned", "") !== `${dayKey().slice(0, 7)}-${spent > budget ? "over" : "near"}`) {
     banner(`${spent > budget ? "Over" : "Close to"} your budget: ${money(spent)} of ${money(budget)} this month`, "See", () => {
@@ -5948,13 +6034,14 @@ function renderScenes() {
 // While IMPERIAL is open, Opal mentions things as they come up: rain on the way, something starting soon,
 // two things at once, and news on what she's watching. Each is said once.
 const spoken = new Set(store.get("spokenUp", []));
-function sayUp(key, text, aloud = false) {
+function sayUp(key, text, aloud = false, action = null) {
   if (key) {
     if (spoken.has(key)) return;
     spoken.add(key);
     store.set("spokenUp", [...spoken].slice(-80));
   }
   const box = $("speak-up");
+  box.action = action;
   box.querySelector("p").textContent = text;
   box.hidden = false;
   box.classList.remove("out");
@@ -7228,6 +7315,7 @@ renderScenes();
 // Tap a cut-off note to read all of it; tap again (or swipe it up) to put it away.
 $("speak-up").onclick = () => {
   const box = $("speak-up"), p = box.querySelector("p");
+  if (box.action) { box.hidden = true; return box.action(); }
   if (!box.classList.contains("open") && p.scrollHeight > p.clientHeight + 2) {
     box.classList.add("open");
     clearTimeout(box.timer);
@@ -7266,7 +7354,7 @@ $("home-chats").onclick = openList;
 $("home-btn").onclick = openHome;
 $("home-settings").onclick = openSheet;
 $("home-life").onclick = () => openLife("overview");
-$("sat-next").onclick = openMain;
+$("sat-next").onclick = () => { const next = nextUp()[0]; next ? openPrep(next) : openMain(); };
 $("sat-weather").onclick = () => { openMain(); send("What's the weather today?"); };
 $("sat-habits").onclick = () => openLife("habits");
 $("sat-money").onclick = () => openLife("money");
