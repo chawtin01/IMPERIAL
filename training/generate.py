@@ -7,6 +7,7 @@ Each line of data/synthetic.jsonl is one conversation, ready for training:
 """
 
 import argparse, datetime, json, os, random, re, sys, time, urllib.error, urllib.request
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -107,9 +108,13 @@ def check(turns):
     for a, b in zip(turns, turns[1:]):
         if a["role"] == b["role"] or (b["role"] == "tool") != bool(TOOL_LINE.match(a["content"].strip())):
             return "order"
+    said = ""  # the user's last message, for rhythm checks
+    openings = []
     for t in turns:
         if not isinstance(t.get("content"), str) or not t["content"].strip():
             return "empty"
+        if t["role"] == "user":
+            said = t["content"].strip()
         if t["role"] != "assistant":
             continue
         c = t["content"].strip()
@@ -128,7 +133,41 @@ def check(turns):
             return "odd tag"
         if len(body.split()) > 260:
             return "too long"
+        # Rhythm: a nod gets a short answer, no echoing the user, and sentences that vary in length.
+        if len(said.split()) <= 3 and "?" not in said and len(body.split()) > 45 and "```" not in body:
+            return "too long for a nod"
+        if said and opening(body, 4) and opening(body, 4) == opening(said, 4):
+            return "parroting"
+        sentences = [len(x.split()) for x in re.split(r"(?<=[.!?])\s+", re.sub(r"```.*?```", "", body, flags=re.S)) if x.strip()]
+        if len(sentences) >= 4 and max(sentences) - min(sentences) <= 3:
+            return "monotone"
+        openings.append(opening(body))
+    # Across the whole set, no opening gets worn out.
+    if any(OPENINGS[o] >= MAX_SAME_OPENING for o in openings if o):
+        return "overused opening"
+    OPENINGS.update(o for o in openings if o)
     return None
+
+
+OPENINGS = Counter()
+MAX_SAME_OPENING = 6
+
+
+def opening(text, n=3):
+    words = re.findall(r"[a-z']+", text.lower())
+    return " ".join(words[:n]) if len(words) >= n else ""
+
+
+def seed_openings(path):
+    """Counts the openings already in a data file, so a new run keeps to the same limit."""
+    if not Path(path).exists():
+        return
+    for line in Path(path).open():
+        for m in json.loads(line)["messages"]:
+            if m["role"] == "assistant" and not TOOL_LINE.match(m["content"]):
+                o = opening(re.sub(r"\n?\[\[[^\]]*\]\]", "", m["content"]))
+                if o:
+                    OPENINGS[o] += 1
 
 
 def to_record(scenario, ctx, turns):
@@ -181,6 +220,7 @@ def main():
         sys.exit("::error::Add your Groq key as the GROQ_API_KEY repository secret first.")
     OUT.parent.mkdir(exist_ok=True)
     have = sum(1 for _ in OUT.open()) if OUT.exists() else 0
+    seed_openings(OUT)
     print(f"{have} conversations so far, aiming for {args.target}")
     rejected = {}
     for i in range(args.batches):

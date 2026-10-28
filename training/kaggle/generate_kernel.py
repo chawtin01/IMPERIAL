@@ -1,4 +1,5 @@
 # Runs on Kaggle's free T4 GPUs: a big open model writes Opal-1's practice conversations.
+# Kaggle's image is Python 3.13, so it takes the latest vLLM.
 # The "Opal-1 conversations on Kaggle" workflow pushes this script, waits for it, and collects synthetic.jsonl.
 import json, os, subprocess, sys, time
 
@@ -11,8 +12,7 @@ subprocess.run(["git", "clone", "-q", "--depth", "1", REPO, "/kaggle/temp/imperi
 sys.path.insert(0, "/kaggle/temp/imperial/training")
 import generate as g
 
-os.environ["VLLM_USE_V1"] = "0"  # the older engine still supports the T4
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm==0.8.5"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm"], check=True)
 
 import torch
 from transformers import AutoTokenizer
@@ -25,7 +25,7 @@ if gpus < 2 or torch.cuda.get_device_capability(0) < (7, 5):
 
 tok = AutoTokenizer.from_pretrained(TEACHER_MODEL)
 llm = LLM(TEACHER_MODEL, tensor_parallel_size=gpus, dtype="half", max_model_len=8192,
-          gpu_memory_utilization=0.92, enable_prefix_caching=True, seed=int(time.time()))
+          gpu_memory_utilization=0.92, seed=int(time.time()))
 params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=2500)
 
 out_path = "/kaggle/working/synthetic.jsonl"
