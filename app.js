@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.34.2";
-const BUILD = 101;
+const APP_VERSION = "1.35.0";
+const BUILD = 102;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -59,6 +59,13 @@ const SLIDES = {
   "translate>life": ["-30%", "100%", "out"],
   "chat>translate": ["100%", "-30%", "in"],
   "translate>chat": ["-30%", "100%", "out"],
+  // Home sits under the chats list: the list slides up over it.
+  "home>list": ["100%", "-12%", "in", "Y"],
+  "list>home": ["-12%", "100%", "out", "Y"],
+  "home>chat": ["100%", "-30%", "in"],
+  "chat>home": ["-30%", "100%", "out"],
+  "home>life": ["100%", "-30%", "in"],
+  "life>home": ["-30%", "100%", "out"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -88,16 +95,17 @@ function show(id) {
     };
     return;
   }
-  const [start, end, top] = slide;
+  const [start, end, top, axis = "X"] = slide;
   const timing = { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
   to.hidden = false;
   to.style.zIndex = top === "in" ? 2 : 1;
   from.style.zIndex = top === "in" ? 1 : 2;
   const shade = top === "in" ? [{ filter: "brightness(1)" }, { filter: "brightness(0.5)" }] : null;
-  to.animate([{ transform: `translateX(${start})`, ...(top === "out" && { filter: "brightness(0.5)" }) },
-              { transform: "translateX(0)", ...(top === "out" && { filter: "brightness(1)" }) }], timing);
-  const leaving = from.animate([{ transform: "translateX(0)", ...(shade && shade[0]) },
-                                { transform: `translateX(${end})`, ...(shade && shade[1]) }], timing);
+  const move = (v) => `translate${axis}(${v})`;
+  to.animate([{ transform: move(start), ...(top === "out" && { filter: "brightness(0.5)" }) },
+              { transform: move(0), ...(top === "out" && { filter: "brightness(1)" }) }], timing);
+  const leaving = from.animate([{ transform: move(0), ...(shade && shade[0]) },
+                                { transform: move(end), ...(shade && shade[1]) }], timing);
   leaving.onfinish = () => {
     if (!to.hidden) from.hidden = true;
     from.style.zIndex = to.style.zIndex = "";
@@ -106,11 +114,12 @@ function show(id) {
 
 // From a new chat to voice and back, the small orb grows into the voice orb instead of a plain fade.
 function orbMorph(from, to) {
-  const opening = from.id === "chat" && to.id === "voice";
-  if (!opening && !(from.id === "voice" && to.id === "chat")) return false;
+  const base = { chat: "#empty .ring", home: "#home-orb" };
+  const opening = base[from.id] && to.id === "voice";
+  if (!opening && !(from.id === "voice" && base[to.id])) return false;
   const voice = opening ? to : from;
   to.hidden = false;
-  const orb = document.querySelector("#empty .ring").getBoundingClientRect();
+  const orb = document.querySelector(base[opening ? from.id : to.id]).getBoundingClientRect();
   if (!orb.width) return false;
   // A new morph takes over from one still running, so its end can't undo this one.
   for (const a of voice.getAnimations({ subtree: true })) if (!(a instanceof CSSAnimation)) a.cancel();
@@ -349,7 +358,7 @@ async function loadModel(id) {
 // On launch, go straight into a new chat if there's nothing to pick from.
 function home() {
   if (lockOn()) showLock();
-  openList();
+  openHome();
   setTimeout(wakeOrb, 450);
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
@@ -368,7 +377,6 @@ function home() {
   const last = store.get("lastChat", null);
   const chat = last && Date.now() - last.at < 2 * 3600000 && chats.find((c) => c.id === last.id && c.messages.length);
   if (chat && !chat.locked) return openChat(chat);
-  if (chats.every((c) => c.messages.length === 0)) requestAnimationFrame(newChat);
 }
 
 function openList() {
@@ -516,7 +524,7 @@ function newChat() {
 // A chat with nothing in it isn't worth keeping.
 function leaveChat() {
   store.set("lastChat", null);
-  if (current && current.messages.length === 0) {
+  if (current && current.messages.length === 0 && !current.main) {
     chats = chats.filter((x) => x !== current);
     store.set("chats", chats);
   }
@@ -528,9 +536,15 @@ function openChat(chat) {
   current = chat;
   $("chat-title").textContent = chat.title;
   const box = $("messages");
-  box.querySelectorAll(".msg").forEach((n) => n.remove());
+  box.querySelectorAll(".msg, .day-divider").forEach((n) => n.remove());
+  let lastDay = "";
   chat.messages.forEach((m) => {
     if (m.hidden) return;
+    // Long conversations are split by day, like a message thread.
+    if (m.at && dayKey(m.at) !== lastDay) {
+      if (lastDay || chat.main) addDayDivider(m.at);
+      lastDay = dayKey(m.at);
+    }
     const div = addBubble(m.role, m.content, m.brain, m.photo, m.files);
     div.msgRef = m;
     attachBlocks(div, m);
@@ -548,6 +562,14 @@ function openChat(chat) {
   store.set("lastChat", { id: chat.id, at: Date.now() });
   show("chat");
   scrollDown(true);
+}
+
+function addDayDivider(at) {
+  const d = document.createElement("div");
+  d.className = "day-divider";
+  const g = dayGroup(at);
+  d.textContent = g === "Today" || g === "Yesterday" ? g : new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  $("messages").append(d);
 }
 
 function updateEmpty() {
@@ -647,7 +669,7 @@ async function send(text, { hidden = false } = {}) {
   $("input").value = "";
   autosize();
   clearPhoto();
-  current.messages.push({ role: "user", content: text, ...(photo && { photo: photo.thumb }), ...(hidden && { hidden: true }),
+  current.messages.push({ role: "user", content: text, at: Date.now(), ...(photo && { photo: photo.thumb }), ...(hidden && { hidden: true }),
     ...(files.length && { files: files.map((f) => f.name) }) });
   // Files stay with the chat, so Opal can keep answering questions about them later on.
   if (files.length) {
@@ -659,12 +681,14 @@ async function send(text, { hidden = false } = {}) {
       ...files.map(({ id, name, text }) => ({ id, name, length: text.length }))];
   }
   await loadChatFiles(current);
-  if (current.messages.length === 1 && !hidden) {
+  if (current.messages.length === 1 && !hidden && !current.main) {
     current.title = text.slice(0, 40);
     $("chat-title").textContent = current.title;
   }
   document.querySelectorAll("#messages .next-chips").forEach((n) => n.remove());
   if (!hidden) {
+    const prev = current.messages.filter((m) => !m.hidden).at(-2);
+    if (current.main && (!prev?.at || dayKey(prev.at) !== dayKey(Date.now()))) addDayDivider(Date.now());
     const mine = addBubble("user", text, "", photo?.thumb, files.map((f) => f.name));
     mine.classList.add("fresh");
     mine.msgRef = current.messages.at(-1);
@@ -723,6 +747,14 @@ async function send(text, { hidden = false } = {}) {
       ({ role, content: (had && i < arr.length - 1 ? "[I shared a photo here] " : "") +
         (i === arr.length - 1 && !deep && (!server || /qwen/i.test(server.model)) ? content + " /no_think" : content) })),
   ];
+  // In the main conversation, older parts that match what's being asked come back as context.
+  if (current.main) {
+    const earlier = recallEarlier(current, text, server ? (current.summary ? 10 : 16) : PHONE_WINDOW);
+    if (earlier.length) {
+      messages[0].content += `\n\nEarlier in your conversation with the user:\n${earlier.map((h) => `- ${new Date(h.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${h.role === "user" ? "they said" : "you said"}: ${h.text}`).join("\n")}`;
+      trailStep(`Remembering what we said ${dayGroup(earlier[0].at) === "Yesterday" ? "yesterday" : `on ${new Date(earlier[0].at).toLocaleDateString([], { day: "numeric", month: "short" })}`}`).classList.remove("live");
+    }
+  }
   // Only the newest photo is sent in full; earlier ones are just mentioned, to keep requests small.
   const asked = messages.at(-1);
   if (photo) {
@@ -1048,7 +1080,7 @@ async function send(text, { hidden = false } = {}) {
   ring.classList.remove("pulse");
   if (answeredBy) bubble.querySelector(".brain").textContent = answeredBy + usageNote();
   offerToRemember(bubble, suggestions);
-  const saved = { role: "assistant", content: answer.trim(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }), ...(next.length && { next }), ...(extras.length && { extras }) };
+  const saved = { role: "assistant", content: answer.trim(), at: Date.now(), brain: answeredBy, ...(events.length && { events }), ...(images.length && { images }), ...(next.length && { next }), ...(extras.length && { extras }) };
   bubble.msgRef = saved;
   showImages(bubble, images);
   current.messages.push(saved);
@@ -2371,7 +2403,13 @@ function cameraListen() {
 let voiceOn = false;
 let quietTurns = 0;
 
+let voiceFrom = "chat";
+function voiceHome() {
+  voiceFrom = document.body.dataset.screen === "home" ? "home" : "chat";
+  if (document.body.dataset.screen !== "chat" || !current) current = mainChat();
+}
 function openVoice(firstWords = "") {
+  if (document.body.dataset.screen !== "voice") voiceHome();
   if (liveOn()) return openLiveVoice(firstWords);
   noteActivity("voice");
   if (!Recognition) return alert("Voice needs speech recognition, which this browser doesn't offer.");
@@ -2398,7 +2436,8 @@ function closeVoice() {
   liveStop();
   clearTimeout(hush);
   // Leave first, so a stuck microphone or answer can never keep the user here.
-  show("chat");
+  if (voiceFrom === "home") openHome();
+  else openChat(current);
   try { recognizer?.abort(); } catch {}
   recognizer = null;
   quiet();
@@ -3414,6 +3453,7 @@ function weekId() {
 
 function renderBanners() {
   renderGreeting();
+  if (document.body.dataset.screen === "home") renderHome();
   // When something is waiting for the user, the orb on the list breathes until they look.
   const soon = Date.now() + 3600000;
   const waiting = (serverBrain() && callbackDue()) || watches.some((w) => w.unseen) || missions.some((m) => m.done && !m.seen) ||
@@ -4946,9 +4986,68 @@ function ripple(level) {
                { duration: 1100, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" }).onfinish = () => ring.remove();
 }
 
+// ---------- Home ----------
+// The app opens on Opal herself, with the day orbiting her. The chats list slides up over it.
+function mainChat() {
+  let chat = chats.find((c) => c.main);
+  if (!chat) {
+    chat = { id: "opal-main", title: "Opal", main: true, pinned: true, updated: Date.now(), messages: [] };
+    chats.push(chat);
+    store.set("chats", chats);
+  }
+  return chat;
+}
+// The older parts of a long conversation that share words with the question, best first.
+const STOP = new Set("about after again also been before being could does doing done from have here into just like make more much only other over really should some still than that their them then there these they thing think this those very want what when where which while will with would your yours".split(" "));
+function recallEarlier(chat, text, window) {
+  const words = [...new Set(text.toLowerCase().match(/[a-z0-9']{4,}/g) ?? [])].filter((w) => !STOP.has(w));
+  if (!words.length) return [];
+  const old = chat.messages.slice(0, -window);
+  const hits = [];
+  old.forEach((m, i) => {
+    if (m.hidden || typeof m.content !== "string") return;
+    const t = m.content.toLowerCase();
+    const score = words.filter((w) => t.includes(w)).length;
+    if (score) hits.push({ score, i, m });
+  });
+  hits.sort((a, b) => b.score - a.score || b.i - a.i);
+  return hits.slice(0, 3).map(({ m }) => {
+    const t = m.content, at = Math.max(0, t.toLowerCase().indexOf(words.find((w) => t.toLowerCase().includes(w))) - 120);
+    return { at: m.at ?? chat.updated, role: m.role, text: `…${t.slice(at, at + 320).replace(/\s+/g, " ")}…` };
+  });
+}
+function openMain() {
+  openChat(mainChat());
+}
+function openHome() {
+  renderGreeting();
+  renderHome();
+  show("home");
+}
+setInterval(() => { if (document.body.dataset.screen === "home" && !document.hidden) renderHome(); }, 30000);
+function renderHome() {
+  const now = new Date();
+  $("home-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  $("home-hello").textContent = $("greet-hello").textContent || `Hello${addressee()}.`;
+  const sat = (id, value) => ($(id).querySelector("span").textContent = value);
+  const next = nextUp()[0];
+  sat("sat-next", next ? `${next.title.slice(0, 26)} · ${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Nothing yet");
+  const weather = store.get("greetWeather", null)?.text;
+  sat("sat-weather", weather ? weather.replace(/ in .*$/, "").replace(/ and /, ", ") : "—");
+  sat("sat-habits", habits.length ? `${habits.filter(doneToday).length} of ${habits.length}` : "None yet");
+  const budget = store.get("budget", 0), spent = total(monthSpends());
+  $("sat-money").querySelector("small").textContent = budget ? "Budget" : "Spent";
+  sat("sat-money", budget ? `${money(Math.max(0, budget - spent))} left` : money(spent));
+  const top = topThing();
+  $("home-waiting").hidden = !top.waiting;
+  $("home-waiting").querySelector(".t").textContent = top.text;
+  $("home-waiting").onclick = top.open;
+  $("home-orb").classList.toggle("calling", top.waiting && waitingSig() !== store.get("hushedSig", null));
+}
+
 // ---------- Touching the orb ----------
 // Tap for a glance, double tap for what matters most, hold for the command wheel, flick to hush her.
-function orbGestures(el, ring) {
+function orbGestures(el, ring, tap = glance) {
   let start = null, holdTimer = 0, tapTimer = 0, lastTap = 0, wheel = null;
   el.style.touchAction = "none";
   el.classList.add("orb-touch");
@@ -4976,7 +5075,7 @@ function orbGestures(el, ring) {
     if (dist > 12) return;
     if (performance.now() - lastTap < 300) { clearTimeout(tapTimer); lastTap = 0; return whatsUp(ring); }
     lastTap = performance.now();
-    tapTimer = setTimeout(() => glance(ring), 280);
+    tapTimer = setTimeout(() => tap(ring), 280);
   };
   el.addEventListener("pointerup", (e) => end(e, false));
   el.addEventListener("pointercancel", (e) => end(e, true));
@@ -5080,6 +5179,11 @@ function glance(ring) {
 // Double tap: she says the single most important thing right now.
 function whatsUp(ring) {
   ring.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.8)" }, { filter: "brightness(1)" }], { duration: 500 });
+  sayUp(null, topThing().text, true);
+}
+
+// The single most important thing right now, and where to go for it. waiting marks things that need the user.
+function topThing() {
   const now = Date.now();
   const when = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const late = promises.find((p) => !p.done && p.due && p.due < now && now - p.due < 12 * 3600000);
@@ -5091,6 +5195,13 @@ function whatsUp(ring) {
   const next = nextUp()[0];
   const left = habits.filter((h) => !doneToday(h));
   const weather = store.get("greetWeather", null)?.text;
+  const plain = (t) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "");
+  if (late) return { waiting: true, text: `${late.task} was due at ${when(late.due)}${addressee()}.`, open: () => openLife() };
+  if (soon) return { waiting: true, text: `${soon.task} in ${Math.max(1, Math.round((soon.due - now) / 60000))} minutes${addressee()}.`, open: () => openLife() };
+  if (due) return { waiting: true, text: `I'm still waiting to hear how ${firstLower(due.task)} went.`, open: () => startCallback(due) };
+  if (watch) return { waiting: true, text: `News on ${watch.what}: ${plain(watch.last).slice(0, 120)}`, open: () => openWatch(watch) };
+  if (mission) return { waiting: true, text: `Your mission is done: ${mission.goal.slice(0, 80)}.`, open: () => openMission(mission) };
+  if (prep) return { waiting: true, text: `I've prepared some notes for ${firstLower(prep.title)}.`, open: () => openPrepared(prep) };
   const text =
     late ? `${late.task} was due at ${when(late.due)}${addressee()}.` :
     soon ? `${soon.task} in ${Math.max(1, Math.round((soon.due - now) / 60000))} minutes${addressee()}.` :
@@ -5101,7 +5212,7 @@ function whatsUp(ring) {
     next ? `Next up, ${firstLower(next.title)} at ${when(next.at)}.` :
     left.length ? `${left.length === 1 ? "One habit" : `${left.length} habits`} still to do today: ${left.map((h) => h.name).join(", ")}.` :
     weather ? `All quiet${addressee()}. It's ${weather}.` : `All quiet${addressee()}. Nothing needs you right now.`;
-  sayUp(null, text, true);
+  return { waiting: false, text };
 }
 
 // Flick: the orb is thrown aside and springs back, she stops talking, and what's waiting stops calling.
@@ -6367,7 +6478,7 @@ $("copy-shortcut").onclick = (e) => { navigator.clipboard?.writeText(shortcutReq
 $("copy-key").onclick = (e) => { navigator.clipboard?.writeText(store.get("serverKey", "")); e.target.textContent = "Copied"; };
 setInterval(processQueue, 5 * 60000);
 $("close-sheet").onclick = openList;
-$("back-btn").onclick = () => { quiet(); leaveChat(); };
+$("back-btn").onclick = () => { quiet(); if (current?.main) { store.set("lastChat", null); openHome(); } else leaveChat(); };
 $("delete-chat").onclick = () => {
   if (current.messages.length === 0) return leaveChat();
   if (busy) { controller?.abort(); engine?.interruptGenerate(); }
@@ -6650,6 +6761,27 @@ $("speak-up").addEventListener("touchmove", (e) => { if ($("speak-up").y0 - e.to
 // A keyboard press on the orb still talks; fingers get the gestures below.
 $("greet-orb").onclick = (e) => { if (e.detail === 0) openVoice(); };
 orbGestures($("greet-orb"), $("greet-orb").querySelector(".ring"));
+orbGestures($("home-orb"), $("home-orb"), () => openVoice());
+$("home-ask").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("home-input").value.trim();
+  $("home-input").value = "";
+  $("home-input").blur();
+  openMain();
+  if (text) send(text);
+};
+$("home-mic").onclick = () => openVoice();
+$("home-chats").onclick = openList;
+$("home-btn").onclick = openHome;
+$("home-settings").onclick = openSheet;
+$("home-life").onclick = () => openLife();
+$("sat-next").onclick = openMain;
+$("sat-weather").onclick = () => { openMain(); send("What's the weather today?"); };
+$("sat-habits").onclick = () => openLife("habits");
+$("sat-money").onclick = () => openLife("money");
+// Swipe up anywhere on home for the chats.
+$("home").addEventListener("touchstart", (e) => ($("home").y0 = e.touches[0].clientY), { passive: true });
+$("home").addEventListener("touchend", (e) => { if ($("home").y0 - e.changedTouches[0].clientY > 70 && !e.target.closest("form")) openList(); }, { passive: true });
 orbGestures(document.querySelector("#empty .ring"), document.querySelector("#empty .ring"));
 $("mp-open").onclick = () => openLife("listen");
 $("mp-stop").onclick = stopListen;
