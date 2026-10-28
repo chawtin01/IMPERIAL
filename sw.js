@@ -1,5 +1,5 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v111";
+const CACHE = "imperial-v112";
 // Where the page keeps the notification service's address, so a push can fetch its words.
 const PUSH = "imperial-push";
 const SHELL = ["./", "index.html", "style.css", "app.js", "persona.js", "tools.js", "files.js", "manifest.webmanifest",

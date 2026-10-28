@@ -15,6 +15,8 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[habit: add | habit, in a few words]] when the user wants to build a daily habit, [[habit: done | habit]] when they say they've done one today, and [[habit: show]] for their streaks.
 [[spend: amount | where | category | YYYY-MM-DD]] to log money the user spent, from what they tell you or a receipt photo (use the receipt's total and date). Categories: groceries, eating out, transport, shopping, bills, fun, health, other. [[spending: this month]] (or last month) for a summary against their budget.
 [[watch: what to watch for]] when the user wants to hear when something happens or changes: a price dropping below an amount, tickets going on sale, news on a subject. Opal checks for them a few times a day.
+[[person: name | something to remember about them]] when the user tells you about someone in their life: who they are to them, their birthday (write it as "birthday 14 March"), what they're into, what's going on with them. One fact per call. You also see what you know about people when they come up.
+[[rehearse: who you'll play | the situation]] when the user wants to practise a conversation: a job interview, asking for a raise, a hard talk, a pitch or a speech. For example [[rehearse: Google interviewer | final-round product manager interview]]. You then play that person until they end it, and give them honest notes.
 [[save: https://link]] to put an article in the user's Listen later queue, which Opal reads to them as a spoken briefing.
 [[translator: language]] when the user wants help talking with someone in another language. It opens the live translator.
 [[nearby: what]] for places near the user right now, such as a pharmacy, cafe, petrol station or a shop's name. It needs their location, which is given below when they've allowed it.
@@ -22,7 +24,7 @@ You DO have live web access through the search tool. Never say you can't access 
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|home|mission|music|ha|email|agenda|countdown)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
