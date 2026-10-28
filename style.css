@@ -922,3 +922,15 @@ body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak
 .rehearsal-bar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .rehearsal-bar button { color: var(--opal-bright); font-weight: 600; font-size: 13px; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .rehearsal-bar .dot { animation: none; } }
+
+/* Before you go */
+.prep-sheet { position: fixed; inset: 0; z-index: 58; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center;
+  padding: 12px 12px calc(env(safe-area-inset-bottom) + 12px); }
+.prep-card { width: 100%; max-width: 440px; max-height: 80vh; overflow: auto; box-sizing: border-box; padding: 18px 18px 14px; border-radius: 22px; background: var(--raised); border: 1px solid var(--line); }
+.prep-card h2 { margin: 4px 0 2px; font-size: 22px; }
+.prep-when { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.prep-card dl { margin: 0; display: grid; grid-template-columns: 76px 1fr; gap: 10px 12px; font-size: 14px; line-height: 1.4; }
+.prep-card dt { color: var(--muted); font-size: 13px; }
+.prep-card dd { margin: 0; overflow-wrap: anywhere; }
+.prep-card dd.link { color: var(--opal-bright); cursor: pointer; }
+.prep-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
