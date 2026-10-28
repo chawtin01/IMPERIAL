@@ -19,6 +19,7 @@ PER_CALL = 3
 
 PROVIDERS = [
     ("github", "https://models.github.ai/inference/chat/completions", "GITHUB_TOKEN", ["openai/gpt-4.1", "openai/gpt-4.1-mini"]),
+    ("github-azure", "https://models.inference.ai.azure.com/chat/completions", "GITHUB_TOKEN", ["gpt-4.1", "gpt-4o"]),
     ("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]),
 ]
 
@@ -70,7 +71,7 @@ def ask(prompt):
         for model in models:
             body = {"model": model, "temperature": 1.0, "max_tokens": 4000, "response_format": {"type": "json_object"},
                     "messages": [{"role": "user", "content": prompt}]}
-            req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "imperial-opal-data/1.0"})
             try:
                 with urllib.request.urlopen(req, timeout=180) as r:
                     raw = r.read()
