@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.37.0";
-const BUILD = 104;
+const APP_VERSION = "1.38.0";
+const BUILD = 105;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -4517,11 +4517,64 @@ function habitRows(removable = false) {
 
 // ---------- The Life screen ----------
 let lifeTab = store.get("lifeTab", "lists");
+let lifeFrom = "list";
 function openLife(tab = lifeTab) {
+  if (["home", "list"].includes(document.body.dataset.screen)) lifeFrom = document.body.dataset.screen;
   lifeTab = tab;
   store.set("lifeTab", tab);
   renderLife();
   show("life");
+}
+
+// Life at a glance: tiles with tiny charts, then the journal. Each tile opens its full page.
+function renderOverview(body) {
+  const tiles = document.createElement("div");
+  tiles.className = "dash-tiles";
+  const tile = (label, value, note, tab, chart) => {
+    const t = document.createElement("button");
+    t.className = "dash-tile";
+    t.innerHTML = `<span class="hud-label"></span><strong></strong>${chart ?? ""}<small class="muted"></small>`;
+    t.querySelector(".hud-label").textContent = label;
+    t.querySelector("strong").textContent = value;
+    t.querySelector("small").textContent = note;
+    t.onclick = () => openLife(tab);
+    tiles.append(t);
+  };
+  // Habits: how many were done on each of the last seven days.
+  const week = [6, 5, 4, 3, 2, 1, 0].map((n) => habits.filter((h) => h.days.includes(dayKey(daysAgo(n)))).length);
+  const most = Math.max(1, habits.length);
+  tile("Habits this week", habits.length ? `${week.reduce((a, b) => a + b, 0)} / ${habits.length * 7}` : "None yet", habits.length ? `${habits.filter(doneToday).length} of ${habits.length} today` : "Add one on the Habits page", "habits",
+    `<div class="dash-bars">${week.map((n, i) => `<span class="${i === 6 ? "today" : ""}" style="height:${Math.max(6, (n / most) * 100)}%"></span>`).join("")}</div>`);
+  // Spending: the month so far, added up day by day.
+  const month = monthSpends(), budget = store.get("budget", 0), today = new Date().getDate();
+  let run = 0;
+  const cumulative = Array.from({ length: today }, (_, i) => (run += total(month.filter((x) => +x.day.slice(8, 10) === i + 1))));
+  const top = Math.max(budget, run, 1);
+  const pts = cumulative.map((v, i) => `${today > 1 ? (i / (today - 1)) * 100 : 100},${32 - (v / top) * 30}`).join(" ");
+  tile(`Spent in ${new Date().toLocaleDateString([], { month: "long" })}`, money(run), budget ? `${money(Math.max(0, budget - run))} of ${money(budget)} left` : "No budget set", "money",
+    `<svg class="dash-spark" viewBox="0 0 100 34" preserveAspectRatio="none"><polygon points="0,34 ${pts} 100,34" class="area"/><polyline points="${pts}" class="line"/>${budget ? `<line x1="0" x2="100" y1="${32 - (budget / top) * 30}" y2="${32 - (budget / top) * 30}" class="limit"/>` : ""}</svg>`);
+  const fresh = watches.filter((w) => w.unseen);
+  tile("Watching", String(watches.length), fresh.length ? `${fresh.length} new: ${fresh[0].what}` : "Nothing new", "watch");
+  const best = habits.map((h) => ({ h, n: streak(h) })).sort((a, b) => b.n - a.n)[0];
+  tile("Best streak", best?.n ? `${best.n} day${best.n === 1 ? "" : "s"}` : "—", best?.n ? best.h.name : "Tick a habit to start one", "habits");
+  const open = Object.values(lists).reduce((n, l) => n + l.items.filter((i) => !i.done).length, 0);
+  tile("Lists", `${open} to do`, `${Object.keys(lists).length} list${Object.keys(lists).length === 1 ? "" : "s"}`, "lists");
+  const unheard = listenQueue.filter((l) => !l.done).length;
+  tile("Listen later", String(unheard), unheard ? "Ready to play" : "Nothing saved", "listen");
+  body.append(tiles);
+  const write = (label, text) => {
+    const c = document.createElement("button");
+    c.className = "life-card dash-journal";
+    c.innerHTML = `<span class="hud-label"></span><p></p>`;
+    c.querySelector(".hud-label").textContent = label;
+    c.querySelector("p").textContent = text;
+    c.onclick = () => openLife("journal");
+    body.append(c);
+  };
+  const last = journal.at(-1);
+  if (last) write(`Journal · ${dayGroup(new Date(`${last.day}T12:00`).getTime()) === "Yesterday" ? "yesterday" : new Date(`${last.day}T12:00`).toLocaleDateString([], { day: "numeric", month: "short" })}`, last.text);
+  const back = onThisDay();
+  if (back) write(back.label, back.text);
 }
 
 function renderLife() {
@@ -4546,6 +4599,7 @@ function renderLife() {
     return f;
   };
 
+  if (lifeTab === "overview") return renderOverview(body);
   if (lifeTab === "lists") {
     const all = Object.entries(lists);
     if (!all.length) card("", "No lists yet. Tell Opal \"add milk to the shopping list\", or start one below.");
@@ -6849,7 +6903,7 @@ $("messages").addEventListener("change", (e) => {
 $("home-chats").onclick = openList;
 $("home-btn").onclick = openHome;
 $("home-settings").onclick = openSheet;
-$("home-life").onclick = () => openLife();
+$("home-life").onclick = () => openLife("overview");
 $("sat-next").onclick = openMain;
 $("sat-weather").onclick = () => { openMain(); send("What's the weather today?"); };
 $("sat-habits").onclick = () => openLife("habits");
@@ -6863,8 +6917,8 @@ $("mp-stop").onclick = stopListen;
 $("mp-skip").onclick = () => { if (!listening) return; listening.item.done = true; saveListen(); quiet(); playListen(); };
 
 // Life, the translator and notifications.
-$("life-btn").onclick = () => openLife();
-$("life-back").onclick = openList;
+$("life-btn").onclick = () => openLife("overview");
+$("life-back").onclick = () => (lifeFrom === "home" ? openHome() : openList());
 edgeSwipe($("life"), true, 1, () => $("life-back").click());
 document.querySelectorAll("#life-tabs button").forEach((b) => (b.onclick = () => openLife(b.dataset.tab)));
 $("life-translate").onclick = () => openTranslator();
