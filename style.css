@@ -900,3 +900,17 @@ summary .linked:empty { display: none; }
 body:is([data-screen="chat"], [data-screen="list"], [data-screen="life"]) .speak-up { top: calc(env(safe-area-inset-top) + 58px); }
 /* Fact-check and second opinion only on the latest answer. */
 #messages .msg.opal:has(~ .msg) .actions { display: none; }
+
+/* Home: a line from Opal and the rest of today */
+.home-line { margin: -6px 0 0; max-width: 340px; text-align: center; font-size: 15px; line-height: 1.45; color: color-mix(in srgb, var(--fg) 80%, var(--muted)); text-wrap: balance; }
+.home-line:empty { display: none; }
+.home-today { width: 100%; max-width: 420px; }
+.home-today .hud-label { font-size: 12px; margin: 0 0 4px 2px; }
+.home-today ol { list-style: none; margin: 0; padding: 0; display: grid; }
+.home-today li { display: grid; grid-template-columns: 64px 12px 1fr; gap: 10px; align-items: center; padding: 6px 0; font-size: 14px; }
+.home-today time { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.home-today i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--opal-bright); justify-self: center; }
+.home-today li.now { color: var(--fg); } .home-today li.now i { background: var(--opal-bright); }
+.home-today span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-height: 760px) { .home-today li:nth-child(n+3) { display: none; } }
+@media (max-height: 680px) { .home-today { display: none; } }

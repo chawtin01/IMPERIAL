@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=110">
+  <link rel="stylesheet" href="style.css?v=111">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -84,6 +84,7 @@
       <button id="home-life" class="icon" aria-label="Lists, habits, money and more"><svg><use href="#i-grid"/></svg></button>
     </header>
     <h1 id="home-hello" class="home-hello"></h1>
+    <p id="home-line" class="home-line"></p>
     <div class="orbit">
       <button id="home-orb" class="ring xl" aria-label="Talk to Opal. Hold for more."></button>
       <button id="sat-next" class="sat top"><small>Next</small><span></span></button>
@@ -92,6 +93,7 @@
       <button id="sat-money" class="sat bottom"><small>Budget</small><span></span></button>
     </div>
     <button id="home-waiting" class="home-waiting" hidden><span class="dot"></span><span class="t"></span></button>
+    <div id="home-today" class="home-today" hidden><p class="hud-label">Rest of today</p><ol></ol></div>
     <form id="home-ask" class="home-ask">
       <input id="home-input" type="text" placeholder="Message Opal" autocomplete="off" enterkeyhint="send" aria-label="Message Opal">
       <button id="home-mic" type="button" class="round" aria-label="Talk to Opal"><svg><use href="#i-voice"/></svg></button>
@@ -679,6 +681,6 @@
   </div>
 
   <div id="radial" class="radial" hidden><div class="radial-core"></div></div>
-  <script type="module" src="app.js?v=110"></script>
+  <script type="module" src="app.js?v=111"></script>
 </body>
 </html>

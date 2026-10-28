@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.41.0";
-const BUILD = 110;
+const APP_VERSION = "1.42.0";
+const BUILD = 111;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -5164,6 +5164,59 @@ function renderHome() {
   $("home-waiting").querySelector(".t").textContent = top.text;
   $("home-waiting").onclick = top.open;
   $("home-orb").classList.toggle("calling", top.waiting && waitingSig() !== store.get("hushedSig", null));
+  renderToday();
+  renderHomeLine();
+}
+
+// The rest of today on home: what's left with a time, then habits still to do, with a dot for now.
+function restOfToday() {
+  const end = startOfDay(Date.now()) + 86400000;
+  const timed = nextUp().filter((e) => e.at < end).map((e) => ({ when: new Date(e.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), title: e.title }));
+  const habitsLeft = habits.filter((h) => !doneToday(h)).map((h) => ({ when: "Today", title: h.name }));
+  return [...timed, ...habitsLeft];
+}
+function renderToday() {
+  const items = restOfToday(), box = $("home-today"), list = box.querySelector("ol");
+  const rows = [{ when: "Now", title: items.length ? "Free" : "Nothing else today", now: true }, ...items].slice(0, 4);
+  list.replaceChildren(...rows.map((r) => {
+    const li = document.createElement("li");
+    if (r.now) li.className = "now";
+    li.append(Object.assign(document.createElement("time"), { textContent: r.when }), document.createElement("i"), Object.assign(document.createElement("span"), { textContent: r.title }));
+    return li;
+  }));
+  box.hidden = false;
+}
+
+// One line from Opal under the greeting: a plain summary straight away, then her own words when the server brain
+// is about, kept for an hour unless the day changes underneath it.
+function plainHomeLine() {
+  const items = restOfToday(), timed = items.filter((i) => i.when !== "Today");
+  const h = new Date().getHours(), part = h < 12 ? "morning" : h < 18 ? "afternoon" : "evening";
+  const weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
+  const first = timed[0] ? `${timed[0].title} at ${timed[0].when}${timed.length > 1 ? `, then ${timed.length - 1} more` : ", then nothing else in the diary"}.` : `Nothing in the diary for the rest of the ${part}.`;
+  return [first, weather && `${weather[0].toUpperCase()}${weather.slice(1)}.`].filter(Boolean).join(" ");
+}
+let homeLineAsking = false;
+async function renderHomeLine() {
+  const el = $("home-line");
+  const items = restOfToday(), weather = store.get("greetWeather", null)?.text ?? "";
+  const sig = JSON.stringify([new Date().toDateString(), items.map((i) => i.title + i.when), weather]);
+  const saved = store.get("homeLine", null);
+  const fresh = saved && saved.sig === sig && Date.now() - saved.at < 3600000;
+  el.textContent = fresh ? saved.text : saved?.sig === sig ? saved.text : plainHomeLine();
+  if (fresh || homeLineAsking || !serverBrain() || document.hidden) return;
+  homeLineAsking = true;
+  try {
+    const now = new Date().toLocaleString("en-GB", { weekday: "long", hour: "numeric", minute: "2-digit" });
+    const text = (await askQuietly([
+      { role: "system", content: `You are Opal, the user's assistant, in the manner of J.A.R.V.I.S. Write ONE short sentence (two at most, under 22 words in all) for the top of their home screen, summing up the rest of their day. Calm, warm, a touch of dry wit is fine. No greeting, no name, no emoji, no markdown.` },
+      { role: "user", content: `It's ${now}. Rest of today: ${items.map((i) => `${i.when} ${i.title}`).join("; ") || "nothing"}. Weather: ${weather || "unknown"}.` },
+    ], { helper: true })).trim().replace(/^["']|["']$/g, "");
+    if (text.length >= 20 && text.length < 200) {
+      store.set("homeLine", { sig, at: Date.now(), text });
+      if (document.body.dataset.screen === "home") el.textContent = text;
+    }
+  } catch {} finally { homeLineAsking = false; }
 }
 
 // ---------- Ambient mode ----------
@@ -5507,7 +5560,7 @@ async function startUp() {
     s.animate([{ translate: `${dx}px ${dy}px`, scale: 0.3, opacity: 0 }, { translate: "0 0", scale: 1, opacity: 1 }],
       { duration: 650, delay: 120 + i * 60, easing: "cubic-bezier(.2,1.3,.4,1)", fill: "backwards" });
   });
-  for (const id of ["home-date", "home-waiting", "home-ask", "home-chats"])
+  for (const id of ["home-date", "home-line", "home-waiting", "home-today", "home-ask", "home-chats"])
     $(id)?.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 500, delay: 300, easing: "ease-out", fill: "backwards" });
 }
 
