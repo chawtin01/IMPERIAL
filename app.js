@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.34.0";
-const BUILD = 99;
+const APP_VERSION = "1.34.1";
+const BUILD = 100;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -4951,6 +4951,9 @@ function ripple(level) {
 function orbGestures(el, ring) {
   let start = null, holdTimer = 0, tapTimer = 0, lastTap = 0, wheel = null;
   el.style.touchAction = "none";
+  el.classList.add("orb-touch");
+  // Without this, iPhone treats a long press as the start of selecting text or a callout.
+  el.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
   el.addEventListener("pointerdown", (e) => {
     start = { x: e.clientX, y: e.clientY, t: performance.now() };
     try { el.setPointerCapture(e.pointerId); } catch {}
@@ -5008,6 +5011,8 @@ function openWheel(ring) {
     return { b, a, run };
   });
   document.body.append(box);
+  document.body.classList.add("no-select");
+  getSelection()?.removeAllRanges();
   ring.animate([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 300, easing: "ease-out" });
   requestAnimationFrame(() => box.classList.add("open"));
   let pick = null;
@@ -5026,6 +5031,7 @@ function openWheel(ring) {
     },
     close(run) {
       box.classList.remove("open");
+      document.body.classList.remove("no-select");
       setTimeout(() => box.remove(), 220);
       if (run && pick) setTimeout(pick.run, 60);
     },
