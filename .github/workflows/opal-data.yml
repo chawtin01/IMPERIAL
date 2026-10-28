@@ -33,6 +33,15 @@ jobs:
           if git fetch -q origin opal-data; then git show origin/opal-data:training/data/synthetic.jsonl > training/data/synthetic.jsonl || true; fi
           touch training/data/synthetic.jsonl && wc -l training/data/synthetic.jsonl
 
+      - name: Check the model service
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          getent hosts models.github.ai || true
+          env | grep -i proxy || true
+          curl -sS -i -m 60 https://models.github.ai/inference/chat/completions -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" \
+            -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"Say hi"}],"max_tokens":5}' | head -c 1500 || true
+
       - name: Write more
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -41,7 +50,7 @@ jobs:
 
       - name: Save them to the opal-data branch
         run: |
-          cp training/data/synthetic.jsonl /tmp/synthetic.jsonl
+          mv training/data/synthetic.jsonl /tmp/synthetic.jsonl
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git rev-parse -q --verify origin/opal-data >/dev/null; then git checkout -q -B opal-data origin/opal-data; else git checkout -q --orphan opal-data && git rm -rq --cached . ; fi
