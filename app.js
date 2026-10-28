@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.32.1";
-const BUILD = 97;
+const APP_VERSION = "1.33.0";
+const BUILD = 98;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -350,6 +350,7 @@ async function loadModel(id) {
 function home() {
   if (lockOn()) showLock();
   openList();
+  setTimeout(wakeOrb, 450);
   processQueue();
   setTimeout(() => { writeJournal(); checkWatches(); syncSchedule(); }, 6000);
   setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 15000);
@@ -1128,6 +1129,7 @@ document.addEventListener("visibilitychange", () => {
   } else {
     if (lockOn() && Date.now() - hiddenAt < 60000 && !lockNeeded) $("lock").hidden = true;
     else if (lockOn()) lockNeeded = true;
+    if (Date.now() - hiddenAt > 120000) setTimeout(wakeOrb, 150);
     processQueue();
     setTimeout(() => { checkWatches(); writeJournal(); syncSoon(); }, 3000);
     setTimeout(() => { speakUp(); takeLiberty(); jarvisTick(); }, 8000);
@@ -2605,6 +2607,8 @@ const MOOD_LOOK = [
   [/excited|thrilled|eager|energ|impressed|elated/, "bright"],
   [/worried|concerned|sad|sorry|sympath|anxious|uneasy|deflated|disappointed|tired|wistful|hurt/, "soft"],
   [/curious|intrigued|interested|puzzled|thoughtful|focused/, "curious"],
+  [/frustrat|annoyed|irritat|determined|fired up|fierce|defiant|indignant/, "fiery"],
+  [/calm|peaceful|relaxed|serene|sleepy|cosy|cozy|mellow|at ease/, "calm"],
 ];
 const seenBefore = store.get("lastSeen", 0);  // when the user last wrote, before this visit
 
@@ -2628,11 +2632,16 @@ function setFeeling(emotion, why) {
 function showFeeling() {
   const f = currentFeeling();
   const look = f && !f.gone ? MOOD_LOOK.find(([re]) => re.test(f.emotion))?.[1] ?? "" : "";
+  const was = document.documentElement.dataset.mood;
   document.documentElement.dataset.mood = look;
+  // A change of mood shows as a brief flare, so it's noticed rather than just drifting.
+  if (was !== undefined && was !== look) for (const ring of visibleOrbs())
+    ring.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.9) saturate(1.3)" }, { filter: "brightness(1)" }], { duration: 1100, easing: "ease-in-out" });
 }
 
 // What Opal looks like, so she can talk about herself (and draw herself) truthfully.
-const MOOD_GLOW = { warm: "a warmer, pinker glow", bright: "a brighter glow that swirls faster", soft: "a dimmer, bluer glow that turns slowly", curious: "a slightly cooler glow that turns a little faster" };
+const MOOD_GLOW = { warm: "a warmer, pinker glow", bright: "a brighter glow that swirls faster", soft: "a dimmer, bluer glow that turns slowly", curious: "a slightly cooler glow that turns a little faster",
+  fiery: "a hotter, redder glow that spins fast", calm: "a cool, sea-blue glow that drifts slowly" };
 function selfContext() {
   const theme = themeNow();
   const colour = { opal: "violet purple (#9d4edd), your signature colour", sapphire: "sapphire blue", ice: "icy cyan", emerald: "emerald green", gold: "gold", ruby: "ruby red" }[theme] ?? "violet purple";
@@ -3405,6 +3414,11 @@ function weekId() {
 
 function renderBanners() {
   renderGreeting();
+  // When something is waiting for the user, the orb on the list breathes until they look.
+  const soon = Date.now() + 3600000;
+  const waiting = (serverBrain() && callbackDue()) || watches.some((w) => w.unseen) || missions.some((m) => m.done && !m.seen) ||
+    prepared.some((p) => !p.seen && Date.now() - p.at < 2 * 86400000) || promises.some((p) => !p.done && p.due && p.due < soon);
+  $("greet-orb").classList.toggle("calling", !!waiting);
   const box = $("banners");
   box.replaceChildren();
   const banner = (html, label, run) => {
@@ -4913,9 +4927,67 @@ function voiceLoop() {
   if (!voiceOn) return screen.style.setProperty("--level", 0);
   // Not every voice reports its words as it speaks, so keep a gentle beat going while she talks.
   if (screen.dataset.state === "speaking" && performance.now() - voiceBeatAt > 380) voicePulse(0.3 + Math.random() * 0.45);
+  if (voiceLevel > 0.45 && performance.now() - rippleAt > 280) ripple(voiceLevel);
   voiceLevel *= 0.9;
   screen.style.setProperty("--level", voiceLevel.toFixed(3));
   requestAnimationFrame(voiceLoop);
+}
+
+// Each loud moment sends a ring of sound out from the orb, like a ripple on water.
+let rippleAt = 0;
+function ripple(level) {
+  rippleAt = performance.now();
+  if (reduceMotion) return;
+  const ring = document.createElement("i");
+  ring.className = "ripple";
+  $("voice").querySelector(".hud").append(ring);
+  ring.animate([{ transform: "scale(1)", opacity: Math.min(0.7, level) }, { transform: `scale(${1.5 + level * 0.5})`, opacity: 0 }],
+               { duration: 1100, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" }).onfinish = () => ring.remove();
+}
+
+// ---------- The orb's presence ----------
+function visibleOrbs() {
+  return [...document.querySelectorAll(".ring:not(.tiny)")].filter((r) => r.getClientRects().length && !r.closest("[hidden]"));
+}
+
+// She looks at you: a glint on the orb drifts towards wherever you touch, and wanders slowly when you leave her be.
+const gaze = { x: 0, y: 0, at: -1e9 };
+for (const ring of document.querySelectorAll(".ring:not(.tiny)")) ring.append(Object.assign(document.createElement("i"), { className: "glint" }));
+const lookAt = (x, y) => Object.assign(gaze, { x, y, at: performance.now() });
+addEventListener("pointerdown", (e) => lookAt(e.clientX, e.clientY), { passive: true });
+addEventListener("pointermove", (e) => lookAt(e.clientX, e.clientY), { passive: true });
+addEventListener("touchmove", (e) => lookAt(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+function gazeLoop(now) {
+  const idle = now - gaze.at > 3500;
+  for (const ring of visibleOrbs()) {
+    let tx, ty;
+    if (idle) {
+      tx = Math.sin(now / 2300) * 0.45 + Math.sin(now / 5200) * 0.2;
+      ty = Math.cos(now / 3100) * 0.35;
+    } else {
+      const r = ring.getBoundingClientRect();
+      const dx = gaze.x - r.left - r.width / 2, dy = gaze.y - r.top - r.height / 2, d = Math.hypot(dx, dy) || 1;
+      const m = Math.min(1, d / 140);
+      tx = (dx / d) * m;
+      ty = (dy / d) * m;
+    }
+    const g = (ring.gaze ??= { x: 0, y: -0.5 });
+    g.x += (tx - g.x) * (idle ? 0.03 : 0.12);
+    g.y += (ty - g.y) * (idle ? 0.03 : 0.12);
+    ring.style.setProperty("--gx", g.x.toFixed(3));
+    ring.style.setProperty("--gy", g.y.toFixed(3));
+  }
+  requestAnimationFrame(gazeLoop);
+}
+if (!reduceMotion) requestAnimationFrame(gazeLoop);
+
+// Waking up: on launch, and coming back after a while, the orb lights from a dim ember to full glow.
+function wakeOrb() {
+  if (reduceMotion) return;
+  for (const ring of visibleOrbs())
+    ring.animate([{ filter: "brightness(0.2) saturate(0.4)", transform: "scale(0.88)" },
+                  { filter: "brightness(1.5) saturate(1.2)", transform: "scale(1.04)", offset: 0.6 },
+                  { filter: "brightness(1)", transform: "scale(1)" }], { duration: 1400, easing: "ease-out" });
 }
 
 // While Listen later plays, a small bar follows you round the app.
