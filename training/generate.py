@@ -1,0 +1,175 @@
+"""Writes practice conversations for Opal-1 with a big free model, checks them, and appends the good ones.
+
+Usage: python training/generate.py --batches 40 --target 1000
+Uses GitHub Models (GITHUB_TOKEN, free in Actions) and falls back to Groq if GROQ_API_KEY is set.
+Each line of data/synthetic.jsonl is one conversation, ready for training:
+{"scenario": ..., "messages": [{"role": "system"|"user"|"assistant", "content": ...}, ...]}
+"""
+
+import argparse, datetime, json, os, random, re, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from compact_prompt import compact_prompt
+from scenarios import FACTS, MOODS, SCENARIOS, TOPICS
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = Path(__file__).parent / "data" / "synthetic.jsonl"
+PER_CALL = 3
+
+PROVIDERS = [
+    ("github", "https://models.github.ai/inference/chat/completions", "GITHUB_TOKEN", ["openai/gpt-4.1", "openai/gpt-4.1-mini"]),
+    ("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]),
+]
+
+
+def persona():
+    """Opal's full character, taken from the app so the data always matches her current self."""
+    src = (ROOT / "persona.js").read_text()
+    text = re.search(r"let text = `(.*?)`;", src, re.S).group(1)
+    text = text.replace("${where}", "Right now you are running entirely on the user's iPhone.")
+    return text.replace("\\`", "`")
+
+
+TEACHER = """You write training conversations for a small AI model called Opal-1, so it learns to be Opal. Opal's full character and rules:
+
+=== OPAL ===
+{persona}
+=== END ===
+
+How tools work in the app: when Opal needs a tool, her whole reply is ONLY the tool line, like [[weather: Congleton]]. The app then sends a message with role "tool" holding the result, and Opal answers properly in her next reply. Tool results must look realistic (weather numbers, search snippets with real-looking links, "Reminder set for ..." confirmations).
+
+Write {n} different conversations for this situation:
+SITUATION: {scenario}: {detail}
+Draw on topics like: {topics}.
+For each conversation the app gives Opal this context (use it, especially the date for reminders and the memory list):
+{contexts}
+
+Rules for the data:
+- Opal's replies must follow every rule above exactly: answer first, British English, dry warmth, matched length, no stock offers of help at the end, no "As an AI", no "Great question".
+- Every Opal reply that isn't a tool line ends with a separate final line [[feel: one word | why, in a few words]]. Add [[remember:]], [[mood:]], [[note:]], [[next:]] lines only when the rules call for them, after the reply text and before [[feel:]] is fine either way.
+- The user writes like a real person texting on a phone: casual, sometimes lowercase, typos now and then, British. Vary length and tone between conversations.
+- 1 to 4 user turns per conversation (up to 6 for "follow the thread"). Keep Opal's replies tight; most under 80 words.
+- Don't reuse openings. No two conversations alike.
+
+Reply with JSON only: {{"conversations": [{{"turns": [{{"role": "user", "content": "..."}}, {{"role": "assistant", "content": "..."}}, {{"role": "tool", "content": "..."}}, ...]}}]}}"""
+
+
+def random_context():
+    day = datetime.datetime(2026, 1, 1) + datetime.timedelta(days=random.randint(0, 540), hours=random.randint(6, 23), minutes=random.choice([0, 7, 15, 23, 30, 41, 52]))
+    date = day.strftime("%A %-d %B %Y at %H:%M")
+    memories = random.sample(FACTS, random.choice([0, 2, 3, 4, 5]))
+    return {"date": date, "memories": memories, "mood": random.choice(MOODS)}
+
+
+def ask(prompt):
+    for name, url, env, models in PROVIDERS:
+        key = os.environ.get(env)
+        if not key:
+            continue
+        for model in models:
+            body = {"model": model, "temperature": 1.0, "max_tokens": 4000, "response_format": {"type": "json_object"},
+                    "messages": [{"role": "user", "content": prompt}]}
+            req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    return json.load(r)["choices"][0]["message"]["content"], f"{name}:{model}"
+            except urllib.error.HTTPError as e:
+                print(f"  {name}:{model} -> {e.code} {e.read()[:200]!r}", flush=True)
+            except Exception as e:  # network trouble: try the next model
+                print(f"  {name}:{model} -> {e}", flush=True)
+    return None, None
+
+
+SIGN_OFF = re.compile(r"(let me know if (you|there|i)|feel free to (ask|reach)|anything else (i can|you need)|how (else )?can i (help|assist)|i'm (always )?here (if|whenever|to help)|happy to help|hope (this|that) helps)", re.I)
+BANNED = re.compile(r"as an ai|great question|i'm just an ai|language model|certainly!|absolutely!", re.I)
+TOOL_LINE = re.compile(r"^\[\[\s*(calc|weather|search|lookup|read|remind|event|list|recall)\s*:\s*[^\]]+\]\]$")
+TAG = re.compile(r"\[\[\s*(\w+)\s*:")
+KNOWN_TAGS = {"feel", "remember", "mood", "note", "next", "forget"}
+
+
+def check(turns):
+    """Returns why a conversation is unusable, or None if it's good."""
+    if not turns or turns[0]["role"] != "user" or turns[-1]["role"] != "assistant":
+        return "shape"
+    for a, b in zip(turns, turns[1:]):
+        if a["role"] == b["role"] or (b["role"] == "tool") != bool(TOOL_LINE.match(a["content"].strip())):
+            return "order"
+    for t in turns:
+        if not isinstance(t.get("content"), str) or not t["content"].strip():
+            return "empty"
+        if t["role"] != "assistant":
+            continue
+        c = t["content"].strip()
+        if TOOL_LINE.match(c):
+            continue
+        if BANNED.search(c):
+            return "banned phrase"
+        body = re.sub(r"\n?\[\[[^\]]*\]\]", "", c).strip()
+        if not body:
+            return "only tags"
+        if SIGN_OFF.search(body[-120:]):
+            return "sign-off"
+        if not re.search(r"\[\[\s*feel\s*:[^|\]]+\|[^\]]+\]\]\s*$", c):
+            return "no feel"
+        if any(tag not in KNOWN_TAGS for tag in TAG.findall(c)):
+            return "odd tag"
+        if len(body.split()) > 260:
+            return "too long"
+    return None
+
+
+def to_record(scenario, ctx, turns):
+    msgs = [{"role": "system", "content": compact_prompt(ctx["date"], ctx["memories"], ctx["mood"])}]
+    for t in turns:
+        if t["role"] == "tool":
+            msgs.append({"role": "user", "content": f"Tool result:\n{t['content'].strip()}\n\nNow answer my original question."})
+        else:
+            msgs.append({"role": t["role"], "content": t["content"].strip()})
+    return {"scenario": scenario, "messages": msgs}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--batches", type=int, default=40)
+    ap.add_argument("--target", type=int, default=1000)
+    args = ap.parse_args()
+    OUT.parent.mkdir(exist_ok=True)
+    have = sum(1 for _ in OUT.open()) if OUT.exists() else 0
+    print(f"{have} conversations so far, aiming for {args.target}")
+    text = persona()
+    weights = [w for w, _, _ in SCENARIOS]
+    rejected = {}
+    for i in range(args.batches):
+        if have >= args.target:
+            break
+        _, name, detail = random.choices(SCENARIOS, weights)[0]
+        ctxs = [random_context() for _ in range(PER_CALL)]
+        contexts = "\n".join(f"Conversation {k + 1}: today is {c['date']}; mood: {c['mood'] or 'none'}; memory list: {c['memories'] or 'empty'}" for k, c in enumerate(ctxs))
+        prompt = TEACHER.format(persona=text, n=PER_CALL, scenario=name, detail=detail, topics=", ".join(random.sample(TOPICS, 4)), contexts=contexts)
+        raw, by = ask(prompt)
+        if raw is None:
+            print("Every model is out of allowance for now. Stopping; the next run carries on.")
+            break
+        try:
+            convs = json.loads(raw)["conversations"]
+        except Exception:
+            rejected["bad json"] = rejected.get("bad json", 0) + 1
+            continue
+        kept = 0
+        with OUT.open("a") as f:
+            for ctx, conv in zip(ctxs, convs):
+                why = check(conv.get("turns", []))
+                if why:
+                    rejected[why] = rejected.get(why, 0) + 1
+                    continue
+                f.write(json.dumps(to_record(name, ctx, conv["turns"]), ensure_ascii=False) + "\n")
+                kept += 1
+        have += kept
+        print(f"[{i + 1}] {name}: kept {kept}/{len(convs)} via {by} (total {have})", flush=True)
+        time.sleep(7)
+    print(f"Done: {have} conversations. Rejected: {rejected or 'none'}")
+
+
+if __name__ == "__main__":
+    main()
