@@ -26,6 +26,16 @@ export default {
 
     if (url.pathname === "/key") return reply({ key: (await vapid(env)).pub });
 
+    // Passes Opal's requests on to NVIDIA, which doesn't take them straight from a web page. Only for this phone,
+    // only to NVIDIA, and the user's key is passed through, never kept.
+    if (url.pathname === "/brain") {
+      if (!allowed) return reply("Not allowed.", 403);
+      if (!/^https:\/\/integrate\.api\.nvidia\.com\/v1\//.test(body.url ?? "") || !body.payload) return reply("Not a brain this passes requests to.", 400);
+      const res = await fetch(body.url, { method: "POST", body: JSON.stringify(body.payload),
+        headers: { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json", Accept: body.payload.stream ? "text/event-stream" : "application/json" } });
+      return new Response(res.body, { status: res.status, headers: { ...CORS, "Content-Type": res.headers.get("Content-Type") ?? "application/json" } });
+    }
+
     if (url.pathname === "/register") {
       if (!body.subscription?.endpoint) return reply("No subscription sent.", 400);
       if (state.token && state.subscription && !allowed) return reply("This worker is already linked to a phone. To start again, delete the 'state' key in the opal KV namespace.", 403);
