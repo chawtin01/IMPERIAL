@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.57.0";
-const BUILD = 129;
+const APP_VERSION = "1.57.1";
+const BUILD = 133;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -787,18 +787,22 @@ async function send(text, { hidden = false } = {}) {
   // reads the whole thing and writes at length, with the Flash models behind it if Pro is busy.
   const bookFiles = (current.files ?? []).length + (projects.find((x) => x.id === current.project)?.files?.length ?? 0);
   const writing = HEAVY_WRITING.test(text) && bookFiles > 0 && longReader();
-  const reader = (filesLength(current) > room || writing) && longReader();
+  // With NVIDIA's big brain set up, it reads the best-matching parts of long files itself (up to BIG_ROOM).
+  // Gemini still takes big writing jobs, and questions about a whole book, which need all of it at once.
+  const huge = !photo && (nvidiaBrain() ?? everydayRouter());
+  const hugeServer = huge && { ...huge, model: huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server };
+  const reader = (writing || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
   if (reader) {
     const models = writing ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader))])] : await longReaderModels(reader);
-    server = { ...reader, model: models[0], models, fallback: server, writer: !!writing };
+    server = { ...reader, model: models[0], models, fallback: hugeServer || server, writer: !!writing };
     room = LONG_ROOM;
     if (writing) trailStep("Handing this to Gemini Pro, the big writing brain").classList.remove("live");
   } else if (WANTS_ARTIFACT.test(text) && !photo) {
     const big = await builder();
     if (big) server = { ...big, fallback: server };
-  } else if (!photo && (nvidiaBrain() || everydayRouter())) {
-    const big = nvidiaBrain() ?? everydayRouter();
-    server = { ...big, model: big.nvidia ? nvidiaModels()[0] : (await routerModelList(big))[0], fallback: server };
+  } else if (hugeServer) {
+    server = hugeServer;
+    room = BIG_ROOM;
   }
   const messages = [
     { role: "system", content: systemPrompt(server?.model, room, text) + (server?.writer ? WRITER_NOTE : "") },
@@ -920,7 +924,7 @@ async function send(text, { hidden = false } = {}) {
         note = `*The long-reading brain couldn't answer (${/429/.test(failure) ? "it's used its free allowance for now"
           : /503/.test(failure) ? "Google's servers are busy right now" : NETWORK_DROP.test(failure) ? "the connection dropped while it was reading" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
-        room = server ? 12000 : 400;
+        room = server?.router ? BIG_ROOM : server ? 12000 : 400;
         messages[0].content = systemPrompt(server?.model, room, text);
       }
     }
@@ -936,6 +940,7 @@ async function send(text, { hidden = false } = {}) {
         log(`The bigger brain couldn't answer: ${err.message}`);
         server = server.fallback;
         routerTried = true;
+        room = server ? Math.min(room, 12000) : 400;
         messages[0].content = systemPrompt(server?.model, room, text);
       }
     }
@@ -1548,6 +1553,10 @@ function fitPhone(messages, budget = 3400) {
 // The free tier only takes about 250,000 tokens a minute, though, and the bigger the request the longer Gemini reads
 // before its first word, so send at most about 200,000 tokens of files (the best-matching parts of anything longer).
 const LONG_ROOM = 800000;
+// How much of the user's files NVIDIA's big brains are given (about 30,000 tokens), and the questions that need a
+// whole book at once, which go to Gemini instead.
+const BIG_ROOM = 120000;
+const WHOLE_BOOK = /\b(whole|entire|all of (it|the|my)|every (chapter|scene|character)|throughout|continuity|timeline|character bible|summar\w*|plot holes?|consisten\w*|from start to finish)\b/i;
 function longReader() {
   const key = store.get("longKey", "").trim();
   return key ? { url: "https://generativelanguage.googleapis.com/v1beta/openai", key, long: true } : null;
