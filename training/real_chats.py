@@ -39,6 +39,38 @@ def feeling_for(m, feelings):
     return min(near, key=lambda f: abs(f["at"] - at)) if near else None
 
 
+def examples(chats, feelings, memories, seen, allow=None):
+    """Training conversations from chats: each ends with one of Opal's replies, with the few messages before it.
+    allow, if given, keeps only replies from brains whose label matches it."""
+    out = []
+    for chat in chats:
+        if chat.get("locked"):
+            continue
+        msgs = [m for m in chat["messages"] if not m.get("hidden") and m.get("content")]
+        for i, m in enumerate(msgs):
+            if m["role"] != "assistant" or i == 0 or msgs[i - 1]["role"] != "user" or not good_reply(m):
+                continue
+            if allow and not allow.search(m.get("brain", "")):
+                continue
+            if len(msgs[i - 1]["content"]) > 700:  # long pastes teach nothing about conversation
+                continue
+            key = (msgs[i - 1]["content"][:100], m["content"][:100])
+            if key in seen:
+                continue
+            seen.add(key)
+            window = msgs[max(0, i - WINDOW + 1): i + 1]
+            while window[0]["role"] != "user":
+                window = window[1:]
+            feel = feeling_for(m, feelings)
+            reply = m["content"].strip() + (f"\n[[feel: {feel['emotion']} | {feel['why']}]]" if feel else "")
+            when = datetime.datetime.fromtimestamp((m.get("at") or 1793000000000) / 1000)
+            turns = [{"role": x["role"], "content": x["content"].strip()[:1500]} for x in window[:-1]]
+            out.append({"scenario": "real chat", "chat": chat.get("title", ""), "messages":
+                        [{"role": "system", "content": compact_prompt(when.strftime("%A %-d %B %Y at %H:%M"), memories)}]
+                        + turns + [{"role": "assistant", "content": reply}]})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("backups", nargs="+")
@@ -46,31 +78,8 @@ def main():
     args = ap.parse_args()
     seen, out = set(), []
     for path in args.backups:
-        feelings = load(path, "feelings")
         memories = [m for m in load(path, "memories") if len(m) > 3][:8]
-        for chat in load(path, "chats"):
-            if chat.get("locked"):
-                continue
-            msgs = [m for m in chat["messages"] if not m.get("hidden") and m.get("content")]
-            for i, m in enumerate(msgs):
-                if m["role"] != "assistant" or i == 0 or msgs[i - 1]["role"] != "user" or not good_reply(m):
-                    continue
-                if len(msgs[i - 1]["content"]) > 700:  # long pastes teach nothing about conversation
-                    continue
-                key = (msgs[i - 1]["content"][:100], m["content"][:100])
-                if key in seen:
-                    continue
-                seen.add(key)
-                window = msgs[max(0, i - WINDOW + 1): i + 1]
-                while window[0]["role"] != "user":
-                    window = window[1:]
-                feel = feeling_for(m, feelings)
-                reply = m["content"].strip() + (f"\n[[feel: {feel['emotion']} | {feel['why']}]]" if feel else "")
-                when = datetime.datetime.fromtimestamp((m.get("at") or 1793000000000) / 1000)
-                turns = [{"role": x["role"], "content": x["content"].strip()[:1500]} for x in window[:-1]]
-                out.append({"scenario": "real chat", "chat": chat.get("title", ""), "messages":
-                            [{"role": "system", "content": compact_prompt(when.strftime("%A %-d %B %Y at %H:%M"), memories)}]
-                            + turns + [{"role": "assistant", "content": reply}]})
+        out += examples(load(path, "chats"), load(path, "feelings"), memories, seen)
     with open(args.out, "w") as f:
         for r in out:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")

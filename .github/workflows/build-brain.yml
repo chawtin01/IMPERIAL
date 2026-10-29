@@ -22,6 +22,14 @@ on:
         description: Keep the built brain private (the app can only download public brains)
         type: boolean
         default: false
+  # The weekly "Opal learns" workflow rebuilds Opal-2 with this.
+  workflow_call:
+    inputs:
+      source_model: {type: string, required: true}
+      quantization: {type: string, default: q4f16_1}
+      name: {type: string, required: true}
+      hf_user: {type: string, required: true}
+      private: {type: boolean, default: false}
 
 jobs:
   build:
