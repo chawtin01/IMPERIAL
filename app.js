@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.59.0";
-const BUILD = 136;
+const APP_VERSION = "1.59.1";
+const BUILD = 137;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -794,8 +794,10 @@ async function send(text, { hidden = false } = {}) {
   // With NVIDIA's big brain set up, it reads the best-matching parts of long files itself (up to BIG_ROOM).
   // Gemini still takes big writing jobs, and questions about a whole book, which need all of it at once.
   // Photos go to NVIDIA's big brains that can see, rather than Groq's small one.
-  const huge = photo ? nvidiaBrain() : nvidiaBrain() ?? everydayRouter();
-  const hugeServer = huge && { ...huge, model: photo ? NVIDIA_VISION[0] : huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server, seeing: !!photo };
+  // Photos go to big brains that can see (NVIDIA's, then Gemini, then OpenRouter's), as Groq has none left.
+  const seer = photo && (nvidiaBrain() || longReader() || openRouter());
+  const huge = photo ? seer && { router: true } : nvidiaBrain() ?? everydayRouter();
+  const hugeServer = huge && { ...huge, model: photo ? (nvidiaBrain() ? NVIDIA_VISION[0] : longReader() ? "gemini" : ROUTER_VISION) : huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server, seeing: !!photo };
   // Naming a big file ("in Book Two", "the manuscript") sends the question to Gemini, which reads all of it at once.
   const named = referencedFiles(text, true).filter((f) => fileText(f).length > BIG_ROOM);
   const reader = (writing || named.length || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
@@ -944,7 +946,7 @@ async function send(text, { hidden = false } = {}) {
     if (server?.router) {
       let started = false;
       try {
-        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 8000, { only: 2, vision: server.seeing });
+        const { model, via } = await (server.seeing ? askSeeing : askBig)(messages, (t) => { started = true; onText(t); }, 8000, { only: 2 });
         answeredBy = `${model} · ${via}`;
         return;
       } catch (err) {
@@ -1845,11 +1847,11 @@ function heldUntilVisible(onText, onStart) {
   };
 }
 
-async function askRouter(messages, onText, maxTokens, { only } = {}) {
+async function askRouter(messages, onText, maxTokens, { only, models } = {}) {
   const router = openRouter();
   if (!router) throw new Error("there's no OpenRouter key, or its free allowance is spent for today");
   let failure = null;
-  for (const model of (await routerModelList(router)).slice(0, only ?? 4)) {
+  for (const model of (models ?? await routerModelList(router)).slice(0, only ?? 4)) {
     let started = false;
     try {
       const feed = heldUntilVisible(onText, () => (started = true));
@@ -1905,6 +1907,34 @@ function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
 }
+// Brains that can see a photo, in turn: NVIDIA's big ones, then Gemini Flash, then OpenRouter's free one.
+const ROUTER_VISION = "nvidia/nemotron-3.5-super-vl:free";
+async function askSeeing(messages, onText, maxTokens) {
+  let started = false;
+  const on = (t) => { started = true; onText(t); };
+  let failure = null;
+  const tries = [];
+  if (nvidiaBrain()) tries.push(async () => ({ model: await askNvidia(messages, on, maxTokens, { vision: true }), via: "NVIDIA" }));
+  const gemini = longReader();
+  if (gemini) for (const model of (await longReaderModels(gemini)).slice(0, 2)) tries.push(async () => {
+    const feed = heldUntilVisible(on, () => {});
+    await askServerOnce({ ...gemini, model }, messages, feed, maxTokens);
+    if (!started) throw new Error("it gave no answer");
+    return { model, via: "Gemini" };
+  });
+  if (openRouter()) tries.push(async () => ({ model: await askRouter(messages, on, maxTokens, { only: 1, models: [ROUTER_VISION] }), via: "OpenRouter" }));
+  for (const attempt of tries) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (started || err.name === "AbortError") throw err;
+      failure = err;
+      log(`Seeing the photo failed: ${err.message}`);
+    }
+  }
+  throw failure ?? new Error("no brain that can see photos is set up");
+}
+
 // NVIDIA's big brains that can see photos, best first.
 const NVIDIA_VISION = ["mistralai/mistral-large-3-675b-instruct-2512", "meta/llama-4-maverick-17b-128e-instruct"];
 async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, models } = {}) {
@@ -1952,18 +1982,24 @@ async function askBig(messages, onText, maxTokens, opts = {}) {
 // the user's own notification service (Settings › Notifications), which passes them on and keeps nothing.
 async function brainFetch(server, path, init) {
   const direct = `${apiBase(server)}${path}`;
-  if (!server.nvidia || !store.get("nvidiaRelay", false)) {
+  // Straight to NVIDIA unless it has blocked Safari within the last day (a blocked request fails at once).
+  if (!server.nvidia || !(store.get("nvidiaRelay", 0) > Date.now() - 86400000)) {
     try {
       return await fetch(direct, init);
     } catch (err) {
       if (!server.nvidia || err.name === "AbortError" || init.signal?.aborted) throw err;
-      if (!pushOn()) throw new Error("NVIDIA needs Opal's notification service to pass its requests on. Turn notifications on in Settings › Notifications");
-      log("NVIDIA blocked a direct request, so it goes through the notification service from now on");
-      store.set("nvidiaRelay", true);
+      if (!pushOn()) throw new Error("NVIDIA doesn't take requests straight from Safari, so it needs Opal's notification service to pass them on. Turn notifications on in Settings › Notifications");
+      log("NVIDIA blocked a direct request, so it goes through the notification service");
+      store.set("nvidiaRelay", Date.now());
     }
   }
-  return fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
+  const res = await fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
     body: JSON.stringify({ token: store.get("pushToken", ""), key: server.key, url: direct, payload: JSON.parse(init.body) }) });
+  // A notification service set up before 1.57 doesn't know /brain and just says it's running.
+  if (res.ok && /text\/plain/.test(res.headers.get("Content-Type") ?? "")) {
+    throw new Error("Server replied 503: the notification service needs updating to pass NVIDIA's requests on. In Settings › Notifications, tap Copy the worker and paste it over the worker's code in Cloudflare");
+  }
+  return res;
 }
 
 // Pulls the readable message out of a server's error reply.
