@@ -1,6 +1,7 @@
 import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
+import { runPython } from "./python.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -8,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.58.1";
-const BUILD = 135;
+const APP_VERSION = "1.59.0";
+const BUILD = 136;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -792,8 +793,9 @@ async function send(text, { hidden = false } = {}) {
   const writing = HEAVY_WRITING.test(text) && bookFiles > 0 && longReader();
   // With NVIDIA's big brain set up, it reads the best-matching parts of long files itself (up to BIG_ROOM).
   // Gemini still takes big writing jobs, and questions about a whole book, which need all of it at once.
-  const huge = !photo && (nvidiaBrain() ?? everydayRouter());
-  const hugeServer = huge && { ...huge, model: huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server };
+  // Photos go to NVIDIA's big brains that can see, rather than Groq's small one.
+  const huge = photo ? nvidiaBrain() : nvidiaBrain() ?? everydayRouter();
+  const hugeServer = huge && { ...huge, model: photo ? NVIDIA_VISION[0] : huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server, seeing: !!photo };
   // Naming a big file ("in Book Two", "the manuscript") sends the question to Gemini, which reads all of it at once.
   const named = referencedFiles(text, true).filter((f) => fileText(f).length > BIG_ROOM);
   const reader = (writing || named.length || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
@@ -834,7 +836,8 @@ async function send(text, { hidden = false } = {}) {
   const asked = messages.at(-1);
   if (photo) {
     asked.content = [{ type: "text", text: asked.content }, { type: "image_url", image_url: { url: photo.full } }];
-    if (server && !server.long) server = { ...server, model: store.get("visionModel", null) || server.model };
+    if (server?.router) { if (server.fallback) server.fallback = { ...server.fallback, model: store.get("visionModel", null) || server.fallback.model }; }
+    else if (server && !server.long) server = { ...server, model: store.get("visionModel", null) || server.model };
   }
 
   // Bigger tasks get a short plan first, so Opal works through them a tool at a time, then a check of her answer.
@@ -941,7 +944,7 @@ async function send(text, { hidden = false } = {}) {
     if (server?.router) {
       let started = false;
       try {
-        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 8000, { only: 2 });
+        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 8000, { only: 2, vision: server.seeing });
         answeredBy = `${model} · ${via}`;
         return;
       } catch (err) {
@@ -1153,12 +1156,12 @@ async function send(text, { hidden = false } = {}) {
         break;
       }
       log(`Tool: ${call.name}(${call.arg})`);
-      const label = { calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
+      const label = { python: "Running Python:", research: "Researching", calc: "Calculating", lookup: "Looking up", weather: "Checking the weather for",
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
         watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running",
         mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:", deep: "Thinking it through with a bigger brain:", person: "Remembering about", rehearse: "Setting the scene:" }[call.name];
-      const shown = call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend", "rehearse", "person"].includes(call.name) ? call.arg.split("|")[0].trim()
+      const shown = call.name === "python" ? (call.arg.split("\n").find((l) => l.trim() && !l.startsWith("import")) ?? "").trim().slice(0, 60) : call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend", "rehearse", "person"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
       thinkingRow = null;
@@ -1196,6 +1199,22 @@ async function send(text, { hidden = false } = {}) {
         result = await deepRecall(call.arg, current);
       } else if (call.name === "deep") {
         result = await deepThink(call.arg);
+      } else if (call.name === "python") {
+        const run = await runPython(call.arg);
+        for (const png of run.charts ?? []) images.push({ prompt: "Chart", url: `data:image/png;base64,${png}`, chart: true });
+        result = run.error
+          ? `Python stopped with an error:\n${run.error}${run.out ? `\nOutput before that:\n${run.out.slice(0, 2000)}` : ""}\nFix the code and run it again.`
+          : `Python output:\n${run.out.slice(0, 4000) || "(nothing printed)"}${run.value ? `\nLast value: ${run.value.slice(0, 1000)}` : ""}` +
+            `${run.charts?.length ? `\n${run.charts.length === 1 ? "The chart is" : "The charts are"} shown to the user under your answer.` : ""}\n\nUse these results exactly.`;
+      } else if (call.name === "research") {
+        // The report is the answer, written by the biggest brain, so it isn't squeezed into a short reply.
+        const report = await research(call.arg, trailStep);
+        if (report) {
+          stepRow.classList.replace("live", "done");
+          answer = report;
+          break;
+        }
+        result = "The research couldn't be done right now (the web or the bigger brains didn't answer). Answer as well as you can, and say so in one line.";
       } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda", "countdown", "person", "rehearse"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
@@ -1671,43 +1690,111 @@ async function checkAnswer(question, notes, draft) {
   return !out || /^\W*OK\b/i.test(out) ? "" : out.slice(0, 1200);
 }
 
+// ---------- Deep research ----------
+// Searches the web a few ways, reads the best pages in full, and has the biggest brain write a report with sources.
+const SKIP_SITES = /google\.com\/(search|url)|news\.google|youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com|reddit\.com\/(?!r\/)/i;
+async function research(question, trailStep) {
+  const server = serverBrain();
+  const searchRow = trailStep(`Searching the web for ${question.slice(0, 60)}`);
+  let queries = [question];
+  const brain = await agentBrain();
+  if (brain) {
+    let out = "";
+    try {
+      await askServer({ ...brain, maxTokens: 200 }, [
+        { role: "system", content: "Write 2 web search queries that would find different, useful sources for the user's research question: one for the core facts, one for a different angle (reviews, criticism, latest news, or data). Reply with the 2 queries, one per line, nothing else." },
+        { role: "user", content: `${question}${/qwen/i.test(brain.model) ? " /no_think" : ""}` },
+      ], (t) => (out += t));
+      queries.push(...visible(out).split("\n").map((l) => l.replace(/^[\s\d.)*-]+|["]/g, "").trim()).filter((l) => l.length > 5).slice(0, 2));
+    } catch (err) {
+      log(`Research queries skipped: ${err.message}`);
+    }
+  }
+  const found = (await Promise.allSettled(queries.map((q) => runTool({ name: "search", arg: q }, server))))
+    .filter((r) => r.status === "fulfilled" && !/tool failed/.test(r.value)).map((r) => r.value).join("\n\n");
+  const urls = [...new Set((found.match(/https?:\/\/[^\s)\]>"'<]+/g) ?? []).map((u) => u.replace(/[.,;:]+$/, "")))].filter((u) => !SKIP_SITES.test(u)).slice(0, 8);
+  searchRow.textContent = `Searched the web ${queries.length} ways`;
+  searchRow.classList.replace("live", "done");
+  const readRow = trailStep(`Reading ${urls.length} pages`);
+  const pages = (await Promise.allSettled(urls.map((u) => read(u).then((text) => ({ url: u, text })))))
+    .filter((r) => r.status === "fulfilled" && r.value.text.length > 400).map((r) => r.value);
+  readRow.textContent = `Read ${pages.length} pages in full`;
+  readRow.classList.replace("live", "done");
+  if (!pages.length && !found) return null;
+  const writeRow = trailStep("Writing the report");
+  const ask = [
+    { role: "system", content: `You are a careful research analyst writing for one person. Today is ${new Date().toLocaleDateString("en-GB", { dateStyle: "full" })}. Using only the sources given, write a report that answers their question: start with the short answer in two or three sentences, then sections with headings (## Heading), with the facts, numbers and dates that matter. Where sources disagree or are old, say so. Put the source number in brackets after each claim, like [2]. End with a line "Sources:" and then one line per source you used: [n] [site or title](url). Don't invent anything the sources don't say; if something important isn't known, say that.` },
+    { role: "user", content: `My question: ${question}\n\nSearch summaries:\n${found.slice(0, 5000)}\n\n${pages.map((p, i) => `[${i + 1}] ${p.url}\n${p.text.slice(0, 5000)}`).join("\n\n")}` },
+  ];
+  let out = "";
+  try {
+    if (bigBrain()) await askBig(ask, (t) => (out += t), 6000, { only: 2 });
+    else if (longReader()) await askServerOnce({ ...longReader(), model: (await longReaderModels(longReader()))[0] }, ask, (t) => (out += t), 8000);
+    else if (server) await askServer(server, ask, (t) => (out += t));
+  } catch (err) {
+    log(`Research report failed: ${err.message}`);
+  }
+  writeRow.classList.replace("live", "done");
+  log(`Research: ${queries.length} searches, ${pages.length} pages read`);
+  return visible(out).trim() || null;
+}
+
 // Hard problems go to Google's biggest free brain (Gemini Pro), through the user's free Gemini key.
 // If Pro is busy or not on the free tier, the best Flash model thinks it through instead.
 async function deepThink(problem) {
   const reader = longReader();
   if (!reader && !bigBrain()) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free NVIDIA or Gemini key in Settings lets you hand hard problems to a bigger brain.";
-  const models = reader ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])] : [];
   const recent = (current?.messages ?? []).filter((m) => !m.hidden).slice(-6)
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 600)}`).join("\n\n");
   const ask = [
     { role: "system", content: "You are the expert brain behind a personal assistant. Work the problem through carefully and get it right. Give the answer first, then the key reasoning, steps or code. Be precise and complete, but don't pad." },
     { role: "user", content: `${recent ? `The conversation so far, for context:\n${recent}\n\n` : ""}The problem:\n${problem}` },
   ];
-  for (const model of models) {
-    let out = "";
-    try {
-      await askServerOnce({ ...reader, model }, ask, (t) => (out += t), 8000);
-      out = visible(out).trim();
-      if (!out) continue;
-      log(`Deep thinking by ${model}`);
-      return `${model} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
-    } catch (err) {
-      log(`Deep thinking with ${model} failed: ${err.message}`);
+  // Up to three of the biggest brains solve it independently, at the same time. Mistakes rarely repeat across
+  // different brains, so where they agree the answer is very likely right, and where they don't, it shows.
+  const solvers = [];
+  if (reader) solvers.push(async () => {
+    for (const model of [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])]) {
+      let out = "";
+      try {
+        await askServerOnce({ ...reader, model }, ask, (t) => (out += t), 8000);
+        if (visible(out).trim()) return { model, text: visible(out).trim() };
+      } catch (err) {
+        log(`Deep thinking with ${model} failed: ${err.message}`);
+      }
     }
-  }
-  // Gemini is busy or missing: the biggest free open model (NVIDIA's, then OpenRouter's) thinks it through instead.
-  if (bigBrain()) {
+    throw new Error("Gemini couldn't answer");
+  });
+  if (nvidiaBrain()) for (const model of nvidiaModels(true).slice(0, 2)) solvers.push(async () => {
     let out = "";
-    try {
-      const { model } = await askBig(ask, (t) => (out += t), 8000, { only: 2, thinker: true });
-      out = visible(out).trim();
-      log(`Deep thinking by ${model}`);
-      if (out) return `${routerName(model)} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
-    } catch (err) {
-      log(`Deep thinking on the bigger brain failed: ${err.message}`);
-    }
+    await askNvidia(ask, (t) => (out += t), 8000, { models: [model] });
+    return { model, text: visible(out).trim() };
+  });
+  else if (openRouter()) solvers.push(async () => {
+    let out = "";
+    const { model } = await askBig(ask, (t) => (out += t), 8000, { only: 2, thinker: true });
+    return { model, text: visible(out).trim() };
+  });
+  const answers = (await Promise.allSettled(solvers.map((f) => f()))).filter((r) => r.status === "fulfilled" && r.value.text).map((r) => r.value);
+  for (const r of answers) log(`Deep thinking by ${r.model}`);
+  const voice = "Give the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.";
+  if (!answers.length) return "The bigger brain couldn't be reached just now. Answer as best you can yourself, and say briefly that you couldn't double-check it.";
+  if (answers.length === 1) return `${routerName(answers[0].model)} worked it through:\n${answers[0].text}\n\n${voice}`;
+  // A judge compares the independent answers and settles on the right one.
+  let verdict = "";
+  const judge = [
+    { role: "system", content: "Several expert brains solved the same problem independently. Compare their answers. If they agree, give that answer. If they differ, work out which is right (check the reasoning and arithmetic), and give the correct answer. Start with the final answer, then the key reasoning, then one line on whether the brains agreed. Be precise; don't pad." },
+    { role: "user", content: `The problem:\n${problem}\n\n${answers.map((a, i) => `Answer ${i + 1}:\n${a.text.slice(0, 6000)}`).join("\n\n")}` },
+  ];
+  try {
+    if (nvidiaBrain()) await askNvidia(judge, (t) => (verdict += t), 8000, { only: 2, thinker: true });
+    else await askBig(judge, (t) => (verdict += t), 8000, { only: 2, thinker: true });
+  } catch (err) {
+    log(`Comparing the deep answers failed: ${err.message}`);
   }
-  return "The bigger brain couldn't be reached just now. Answer as best you can yourself, and say briefly that you couldn't double-check it.";
+  verdict = visible(verdict).trim();
+  if (!verdict) return `${routerName(answers[0].model)} worked it through:\n${answers[0].text}\n\n${voice}`;
+  return `${answers.length} big brains (${answers.map((a) => routerName(a.model)).join(", ")}) worked it through independently, and their answers were compared:\n${verdict}\n\n${voice}`;
 }
 
 // ---------- OpenRouter ----------
@@ -1818,10 +1905,12 @@ function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
 }
-async function askNvidia(messages, onText, maxTokens, { only, thinker } = {}) {
+// NVIDIA's big brains that can see photos, best first.
+const NVIDIA_VISION = ["mistralai/mistral-large-3-675b-instruct-2512", "meta/llama-4-maverick-17b-128e-instruct"];
+async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, models } = {}) {
   const brain = nvidiaBrain();
   let failure = null;
-  for (const model of nvidiaModels(thinker).slice(0, only ?? 4)) {
+  for (const model of (models ?? (vision ? NVIDIA_VISION : nvidiaModels(thinker))).slice(0, only ?? 4)) {
     let started = false;
     try {
       const feed = heldUntilVisible(onText, () => (started = true));
@@ -1855,7 +1944,7 @@ async function askBig(messages, onText, maxTokens, opts = {}) {
       failure = err;
     }
   }
-  if (openRouter()) return { model: await askRouter(messages, on, maxTokens, opts), via: "OpenRouter" };
+  if (openRouter() && !opts.vision) return { model: await askRouter(messages, on, maxTokens, opts), via: "OpenRouter" };
   throw failure ?? new Error("there's no bigger brain set up");
 }
 
@@ -2247,7 +2336,7 @@ function showEvents(bubble, events) {
 function showImages(bubble, images) {
   for (const im of images) {
     const fig = document.createElement("figure");
-    fig.className = "made-image loading";
+    fig.className = `made-image loading${im.chart ? " chart" : ""}`;
     fig.innerHTML = `<img alt=""><figcaption>Drawing…</figcaption>`;
     const img = fig.querySelector("img");
     img.alt = im.prompt;
