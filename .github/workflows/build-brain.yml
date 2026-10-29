@@ -130,7 +130,9 @@ jobs:
           ./web/prep_emcc_deps.sh
 
       - name: Download the source model
-        run: hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" --exclude "original/*"
+        run: |
+          hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" --exclude "original/*"
+          python .github/scripts/fix_model_config.py source-model/config.json
 
       - name: Quantize the weights
         run: |
@@ -141,6 +143,7 @@ jobs:
       - name: Write the chat config
         run: |
           hf download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" --include "*.txt" --include "*.model"
+          python .github/scripts/fix_model_config.py source-model/config.json
           python -m mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
             --conv-template qwen2 --context-window-size 2048 --prefill-chunk-size 1024 -o "$OUT"
 
