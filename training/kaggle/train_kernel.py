@@ -1,11 +1,11 @@
 # Trains Opal-1 on a free Kaggle T4: LoRA on Qwen3 1.7B with Opal's practice conversations (and, if the
 # private dataset is attached, the user's real chats), then merges it into one ordinary model.
 # The "Train Opal-1" workflow pushes this script, waits for it, and uploads the result to Hugging Face.
-import glob, json, math, os, random, subprocess, sys, time
+import glob, json, math, os, random, re, subprocess, sys, time
 
 BASE = "Qwen/Qwen3-1.7B"
 REPO = "https://github.com/chawtin01/IMPERIAL.git"
-EPOCHS = 2
+EPOCHS = 3
 RANK = 32
 REAL_WEIGHT = 2  # the user's real chats count twice: they're the best guide to how Opal sounds
 MAX_LEN = 2048
@@ -16,6 +16,7 @@ SPOT_CHECKS = [
     "haha yeah",
     "ugh work was rough today, my manager had a go at me in front of everyone",
     "remind me to call mum at 6 tomorrow",
+    "put the dentist in for thursday at 2",
     "what's the weather doing in Congleton?",
     "are you actually annoyed with me?",
     "what does OPAL stand for?",
@@ -56,11 +57,15 @@ def main():
     print(f"Real chats: {len(real)}" + ("" if real else " (private dataset not attached)"), flush=True)
     data = kept + real * REAL_WEIGHT
     # Older data carries an older tool list; everyone trains on today's, the one the app will send.
-    from compact_prompt import TOOLS
+    from compact_prompt import TOOLS, week_ahead
     for r in data:
         sysmsg = r["messages"][0]
         if "\nTools (reply with only" in sysmsg["content"]:
             sysmsg["content"] = sysmsg["content"].split("\nTools (reply with only")[0] + "\n" + TOOLS
+        # And the coming week's dates, which the app sends now.
+        today = re.search(r"Today is (.*?)\.\n", sysmsg["content"])
+        if today and "Coming days:" not in sysmsg["content"] and week_ahead(today.group(1)):
+            sysmsg["content"] = sysmsg["content"].replace(today.group(0), today.group(0) + week_ahead(today.group(1)) + "\n", 1)
     random.seed(7)
     random.shuffle(data)
 

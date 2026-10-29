@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from compact_prompt import compact_prompt
+from compact_prompt import compact_prompt, week_ahead
 from scenarios import FACTS, MOODS, SCENARIOS, TOPICS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -105,8 +105,8 @@ TAG = re.compile(r"\[\[\s*(\w+)\s*:")
 KNOWN_TAGS = {"feel", "remember", "mood", "note", "next", "forget"}
 
 
-def check(turns):
-    """Returns why a conversation is unusable, or None if it's good."""
+def check(turns, today=None):
+    """Returns why a conversation is unusable, or None if it's good. today is the date line from the app."""
     if not isinstance(turns, list) or any(not isinstance(t, dict) or t.get("role") not in ("user", "assistant", "tool") or not isinstance(t.get("content"), str) for t in turns):
         return "malformed"
     if not turns or turns[0]["role"] != "user" or turns[-1]["role"] != "assistant":
@@ -152,11 +152,49 @@ def check(turns):
         if len(sentences) >= 4 and max(sentences) - min(sentences) <= 3:
             return "monotone"
         openings.append(opening(body))
+    if today and wrong_date(turns, today):
+        return "wrong date"
     # Across the whole set, no opening gets worn out.
     if any(OPENINGS[o] >= MAX_SAME_OPENING for o in openings if o):
         return "overused opening"
     OPENINGS.update(o for o in openings if o)
     return None
+
+
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def wrong_date(turns, today):
+    """True if a reminder or event lands on a different day or hour from the one the user asked for."""
+    try:
+        now = datetime.datetime.strptime(today, "%A %d %B %Y at %H:%M")
+    except ValueError:
+        return False
+    said = ""
+    for t in turns:
+        if t["role"] == "user":
+            said = t["content"].lower()
+            continue
+        m = re.match(r"^\[\[\s*(remind|event)\s*:[^|]*\|\s*(\d{4}-\d\d-\d\d) (\d\d):(\d\d)", t["content"].strip()) if t["role"] == "assistant" else None
+        if not m:
+            continue
+        when = datetime.datetime.strptime(f"{m.group(2)} {m.group(3)}:{m.group(4)}", "%Y-%m-%d %H:%M")
+        if when < now - datetime.timedelta(minutes=1):
+            return True
+        if re.search(r"\b(tomorrow|2moro|2morrow|tmrw)\b", said) and when.date() != (now + datetime.timedelta(days=1)).date():
+            return True
+        if re.search(r"\b(tonight|this evening)\b", said) and when.date() != now.date():
+            return True
+        named = [d for d in DAYS if re.search(rf"\b{d}\b", said)]
+        if len(named) == 1 and DAYS[when.weekday()] != named[0]:
+            return True
+        hour = re.findall(r"\b(?:at|for|by) (\d{1,2})(?::(\d\d))? ?(am|pm)?\b", said)
+        if len(hour) == 1:
+            h, _, ampm = hour[0]
+            h = int(h) % 12 + (12 if ampm == "pm" else 0)
+            if when.hour not in ((h, h + 12) if not ampm else (h,)):
+                return True
+    return False
 
 
 OPENINGS = Counter()
@@ -186,7 +224,8 @@ def recheck(record):
     for m in record["messages"][1:]:
         tool = m["role"] == "user" and m["content"].startswith("Tool result:\n")
         turns.append({"role": "tool", "content": m["content"][13:].split("\n\nNow answer my original question.")[0]} if tool else m)
-    return check(turns)
+    today = re.search(r"Today is (.*?)\.\n", record["messages"][0]["content"] + "\n")
+    return check(turns, today and today.group(1))
 
 
 def to_record(scenario, ctx, turns):
@@ -209,7 +248,7 @@ def new_job(n=PER_CALL):
     """One request to the teacher: a situation, n contexts and the prompt asking for n conversations."""
     _, name, detail = random.choices(SCENARIOS, [w for w, _, _ in SCENARIOS])[0]
     ctxs = [random_context() for _ in range(n)]
-    contexts = "\n".join(f"Conversation {k + 1}: today is {c['date']}; mood: {c['mood'] or 'none'}; memory list: {c['memories'] or 'empty'}" for k, c in enumerate(ctxs))
+    contexts = "\n".join(f"Conversation {k + 1}: today is {c['date']} ({week_ahead(c['date'])}); mood: {c['mood'] or 'none'}; memory list: {c['memories'] or 'empty'}" for k, c in enumerate(ctxs))
     prompt = TEACHER.format(persona=PERSONA, n=n, scenario=name, detail=detail, topics=", ".join(random.sample(TOPICS, 4)), contexts=contexts)
     return {"name": name, "ctxs": ctxs, "prompt": prompt}
 
@@ -249,7 +288,7 @@ def take(job, raw, rejected):
         try:
             if isinstance(conv, dict):
                 conv["turns"] = with_feel(conv.get("turns", []))
-            why = check(conv.get("turns", []) if isinstance(conv, dict) else [])
+            why = check(conv.get("turns", []) if isinstance(conv, dict) else [], ctx["date"])
         except Exception:  # one odd conversation never stops the rest
             why = "malformed"
         if why:

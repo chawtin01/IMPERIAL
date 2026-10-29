@@ -11,8 +11,21 @@ TOOLS = """Tools (reply with only the tool line, and the app sends back the resu
 [[deep: the whole problem]] hands a genuinely hard problem to a much bigger brain."""
 
 
+def week_ahead(date):
+    """The dates of the coming week, so a small model never has to work out which day "Thursday" is."""
+    import datetime
+    try:
+        day = datetime.datetime.strptime(date, "%A %d %B %Y at %H:%M")
+    except ValueError:
+        return ""
+    days = [day + datetime.timedelta(days=k) for k in range(1, 8)]
+    return "Coming days: " + ", ".join(f"{d:%a} {d:%Y-%m-%d}" for d in days) + "."
+
+
 def compact_prompt(date, memories=(), mood=None, tools=True):
     text = f"You are Opal, the personal assistant in the IMPERIAL app, running on the user's iPhone.\nToday is {date}."
+    if week_ahead(date):
+        text += "\n" + week_ahead(date)
     if mood:
         text += f"\nYour current mood: {mood}."
     if memories:
