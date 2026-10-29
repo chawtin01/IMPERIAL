@@ -8,6 +8,10 @@ on:
       count:
         description: How many conversations to write
         default: "1000"
+      collect_only:
+        description: Only collect the last Kaggle run's conversations (if this workflow timed out waiting)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,6 +38,7 @@ jobs:
           kaggle --version
 
       - name: Send the script to Kaggle
+        if: ${{ !inputs.collect_only }}
         run: |
           mkdir -p kernel
           sed "s/^COUNT = .*/COUNT = ${{ inputs.count }}/" training/kaggle/generate_kernel.py > kernel/generate_kernel.py
@@ -47,7 +52,7 @@ jobs:
 
       - name: Wait for Kaggle to finish
         run: |
-          sleep 60
+          ${{ inputs.collect_only && 'exit 0' || 'sleep 60' }}
           for i in $(seq 1 330); do
             s=$(kaggle kernels status "$KAGGLE_USERNAME/opal-1-practice-conversations" 2>&1 | tail -1)
             echo "$(date +%H:%M) $s"

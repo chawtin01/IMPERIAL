@@ -31,7 +31,7 @@ def main():
     tok = AutoTokenizer.from_pretrained(TEACHER_MODEL)
     llm = LLM(TEACHER_MODEL, tensor_parallel_size=gpus, dtype="half", max_model_len=8192,
               gpu_memory_utilization=0.92, seed=int(time.time()))
-    params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=2500)
+    params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=1800)
 
     out_path = "/kaggle/working/synthetic.jsonl"
     have, rejected, round_no = 0, {}, 0

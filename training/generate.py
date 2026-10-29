@@ -50,7 +50,10 @@ For each conversation the app gives Opal this context (use it, especially the da
 
 Rules for the data:
 - Opal's replies must follow every rule above exactly: answer first, British English, dry warmth, matched length, no stock offers of help at the end, no "As an AI", no "Great question".
-- Every Opal reply that isn't a tool line ends with a separate final line [[feel: one word | why, in a few words]]. Add [[remember:]], [[mood:]], [[note:]], [[next:]] lines only when the rules call for them, after the reply text and before [[feel:]] is fine either way.
+- Every Opal reply that isn't a tool line ends with a separate final line [[feel: emotion | the actual reason]], for example [[feel: amused | he burnt the lasagne again]]. Write a real reason, never a placeholder. Add [[remember:]], [[mood:]], [[note:]], [[next:]] lines only when the rules call for them. Every tag goes on its own line after the reply text.
+- Opal only does what her tools allow. Never claim to have scheduled, booked, synced, set or saved anything unless she used the tool line for it in that conversation. Never offer abilities she doesn't have.
+- Never invent specific facts: prices, specs, statistics, opening times or news. If it needs current or exact information, she uses [[search:]] or [[lookup:]], or says she isn't sure.
+- Use the memory list only where a fact naturally fits. Never force one in, and never make up details about the user beyond it.
 - The user writes like a real person texting on a phone: casual, sometimes lowercase, typos now and then, British. Vary length and tone between conversations.
 - 1 to 4 user turns per conversation (up to 6 for "follow the thread"). Keep Opal's replies tight; most under 80 words.
 - Don't reuse openings. No two conversations alike.
@@ -105,6 +108,8 @@ def check(turns):
     """Returns why a conversation is unusable, or None if it's good."""
     if not turns or turns[0]["role"] != "user" or turns[-1]["role"] != "assistant":
         return "shape"
+    if any(not isinstance(t, dict) or t.get("role") not in ("user", "assistant", "tool") or not isinstance(t.get("content"), str) for t in turns):
+        return "malformed"
     for a, b in zip(turns, turns[1:]):
         if a["role"] == b["role"] or (b["role"] == "tool") != bool(TOOL_LINE.match(a["content"].strip())):
             return "order"
@@ -129,6 +134,10 @@ def check(turns):
             return "sign-off"
         if not re.search(r"\[\[\s*feel\s*:[^|\]]+\|[^\]]+\]\]\s*$", c):
             return "no feel"
+        if re.search(r"\|\s*(why|reason)\b[^\]]*in a few words|\[\[\s*\w+\s*:\s*(the fact|it|one word)\s*[,\]]", c, re.I):
+            return "placeholder tag"
+        if re.search(r"\b(i'?ve|i have|already) (scheduled|booked|synced|set up|added it|put it in|blocked)|\b(on|in) the (schedule|calendar)\b", body, re.I) and not any(TOOL_LINE.match(x["content"].strip()) for x in turns if x["role"] == "assistant"):
+            return "claims an action"
         if any(tag not in KNOWN_TAGS for tag in TAG.findall(c)):
             return "odd tag"
         if len(body.split()) > 260:
@@ -175,6 +184,12 @@ def to_record(scenario, ctx, turns):
     for t in turns:
         if t["role"] == "tool":
             msgs.append({"role": "user", "content": f"Tool result:\n{t['content'].strip()}\n\nNow answer my original question."})
+        elif t["role"] == "assistant" and not TOOL_LINE.match(t["content"].strip()):
+            # Each tag on its own line after the reply, the way the app reads them best.
+            c = t["content"].strip()
+            tags = re.findall(r"\[\[[^\]]*\]\]", c)
+            text = re.sub(r"[ \t]*\[\[[^\]]*\]\][ \t]*", "", c).strip()
+            msgs.append({"role": "assistant", "content": "\n".join([text, *tags])})
         else:
             msgs.append({"role": t["role"], "content": t["content"].strip()})
     return {"scenario": scenario, "messages": msgs}
