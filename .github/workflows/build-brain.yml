@@ -132,7 +132,8 @@ jobs:
       - name: Download the source model
         run: |
           hf download "${{ inputs.source_model }}" --local-dir source-model --exclude "*.pth" --exclude "original/*"
-          python .github/scripts/fix_model_config.py source-model/config.json
+          # Newer transformers (which saved Opal-1) nest rope_theta under rope_parameters, where MLC doesn't look.
+          python -c "import json; p='source-model/config.json'; c=json.load(open(p)); r=c.get('rope_parameters') or {}; c.setdefault('rope_theta', r.get('rope_theta', 1000000)); json.dump(c, open(p, 'w'), indent=2); print('rope_theta', c['rope_theta'])"
 
       - name: Quantize the weights
         run: |
@@ -143,7 +144,7 @@ jobs:
       - name: Write the chat config
         run: |
           hf download "${{ inputs.source_model }}" --local-dir source-model --include "*.json" --include "*.txt" --include "*.model"
-          python .github/scripts/fix_model_config.py source-model/config.json
+          python -c "import json; p='source-model/config.json'; c=json.load(open(p)); r=c.get('rope_parameters') or {}; c.setdefault('rope_theta', r.get('rope_theta', 1000000)); json.dump(c, open(p, 'w'), indent=2); print('rope_theta', c['rope_theta'])"
           python -m mlc_llm gen_config source-model --quantization "${{ inputs.quantization }}" \
             --conv-template qwen2 --context-window-size 2048 --prefill-chunk-size 1024 -o "$OUT"
 
