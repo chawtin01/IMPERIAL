@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=143">
+  <link rel="stylesheet" href="style.css?v=144">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -410,6 +410,9 @@
         <label class="toggle"><span>Include my API keys<small>Only if the backup stays in your own iCloud Drive.</small></span><input type="checkbox" id="backup-keys"></label>
         <div class="steps-buttons"><button id="backup-now" class="pill" type="button">Back up</button><button id="restore-btn" class="text" type="button">Restore from a backup</button></div>
         <input id="restore-input" type="file" accept=".json,application/json" hidden>
+        <p class="muted" id="safe-note"></p>
+        <input id="safe-pass" type="password" placeholder="Safe copy passphrase" autocapitalize="off" autocomplete="new-password">
+        <div class="steps-buttons"><button id="safe-now" class="pill" type="button">Save a safe copy now</button><button id="safe-restore" class="text" type="button">Restore from safe copy</button></div>
       </div>
 
       <h3>Calendar and health</h3>
@@ -741,7 +744,7 @@
     const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
     const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=143"); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=144"); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

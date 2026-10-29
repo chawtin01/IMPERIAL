@@ -19,6 +19,21 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (!env.OPAL) return reply("The KV namespace isn't bound. Add it as OPAL in the worker's Settings › Bindings.", 500);
     const url = new URL(request.url);
+    // Opal's safe copy: everything on the phone, encrypted there with a passphrase this worker never sees.
+    // Only the linked phone can save one; a new phone finds it by an id made from the passphrase. It's handled
+    // before anything reads the body, so a copy of several megabytes streams straight into storage.
+    if (url.pathname === "/safe") {
+      const id = (url.searchParams.get("id") ?? "").replace(/[^a-f0-9]/g, "");
+      if (id.length !== 64) return reply("No safe copy id.", 400);
+      if (request.method === "GET") {
+        const copy = await env.OPAL.get(`safe:${id}`, "stream");
+        return copy ? new Response(copy, { headers: { ...CORS, "Content-Type": "application/octet-stream" } }) : reply("No safe copy here.", 404);
+      }
+      const saved = await env.OPAL.get("state", "json");
+      if (!saved?.token || url.searchParams.get("token") !== saved.token) return reply("Not allowed.", 403);
+      await env.OPAL.put(`safe:${id}`, request.body);
+      return reply({ ok: true });
+    }
     const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
     const state = await load(env);
     const token = body.token ?? url.searchParams.get("token") ?? "";
