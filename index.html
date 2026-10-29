@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=127">
+  <link rel="stylesheet" href="style.css?v=128">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -730,7 +730,7 @@
     const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
     const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=127"); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=128"); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

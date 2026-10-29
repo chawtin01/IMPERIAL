@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.52.1";
-const BUILD = 127;
+const APP_VERSION = "1.53.0";
+const BUILD = 128;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1081,7 +1081,7 @@ async function send(text, { hidden = false } = {}) {
         search: "Searching the web for", read: "Reading", event: "Making a calendar event:", remind: "Setting a reminder:", recall: "Searching your past chats for",
         image: "Drawing", list: "Updating your list:", habit: "Habits:", spend: "Logging", spending: "Adding up your spending for",
         watch: "Watching for", save: "Saving for later:", translator: "Opening the translator for", nearby: "Finding nearby", home: "Running",
-        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:", person: "Remembering about", rehearse: "Setting the scene:" }[call.name];
+        mission: "Starting a mission:", music: "Spotify:", ha: "Home Assistant:", email: "Email:", agenda: "Calendar:", countdown: "Starting a countdown:", deep: "Thinking it through with a bigger brain:", person: "Remembering about", rehearse: "Setting the scene:" }[call.name];
       const shown = call.name === "countdown" ? call.arg.replace(/^\s*(\d+)\s*\|?\s*/, "$1 minutes, ").trim() : ["event", "remind", "spend", "rehearse", "person"].includes(call.name) ? call.arg.split("|")[0].trim()
         : ["list", "habit"].includes(call.name) ? call.arg.split("|").slice(1).join(" ").trim() || call.arg : call.arg.slice(0, 80);
       thinkingRow?.remove();
@@ -1118,6 +1118,8 @@ async function send(text, { hidden = false } = {}) {
         }
       } else if (call.name === "recall") {
         result = await deepRecall(call.arg, current);
+      } else if (call.name === "deep") {
+        result = await deepThink(call.arg);
       } else if (["list", "habit", "spend", "spending", "watch", "save", "translator", "nearby", "home", "mission", "music", "ha", "email", "agenda", "countdown", "person", "rehearse"].includes(call.name)) {
         result = await runLifeTool(call, extras);
       } else if (call.name === "image") {
@@ -1504,6 +1506,40 @@ async function longReaderModels(reader) {
   }
   if (!longModels?.length) longModels = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
   return longModels;
+}
+
+// Hard problems go to Google's biggest free brain (Gemini Pro), through the user's free Gemini key.
+// If Pro is busy or not on the free tier, the best Flash model thinks it through instead.
+async function deepThink(problem) {
+  const reader = longReader();
+  if (!reader) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free Gemini key in Settings lets you hand hard problems to Gemini Pro.";
+  let pros = [];
+  try {
+    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
+    const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
+    const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
+    pros = ids.filter((id) => /^gemini-[\d.]+-pro$/.test(id)).sort((a, b) => version(b) - version(a));
+  } catch {}
+  const models = [...new Set([...pros, "gemini-pro-latest", ...(await longReaderModels(reader)).slice(0, 1)])];
+  const recent = (current?.messages ?? []).filter((m) => !m.hidden).slice(-6)
+    .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 600)}`).join("\n\n");
+  const ask = [
+    { role: "system", content: "You are the expert brain behind a personal assistant. Work the problem through carefully and get it right. Give the answer first, then the key reasoning, steps or code. Be precise and complete, but don't pad." },
+    { role: "user", content: `${recent ? `The conversation so far, for context:\n${recent}\n\n` : ""}The problem:\n${problem}` },
+  ];
+  for (const model of models) {
+    let out = "";
+    try {
+      await askServerOnce({ ...reader, model }, ask, (t) => (out += t), 8000);
+      out = visible(out).trim();
+      if (!out) continue;
+      log(`Deep thinking by ${model}`);
+      return `${model} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
+    } catch (err) {
+      log(`Deep thinking with ${model} failed: ${err.message}`);
+    }
+  }
+  return "The bigger brain couldn't be reached just now. Answer as best you can yourself, and say briefly that you couldn't double-check it.";
 }
 
 // Pulls the readable message out of a server's error reply.

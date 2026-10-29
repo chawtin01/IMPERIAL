@@ -10,6 +10,7 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[event: title | YYYY-MM-DD HH:MM | duration like 1h or 30m | place]] when the user asks for a calendar event. Place is optional. The app gives them an Add to Calendar button, with an alert at the start time.
 [[remind: what to remember | YYYY-MM-DD HH:MM]] when the user asks to be reminded of something. Their phone alerts them at that time. For "when I get home" or "when I get to work", use [[remind: what to remember | arrive home]] (or arrive work) instead.
 [[recall: what to look for]] to search the user's earlier chats with you by meaning, when they mention a past conversation or something they told you before.
+[[deep: the whole problem, with every detail and number needed]] for genuinely hard problems: multi-step maths or logic, a big decision with many factors, debugging or writing substantial code, or anything you'd likely get wrong on your own. A much bigger brain works it through and you get its answer. Don't use it for everyday questions or chat.
 [[image: a detailed description of the picture]] when the user asks you to draw, make or generate an image. Describe the subject, style, colours and setting in English. Always use this for pictures, illustrations and concept art: never try to draw one yourself with SVG, HTML, ASCII or a code block.
 [[list: add | list name | item, item]] to add to one of the user's lists (shopping, packing, ideas, anything). Also [[list: tick | name | item]] when something's been got or done, [[list: remove | name | item]], [[list: clear | name]] to take ticked items off, and [[list: show | name]] to see it. Use the list name the user uses, and add to an existing list when one fits.
 [[habit: add | habit, in a few words]] when the user wants to build a daily habit, [[habit: done | habit]] when they say they've done one today, and [[habit: show]] for their streaks.
@@ -24,7 +25,7 @@ You DO have live web access through the search tool. Never say you can't access 
 After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown|deep)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
