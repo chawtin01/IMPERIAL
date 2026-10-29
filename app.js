@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.53.0";
-const BUILD = 128;
+const APP_VERSION = "1.54.0";
+const BUILD = 129;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -783,17 +783,22 @@ async function send(text, { hidden = false } = {}) {
   let server = serverBrain();
   // Files too long for the usual brain go to the long-reading brain, which can take a whole book at once.
   let room = server ? 12000 : 400;
-  const reader = filesLength(current) > room && longReader();
+  // Big writing jobs from the user's files (the next chapter of their book, say) go to Gemini Pro, which
+  // reads the whole thing and writes at length, with the Flash models behind it if Pro is busy.
+  const bookFiles = (current.files ?? []).length + (projects.find((x) => x.id === current.project)?.files?.length ?? 0);
+  const writing = HEAVY_WRITING.test(text) && bookFiles > 0 && longReader();
+  const reader = (filesLength(current) > room || writing) && longReader();
   if (reader) {
-    const models = await longReaderModels(reader);
-    server = { ...reader, model: models[0], models, fallback: server };
+    const models = writing ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader))])] : await longReaderModels(reader);
+    server = { ...reader, model: models[0], models, fallback: server, writer: !!writing };
     room = LONG_ROOM;
+    if (writing) trailStep("Handing this to Gemini Pro, the big writing brain").classList.remove("live");
   } else if (WANTS_ARTIFACT.test(text) && !photo) {
     const big = await builder();
     if (big) server = { ...big, fallback: server };
   }
   const messages = [
-    { role: "system", content: systemPrompt(server?.model, room, text) },
+    { role: "system", content: systemPrompt(server?.model, room, text) + (server?.writer ? WRITER_NOTE : "") },
     // The server has room for more of the chat than the phone does.
     // "/no_think" tells Qwen3 brains to skip their slow reasoning step; other brains don't need it.
     // Older messages reach the brain as the running summary, which saves a lot of the free allowance.
@@ -1508,19 +1513,27 @@ async function longReaderModels(reader) {
   return longModels;
 }
 
+const HEAVY_WRITING = /\b(write|draft|continue|carry on|finish|make|do|start)\b[^.?!]{0,60}\b(chapter|scene|story|novel|book|prologue|epilogue|essay|script|report|dissertation)\b|\b(next|new|following) (chapter|scene)\b/i;
+const WRITER_NOTE = "\n\nThis is a big writing job from the user's own files. Read them closely and match the author's voice, style, tense, point of view, characters and world exactly, and carry on from where the story or piece leaves off. Write the whole piece at full length (a chapter is usually 2,500 to 4,000 words), in one ```doc block whose first line is its title. Keep anything outside the block to a line or two.";
+
+// Gemini's Pro models on the user's key, newest first.
+async function proModels(reader) {
+  try {
+    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
+    const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
+    const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
+    return [...ids.filter((id) => /^gemini-[\d.]+-pro$/.test(id)).sort((a, b) => version(b) - version(a)), "gemini-pro-latest"];
+  } catch {
+    return ["gemini-pro-latest"];
+  }
+}
+
 // Hard problems go to Google's biggest free brain (Gemini Pro), through the user's free Gemini key.
 // If Pro is busy or not on the free tier, the best Flash model thinks it through instead.
 async function deepThink(problem) {
   const reader = longReader();
   if (!reader) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free Gemini key in Settings lets you hand hard problems to Gemini Pro.";
-  let pros = [];
-  try {
-    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
-    const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
-    const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
-    pros = ids.filter((id) => /^gemini-[\d.]+-pro$/.test(id)).sort((a, b) => version(b) - version(a));
-  } catch {}
-  const models = [...new Set([...pros, "gemini-pro-latest", ...(await longReaderModels(reader)).slice(0, 1)])];
+  const models = [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])];
   const recent = (current?.messages ?? []).filter((m) => !m.hidden).slice(-6)
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 600)}`).join("\n\n");
   const ask = [
@@ -1710,7 +1723,7 @@ async function askServer(server, messages, onText) {
 async function askServerSized(server, messages, onText) {
   try {
     // The long-reading brain thinks before it answers, and that counts towards the reply length, so give it more room.
-    return await askServerOnce(server, messages, onText, server.long ? 8000 : replyRoom(server));
+    return await askServerOnce(server, messages, onText, server.writer ? 32000 : server.long ? 8000 : replyRoom(server));
   } catch (err) {
     // Only shrink the reply for a limit on reply length, not on the whole request.
     const limit = err.message.match(/Request too large(?=[\s\S]*(?:OTPM|output))[\s\S]*?Limit (\d+)/);
