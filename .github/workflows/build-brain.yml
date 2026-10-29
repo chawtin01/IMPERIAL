@@ -18,12 +18,18 @@ on:
       hf_user:
         description: Your Hugging Face username
         required: true
+      private:
+        description: Keep the built brain private (the app can only download public brains)
+        type: boolean
+        default: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
+      # Also lets the build read a private source model, such as Opal-1.
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       OUT: dist/${{ inputs.name }}
       LIB: dist/${{ inputs.name }}/${{ inputs.name }}-webgpu.wasm
     steps:
@@ -147,11 +153,9 @@ jobs:
           ls -la "$OUT"
 
       - name: Upload to Hugging Face
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           if [ -z "$HF_TOKEN" ]; then echo "::error::Add a Hugging Face token as the HF_TOKEN repository secret first."; exit 1; fi
           # The hf command's names change between releases, so create the repo through the Python library instead.
-          python -c "from huggingface_hub import create_repo; create_repo('${{ inputs.hf_user }}/${{ inputs.name }}', repo_type='model', exist_ok=True)"
+          python -c "from huggingface_hub import create_repo; create_repo('${{ inputs.hf_user }}/${{ inputs.name }}', repo_type='model', private=${{ inputs.private && 'True' || 'False' }}, exist_ok=True)"
           hf upload "${{ inputs.hf_user }}/${{ inputs.name }}" "$OUT" . --commit-message "Build from ${{ inputs.source_model }} with ${{ inputs.quantization }}"
           echo "Brain URL: https://huggingface.co/${{ inputs.hf_user }}/${{ inputs.name }}" >> "$GITHUB_STEP_SUMMARY"
