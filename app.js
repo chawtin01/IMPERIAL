@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.59.1";
-const BUILD = 137;
+const APP_VERSION = "1.59.2";
+const BUILD = 138;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -689,10 +689,14 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   // Messages too old to send in full are passed on as a summary, so Opal keeps the thread.
   if (current?.summary) text += `\n\nEarlier in this chat (summary of messages no longer shown to you):\n${current.summary}`;
   const project = projects.find((p) => p.id === current?.project);
-  if (current?.files?.length) {
+  // Files only come along when the message is about them. Otherwise a whole book sits in every prompt,
+  // and Opal keeps bringing it up whatever the user is talking about.
+  if (current?.files?.length && filesRelevant(current, query)) {
     const shared = chatFilesContext(current.files, room, query);
     room = Math.max(0, room - shared.length);
     text += shared;
+  } else if (current?.files?.length) {
+    text += `\n\nThe user has shared ${current.files.length > 1 ? "these files" : "this file"} in this chat: ${current.files.map((f) => `"${f.name}"`).join(", ")}. This message isn't about ${current.files.length > 1 ? "them" : "it"}, so ${current.files.length > 1 ? "their" : "its"} text isn't shown. Don't bring ${current.files.length > 1 ? "them" : "it"} up unless the user does.`;
   }
   if (project) text += projectContext(project, room);
   if (cameraOn) text += "\n\nThe user is pointing their phone's camera at something live, and the attached photo is what it sees right now. Answer briefly, in one to three sentences, about what's in view.";
@@ -800,7 +804,7 @@ async function send(text, { hidden = false } = {}) {
   const hugeServer = huge && { ...huge, model: photo ? (nvidiaBrain() ? NVIDIA_VISION[0] : longReader() ? "gemini" : ROUTER_VISION) : huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server, seeing: !!photo };
   // Naming a big file ("in Book Two", "the manuscript") sends the question to Gemini, which reads all of it at once.
   const named = referencedFiles(text, true).filter((f) => fileText(f).length > BIG_ROOM);
-  const reader = (writing || named.length || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
+  const reader = (writing || named.length || (filesRelevant(current, text) && filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
   if (reader) {
     // Gemini Pro takes writing, close reading and hard questions about the files; Flash the rest, and stands in for Pro.
     const pro = writing || deep || CLOSE_READING.test(text);
@@ -1518,6 +1522,30 @@ function clearPhoto() {
 // The text of files shared in chats, loaded from storage when a chat needs it.
 const fileTexts = new Map();
 const fileText = (f) => f.text ?? fileTexts.get(f.id) ?? "";
+// Whether a message is about the chat's files: it names them ("the book", a file's name), they were just shared,
+// or it uses at least two distinctive words that come up again and again in them (a character's name, a place).
+const COMMON_WORDS = new Set("about above after again against being below between could doesn't during every first going great having their there these thing things think those through today tomorrow under until where which while would really thanks thank right maybe still never always something anything nothing everything people little should because before other another years please sorry
+ hello night morning evening feeling better start started")
+  .split(/\s+/));
+const lowerTexts = new Map();
+function filesRelevant(chat, text) {
+  if (!chat?.files?.length || !text) return false;
+  if (referencedFiles(text, true).length || WHOLE_BOOK.test(text) || HEAVY_WRITING.test(text)) return true;
+  if (chat.messages.filter((m) => m.role === "user").slice(-2).some((m) => m.files?.length)) return true;
+  const words = [...new Set(text.toLowerCase().match(/[a-z']{5,}/g) ?? [])].filter((w) => !COMMON_WORDS.has(w));
+  let hits = 0;
+  for (const w of words) {
+    if (chat.files.some((f) => {
+      if (!lowerTexts.get(f.id)) lowerTexts.set(f.id, fileText(f).toLowerCase());
+      const t = lowerTexts.get(f.id);
+      let n = 0;
+      for (let i = t.indexOf(w); i !== -1 && n < 5; i = t.indexOf(w, i + w.length)) n++;
+      return n >= 5;
+    })) hits++;
+    if (hits >= 2) return true;
+  }
+  return false;
+}
 const filesLength = (chat) => (chat?.files ?? []).reduce((n, f) => n + fileText(f).length, 0);
 
 async function loadChatFiles(chat) {
