@@ -32,6 +32,8 @@ def main():
     import generate as g
     from compact_prompt import compact_prompt
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "peft"], check=True)
+    # Kaggle's torchao is too old for peft, which then refuses to start; LoRA doesn't need it.
+    subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchao"])
 
     import torch
     from peft import LoraConfig, get_peft_model
