@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.60.1";
-const BUILD = 142;
+const APP_VERSION = "1.61.0";
+const BUILD = 143;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -651,6 +651,7 @@ function addBubble(role, text, brain = "", photo = null, files = []) {
       { icon: "i-check", label: "Fact-check", run: () => div.msgRef && factCheck(div, div.msgRef) },
       { icon: "i-refresh", label: "Redo", run: () => div.msgRef && redoAnswer(div.msgRef) },
       { icon: "i-pin", label: div.msgRef?.pinned ? "Unpin" : "Pin", run: () => div.msgRef && togglePin(div.msgRef) },
+      { icon: "i-heart", label: div.msgRef?.voice ? "Not quite Opal" : "That's Opal", run: () => div.msgRef && keepVoice(div.msgRef) },
     ]));
     swipeMessage(div, "i-refresh", () => div.msgRef && redoAnswer(div.msgRef));
     div.querySelector(".body").innerHTML = render(text);
@@ -709,6 +710,7 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   text += decisionsContext(query);
   text += peopleContext(query);
   text += conversationCues();
+  text += voiceContext(query);
   if (voiceOn) text += "\n\nThe user is talking to you by voice and hears your reply read aloud. Answer in a few short, natural spoken sentences, with no lists, headings or links.";
   text += rehearsalContext();
   return text;
@@ -6773,6 +6775,33 @@ function quickActions(x, y) {
 }
 
 // Pinned replies sit in a strip under the chat's title; tap one to jump back to it.
+// ---------- Opal's voice ----------
+// Replies the user marks "That's Opal" are kept as examples of how she sounds. Whichever brain is answering is
+// shown a few of them, so she sounds like herself on any model, and they go with the backup to train Opal-1.
+let voiceBank = store.get("voiceBank", []);
+const voiceText = (t) => String(t ?? "").replace(/\[\[[\s\S]*?\]\]/g, "").replace(BRAIN_NOTES, "").trim();
+function keepVoice(msg) {
+  const i = current?.messages.indexOf(msg) ?? -1;
+  const asked = i > 0 && current.messages[i - 1].role === "user" ? current.messages[i - 1] : null;
+  const a = voiceText(msg.content).slice(0, 1200);
+  if (!a) return;
+  voiceBank = voiceBank.filter((v) => v.a !== a);
+  msg.voice = !msg.voice;
+  if (msg.voice) voiceBank.push({ q: voiceText(asked?.content).slice(0, 400), a, at: Date.now() });
+  voiceBank = voiceBank.slice(-60);
+  store.set("voiceBank", voiceBank);
+  store.set("chats", chats);
+}
+// The newest example, plus the ones closest to what's being asked: three in all.
+function voiceContext(query) {
+  if (!voiceBank.length) return "";
+  const words = new Set(query.toLowerCase().match(/[a-z']{4,}/g) ?? []);
+  const score = (v) => ((v.q + " " + v.a).toLowerCase().match(/[a-z']{4,}/g) ?? []).filter((w) => words.has(w)).length;
+  const picked = [...new Set([voiceBank.at(-1), ...[...voiceBank].sort((x, y) => score(y) - score(x))])].slice(0, 3);
+  return "\n\nReplies of yours the user marked as exactly how you should sound. Match their voice, manner and length for this kind of message; don't reuse their content:\n" +
+    picked.map((v) => `${v.q ? `User: ${v.q}\n` : ""}You: ${v.a}`).join("\n---\n");
+}
+
 function togglePin(msg) {
   msg.pinned = !msg.pinned;
   store.set("chats", chats);
