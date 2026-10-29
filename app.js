@@ -8,7 +8,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.55.0";
+const APP_VERSION = "1.57.0";
 const BUILD = 129;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
@@ -796,6 +796,9 @@ async function send(text, { hidden = false } = {}) {
   } else if (WANTS_ARTIFACT.test(text) && !photo) {
     const big = await builder();
     if (big) server = { ...big, fallback: server };
+  } else if (!photo && (nvidiaBrain() || everydayRouter())) {
+    const big = nvidiaBrain() ?? everydayRouter();
+    server = { ...big, model: big.nvidia ? nvidiaModels()[0] : (await routerModelList(big))[0], fallback: server };
   }
   const messages = [
     { role: "system", content: systemPrompt(server?.model, room, text) + (server?.writer ? WRITER_NOTE : "") },
@@ -820,6 +823,13 @@ async function send(text, { hidden = false } = {}) {
     asked.content = [{ type: "text", text: asked.content }, { type: "image_url", image_url: { url: photo.full } }];
     if (server && !server.long) server = { ...server, model: store.get("visionModel", null) || server.model };
   }
+
+  // Bigger tasks get a short plan first, so Opal works through them a tool at a time, then a check of her answer.
+  const plan = server && !voiceOn && !current.rehearsal && store.get("tools", true) && store.get("agent", true)
+    && (deep || MULTI_STEP.test(text) || (text.match(/\?/g) ?? []).length >= 2) ? await makePlan(text, trailStep) : null;
+  if (plan) messages[0].content += `\n\nYour plan for this request. Work through it one tool at a time, skip any step that turns out not to be needed, and answer once you have what you need:\n${plan.map((p, i) => `${i + 1}. ${p}`).join("\n")}`;
+  const toolNotes = []; // what each tool found, for checking the answer
+  let checked = false;
 
   let note = "";      // shown above the answer, e.g. when the server couldn't be reached
   let steps = "";     // the tools Opal used, shown above the answer
@@ -864,6 +874,7 @@ async function send(text, { hidden = false } = {}) {
   };
 
   // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
+  let routerTried = false;
   async function think(onText) {
     // Whether the user left the app during this attempt, which breaks the connection without anything being wrong.
     const awayThink = timesAway;
@@ -910,6 +921,21 @@ async function send(text, { hidden = false } = {}) {
           : /503/.test(failure) ? "Google's servers are busy right now" : NETWORK_DROP.test(failure) ? "the connection dropped while it was reading" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
         room = server ? 12000 : 400;
+        messages[0].content = systemPrompt(server?.model, room, text);
+      }
+    }
+    // The biggest free brain (NVIDIA's, or OpenRouter's on the bigger allowance) answers everyday chats; Groq if it can't.
+    if (server?.router) {
+      let started = false;
+      try {
+        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 4000, { only: 2 });
+        answeredBy = `${model} · ${via}`;
+        return;
+      } catch (err) {
+        if (started || err.name === "AbortError" || leftNow()) throw err;
+        log(`The bigger brain couldn't answer: ${err.message}`);
+        server = server.fallback;
+        routerTried = true;
         messages[0].content = systemPrompt(server?.model, room, text);
       }
     }
@@ -960,17 +986,17 @@ async function send(text, { hidden = false } = {}) {
         // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
         if (leftNow()) throw err;
         const limited = /Server replied 429/.test(err.message);
-        // Every Groq brain is out of allowance (or Groq is down): OpenRouter's biggest free model answers first,
-        // since it's the strongest spare, then Gemini, which has a separate allowance, before the phone does.
-        if (openRouter() && !photo) {
+        // Every Groq brain is out of allowance (or Groq is down): the biggest free brain (NVIDIA, then OpenRouter)
+        // answers first, since it's the strongest spare, then Gemini, which has a separate allowance, before the phone does.
+        if (bigBrain() && !photo && !routerTried) {
           try {
-            const model = await askRouter(messages, (t) => { started = true; onText(t); }, 1600, { only: 2 });
-            answeredBy = `${model} · OpenRouter`;
+            const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 4000, { only: 2 });
+            answeredBy = `${model} · ${via}`;
             note = `*${limited ? "Groq's free allowance is used up for now" : "Groq couldn't be reached"}, so ${routerName(model)} answered.*\n\n`;
             return;
           } catch (routerErr) {
             if (started) throw routerErr;
-            log(`OpenRouter couldn't stand in: ${routerErr.message}`);
+            log(`The bigger brain couldn't stand in: ${routerErr.message}`);
           }
         }
         // Gemini has a separate allowance too, so let it answer before the phone does.
@@ -1064,7 +1090,7 @@ async function send(text, { hidden = false } = {}) {
         }
       }
       if (handoff && !handoff.sent) handoff = null;
-      let call = store.get("tools", true) && step < (findProtocol(text) ? 6 : 3) ? parseToolCall(visible(raw)) : null;
+      let call = store.get("tools", true) && step < (findProtocol(text) ? 6 : plan ? 8 : 3) ? parseToolCall(visible(raw)) : null;
       // Brains often say they can't check live information instead of using the search tool.
       // If that happens and search is available, search for the question anyway.
       if (!call && step === 0 && store.get("tools", true) && canSearch() && SAYS_NO_LIVE_INFO.test(visible(raw))) {
@@ -1090,6 +1116,24 @@ async function send(text, { hidden = false } = {}) {
         call = { name: "image", arg: `${text}. ${described}`.slice(0, 800) };
       }
       if (!call) {
+        // A planned task's answer is checked by a second brain once. If it finds real problems, Opal fixes them.
+        if (plan && !checked && visible(raw).trim()) {
+          checked = true;
+          const checkRow = trailStep("Checking my answer");
+          const problems = await checkAnswer(text, toolNotes, visible(raw).trim());
+          checkRow.classList.replace("live", "done");
+          if (problems) {
+            checkRow.textContent = "Checked my answer: fixing it";
+            log(`Answer check found: ${problems}`);
+            messages.push(
+              { role: "assistant", content: visible(raw).trim() },
+              { role: "user", content: `A careful reviewer checked your answer and found these problems:\n${problems}\n\nGive the whole answer again with them fixed. Use a tool first if you need to check something. Don't mention the review.` },
+            );
+            show("");
+            continue;
+          }
+          checkRow.textContent = "Checked my answer";
+        }
         answer = visible(raw).trim();
         ({ text: answer, facts: suggestions, next } = takeSuggestions(answer));
         break;
@@ -1161,8 +1205,9 @@ async function send(text, { hidden = false } = {}) {
       ring.dataset.state = "thinking";
       messages.push(
         { role: "assistant", content: visible(raw).trim() },
-        { role: "user", content: `Tool result:\n${result}\n\nNow answer my original question.` },
+        { role: "user", content: `Tool result:\n${result}\n\n${plan ? "Take the next step of your plan if one is still needed; otherwise answer my original question." : "Now answer my original question."}` },
       );
+      toolNotes.push(`${call.name}: ${call.arg.slice(0, 120)}\n${result.slice(0, 1500)}`);
     }
   } catch (err) {
     // Running out of free allowance isn't a fault, so say it plainly.
@@ -1541,11 +1586,61 @@ async function proModels(reader) {
   }
 }
 
+// ---------- Planning and checking ----------
+// Requests with several parts, or that need looking things up and weighing them, get a plan of a few steps first.
+const MULTI_STEP = /\b(compare|comparison|research|find out|look into|plan (a|my|the|out)|itinerary|step[- ]by[- ]step|pros and cons|work out|figure out|investigate|which (one|is better|should)|versus|vs\.?|best \w+ (for|to)|and (then|also)|as well as|break (it|this) down)\b/i;
+
+// The Groq brain that plans and checks: a different one from the brain answering where possible, for a fresh eye.
+async function agentBrain() {
+  const server = serverBrain();
+  if (!server) return null;
+  return { ...server, model: (await backupBrain(server)) ?? server.model };
+}
+
+async function makePlan(text, trailStep) {
+  const brain = await agentBrain();
+  if (!brain) return null;
+  const row = trailStep("Planning");
+  let out = "";
+  try {
+    await askServer({ ...brain, maxTokens: 300 }, [
+      { role: "system", content: "You plan the work for a personal assistant that can search the web, read web pages, calculate, check the weather, look things up on Wikipedia, search the user's past chats, find nearby places, use the user's calendar and lists, and hand hard problems to a bigger brain. Given the user's request, reply with 2 to 5 short numbered steps (a few words each, naming the tool where one is needed), ending with the answer step. If the request needs only one step, reply with just: SIMPLE" },
+      { role: "user", content: `${text}${/qwen/i.test(brain.model) ? " /no_think" : ""}` },
+    ], (t) => (out += t));
+  } catch (err) {
+    log(`Planning skipped: ${err.message}`);
+  }
+  const steps = visible(out).split("\n").map((l) => l.match(/^\s*\d+[.)]\s*(.+)/)?.[1]?.replace(/\*\*/g, "").trim()).filter(Boolean).slice(0, 5);
+  if (/^\s*SIMPLE/i.test(visible(out)) || steps.length < 2) { row.remove(); return null; }
+  row.textContent = `Plan: ${steps.join(" → ")}`;
+  row.classList.replace("live", "done");
+  log(`Plan: ${steps.join(" | ")}`);
+  return steps;
+}
+
+// Returns the problems a second brain finds in a draft answer, or "" if it's sound.
+async function checkAnswer(question, notes, draft) {
+  const brain = await agentBrain();
+  if (!brain) return "";
+  let out = "";
+  try {
+    await askServer({ ...brain, maxTokens: 400 }, [
+      { role: "system", content: "You check a personal assistant's answer before the user sees it. Look only for real problems: facts that contradict the tool results, wrong numbers or sums, parts of the question left unanswered, or advice that's unsafe. Ignore style, tone and length. If the answer is sound, reply with just: OK. Otherwise reply with a short bullet list of the problems, nothing else." },
+      { role: "user", content: `The question:\n${question}\n\n${notes.length ? `What the tools found:\n${notes.join("\n\n").slice(0, 6000)}\n\n` : ""}The answer:\n${draft.slice(0, 6000)}${/qwen/i.test(brain.model) ? " /no_think" : ""}` },
+    ], (t) => (out += t));
+  } catch (err) {
+    log(`Answer check skipped: ${err.message}`);
+    return "";
+  }
+  out = visible(out).trim();
+  return !out || /^\W*OK\b/i.test(out) ? "" : out.slice(0, 1200);
+}
+
 // Hard problems go to Google's biggest free brain (Gemini Pro), through the user's free Gemini key.
 // If Pro is busy or not on the free tier, the best Flash model thinks it through instead.
 async function deepThink(problem) {
   const reader = longReader();
-  if (!reader && !openRouter()) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free Gemini or OpenRouter key in Settings lets you hand hard problems to a bigger brain.";
+  if (!reader && !bigBrain()) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free NVIDIA or Gemini key in Settings lets you hand hard problems to a bigger brain.";
   const models = reader ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])] : [];
   const recent = (current?.messages ?? []).filter((m) => !m.hidden).slice(-6)
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 600)}`).join("\n\n");
@@ -1565,16 +1660,16 @@ async function deepThink(problem) {
       log(`Deep thinking with ${model} failed: ${err.message}`);
     }
   }
-  // Gemini is busy or missing: OpenRouter's biggest free open model thinks it through instead.
-  if (openRouter()) {
+  // Gemini is busy or missing: the biggest free open model (NVIDIA's, then OpenRouter's) thinks it through instead.
+  if (bigBrain()) {
     let out = "";
     try {
-      const model = await askRouter(ask, (t) => (out += t), 8000, { only: 2 });
+      const { model } = await askBig(ask, (t) => (out += t), 8000, { only: 2 });
       out = visible(out).trim();
       log(`Deep thinking by ${model}`);
       if (out) return `${routerName(model)} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
     } catch (err) {
-      log(`Deep thinking on OpenRouter failed: ${err.message}`);
+      log(`Deep thinking on the bigger brain failed: ${err.message}`);
     }
   }
   return "The bigger brain couldn't be reached just now. Answer as best you can yourself, and say briefly that you couldn't double-check it.";
@@ -1640,7 +1735,91 @@ async function askRouter(messages, onText, maxTokens, { only } = {}) {
   }
   throw failure ?? new Error("no free OpenRouter model answered");
 }
-const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free model" : shortModel(model).replace(/:free$/, "");
+// An account that has ever bought $10 of credit gets 1,000 free requests a day instead of 50, which is enough for
+// OpenRouter's biggest free model to answer every chat, with Groq behind it. Checked once a day.
+function everydayRouter() {
+  const router = openRouter();
+  if (!router) return null;
+  const tier = store.get("routerTier", null);
+  if (!tier || tier.key !== router.key.slice(-6) || Date.now() - tier.at > 86400000) {
+    fetch(`${router.url}/v1/key`, { headers: { Authorization: `Bearer ${router.key}` } }).then((r) => r.json())
+      .then((j) => store.set("routerTier", { key: router.key.slice(-6), at: Date.now(), paid: j.data?.is_free_tier === false }))
+      .catch((err) => log(`Couldn't check the OpenRouter allowance: ${err.message}`));
+  }
+  return tier?.paid && tier.key === router.key.slice(-6) ? router : null;
+}
+const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free model" : shortModel(model).replace(/:free$|-instruct(-\d+)?$|-v\d+$/g, "");
+
+// ---------- NVIDIA ----------
+// NVIDIA's developer API (build.nvidia.com) lends out its biggest models free, with no card and no daily cap,
+// only about 40 requests a minute. That's enough for the biggest one to answer every chat.
+// If a model isn't on the user's account yet (NVIDIA wants some families registered first), the next is tried.
+const NVIDIA_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "mistralai/mistral-large-3-675b-instruct-2512",
+  "nvidia/llama-3.1-nemotron-ultra-253b-v1", "nvidia/nemotron-3-super-120b-a12b"];
+function nvidiaBrain() {
+  const key = store.get("nvidiaKey", "").trim();
+  return key ? { url: "https://integrate.api.nvidia.com", key, router: true, nvidia: true } : null;
+}
+function nvidiaModels() {
+  const skip = store.get("nvidiaSkip", {});
+  const ok = NVIDIA_MODELS.filter((id) => !(skip[id] > Date.now()));
+  return ok.length ? ok : NVIDIA_MODELS;
+}
+async function askNvidia(messages, onText, maxTokens, { only } = {}) {
+  const brain = nvidiaBrain();
+  let failure = null;
+  for (const model of nvidiaModels().slice(0, only ?? 4)) {
+    let started = false;
+    try {
+      await askServerOnce({ ...brain, model }, messages, (t) => { started = true; onText(t); }, maxTokens);
+      return model;
+    } catch (err) {
+      if (started || err.name === "AbortError") throw err;
+      failure = err;
+      log(`NVIDIA ${model} failed: ${err.message}`);
+      // Not on this account, or retired: leave it out for a day.
+      if (/Server replied (403|404)/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 86400000 });
+      if (/Server replied 401/.test(err.message)) break;
+    }
+  }
+  throw failure ?? new Error("no NVIDIA model answered");
+}
+
+// The biggest free brain that's set up: NVIDIA (no daily cap), then OpenRouter (50 a day, or 1,000 with credit).
+const bigBrain = () => nvidiaBrain() ?? openRouter();
+async function askBig(messages, onText, maxTokens, opts = {}) {
+  let started = false;
+  const on = (t) => { started = true; onText(t); };
+  let failure = null;
+  if (nvidiaBrain()) {
+    try {
+      return { model: await askNvidia(messages, on, maxTokens, opts), via: "NVIDIA" };
+    } catch (err) {
+      if (started || err.name === "AbortError") throw err;
+      failure = err;
+    }
+  }
+  if (openRouter()) return { model: await askRouter(messages, on, maxTokens, opts), via: "OpenRouter" };
+  throw failure ?? new Error("there's no bigger brain set up");
+}
+
+// NVIDIA doesn't take requests straight from web pages, so if Safari blocks one, its requests go through
+// the user's own notification service (Settings › Notifications), which passes them on and keeps nothing.
+async function brainFetch(server, path, init) {
+  const direct = `${apiBase(server)}${path}`;
+  if (!server.nvidia || !store.get("nvidiaRelay", false)) {
+    try {
+      return await fetch(direct, init);
+    } catch (err) {
+      if (!server.nvidia || err.name === "AbortError" || init.signal?.aborted) throw err;
+      if (!pushOn()) throw new Error("NVIDIA needs Opal's notification service to pass its requests on. Turn notifications on in Settings › Notifications");
+      log("NVIDIA blocked a direct request, so it goes through the notification service from now on");
+      store.set("nvidiaRelay", true);
+    }
+  }
+  return fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
+    body: JSON.stringify({ token: store.get("pushToken", ""), key: server.key, url: direct, payload: JSON.parse(init.body) }) });
+}
 
 // Pulls the readable message out of a server's error reply.
 function plainError(message) {
@@ -1835,7 +2014,7 @@ async function askServerOnce(server, messages, onText, maxTokens) {
   // and OpenRouter's free brains, which are big and often queued, get one.
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.router ? 60000 : 20000);
-  const res = await fetch(`${apiBase(server)}/chat/completions`, {
+  const res = await brainFetch(server, "/chat/completions", {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
     headers: { "Content-Type": "application/json", ...(server.key ? { Authorization: `Bearer ${server.key}` } : {}) },
@@ -2947,6 +3126,7 @@ function openSheet() {
   renderProtocols();
   renderThemes();
   $("deep").checked = store.get("deepThinking", false);
+  $("agent").checked = store.get("agent", true);
   $("tools").checked = store.get("tools", true);
   const server = serverBrain();
   $("model-info").textContent = server
@@ -2957,6 +3137,7 @@ function openSheet() {
   $("server-key").value = store.get("serverKey", "");
   $("long-key").value = store.get("longKey", "");
   $("router-key").value = store.get("routerKey", "");
+  $("nvidia-key").value = store.get("nvidiaKey", "");
   $("server-model").value = store.get("serverModel", "");
   show("sheet");
 }
@@ -3357,7 +3538,7 @@ function feelingsContext() {
 
 // ---------- Backup ----------
 // Everything in one file the user saves to iCloud Drive: chats, memories, settings and shared files' text.
-const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "lockId"];
+const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "nvidiaKey", "lockId"];
 async function backup() {
   const data = {};
   for (let i = 0; i < localStorage.length; i++) {
@@ -3861,12 +4042,12 @@ async function secondOpinion(bubble, msg) {
   if (other) brains.push({ ...server, model: other });
   const big = await builder();
   if (big) brains.push({ ...big, model: big.models[0] });
-  const router = openRouter();
-  if (router) brains.push({ ...router, model: (await routerModelList(router))[0] });
-  if (brains.length < 2) return alert("Second opinions need at least two brains. Add a Gemini or OpenRouter key in Settings › Bigger brains.");
+  const huge = bigBrain();
+  if (huge) brains.push({ ...huge, model: huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0] });
+  if (brains.length < 2) return alert("Second opinions need at least two brains. Add an NVIDIA or Gemini key in Settings.");
   const status = document.createElement("div");
   status.className = "check";
-  status.innerHTML = render(`*Asking ${brains.length} brains: ${brains.map((b) => shortModel(b.model)).join(", ")}…*`);
+  status.innerHTML = render(`*Asking ${brains.length} brains: ${brains.map((b) => b.router ? routerName(b.model) : shortModel(b.model)).join(", ")}…*`);
   bubble.querySelector(".actions").after(status);
   busy = true;
   try {
@@ -3874,7 +4055,7 @@ async function secondOpinion(bubble, msg) {
       let out = "";
       const asked = [opalSystem(b.model), ...history.map((m) => ({ ...m }))];
       if (/qwen/i.test(b.model)) asked.at(-1).content += " /no_think";
-      if (b.router) await askRouter(asked, (t) => (out += t), 1600, { only: 2 });
+      if (b.router) await askBig(asked, (t) => (out += t), 4000, { only: 2 });
       else await askServer({ ...b }, asked, (t) => (out += t));
       return { model: b.router ? routerName(b.model) : shortModel(b.model), text: visible(out).trim() };
     }));
@@ -7466,7 +7647,8 @@ $("use-server").onchange = () => store.set("useServer", $("use-server").checked)
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
 $("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModels = null; };
-$("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; };
+$("nvidia-key").onchange = () => { store.set("nvidiaKey", $("nvidia-key").value.trim()); store.set("nvidiaSkip", {}); };
+$("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; everydayRouter(); };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("list-models").onclick = async () => {
   const ul = $("models");
@@ -7721,6 +7903,7 @@ $("routines-now").onclick = async (e) => {
 renderLinks();
 $("recap-now").onclick = () => { if (busy) return; startRecap(); };
 $("deep").onchange = () => store.set("deepThinking", $("deep").checked);
+$("agent").onchange = () => store.set("agent", $("agent").checked);
 $("tools").onchange = () => store.set("tools", $("tools").checked);
 $("project-back").onclick = closeProject;
 $("project-delete").onclick = deleteProject;
