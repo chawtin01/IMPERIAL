@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=144">
+  <link rel="stylesheet" href="style.css?v=145">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -21,8 +21,9 @@
     <h1 class="wordmark boot"><span class="rule"></span><span class="word">IMPERIAL</span><span class="rule r"></span></h1>
     <p class="boot-line"><span>Initialising Opal</span></p>
     <p id="splash-note" class="muted" hidden>Still starting. Check you're online.</p>
+    <button id="splash-retry" class="pill" type="button" hidden onclick="location.reload()">Try again</button>
   </section>
-  <script>setTimeout(() => { const n = document.getElementById("splash-note"); if (n) n.hidden = false; }, 15000);</script>
+  <script>setTimeout(() => { for (const id of ["splash-note", "splash-retry"]) { const n = document.getElementById(id); if (n) n.hidden = false; } }, 15000);</script>
 
   <!-- First launch: model download -->
   <section id="setup" class="screen center" hidden>
@@ -712,6 +713,8 @@
     <div class="ring big"></div>
     <p>IMPERIAL is locked</p>
     <button id="unlock" class="pill">Unlock with Face ID</button>
+    <button id="lock-code" class="text" type="button">Use backup code</button>
+    <small id="lock-note" class="muted"></small>
   </div>
 
   <!-- Opal speaking up unprompted -->
@@ -744,7 +747,40 @@
     const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
     const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=144"); };
+    // The backup code also opens the in-app Face ID lock (app.js), so Face ID trouble never shuts the owner out.
+    const backupOk = async (raw) => {
+      const code = String(raw ?? "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+      if (!code) return false;
+      const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return hash === BACKUP;
+    };
+    window.backupCodeOk = backupOk;
+    // If the app's code can't load (a bad connection mid-update, say), say so and offer a way out, not a blank screen.
+    // "Repair" clears IMPERIAL's saved copy of its own files (never your chats) and fetches them afresh.
+    const failed = (err) => {
+      console.error(err);
+      const splash = document.getElementById("splash");
+      splash.hidden = false;
+      splash.querySelector(".boot-line span").textContent = "Opal couldn't start";
+      const note = document.getElementById("splash-note");
+      note.hidden = false;
+      note.textContent = navigator.onLine ? `Something went wrong loading the app (${err?.message ?? err}).` : "You're offline, and part of the app isn't saved on this iPhone yet.";
+      const retry = document.getElementById("splash-retry");
+      retry.hidden = false;
+      const repair = document.createElement("button");
+      repair.className = "text";
+      repair.type = "button";
+      repair.textContent = "Repair and reload";
+      repair.onclick = async () => {
+        try {
+          for (const r of (await navigator.serviceWorker?.getRegistrations?.()) ?? []) await r.unregister();
+          for (const k of await caches.keys()) if (!k.startsWith("webllm") && k !== "imperial-push") await caches.delete(k);
+        } catch {}
+        location.reload();
+      };
+      retry.after(repair);
+    };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=145").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {
@@ -769,10 +805,9 @@
         }
       };
       document.getElementById("gate-code").onclick = async () => {
-        const code = (prompt("Backup code") ?? "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+        const code = prompt("Backup code");
         if (!code) return;
-        const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-        if (hash === BACKUP) owned(); else note("That code isn't right.");
+        if (await backupOk(code)) owned(); else note("That code isn't right.");
       };
     }
   </script>

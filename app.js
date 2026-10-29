@@ -1,4 +1,3 @@
-import { CreateMLCEngine, prebuiltAppConfig, deleteModelAllInfoInCache } from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm";
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { runPython } from "./python.js";
@@ -9,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.62.0";
-const BUILD = 144;
+const APP_VERSION = "1.63.0";
+const BUILD = 145;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -21,13 +20,31 @@ const CUSTOM_MODELS = HF_USER ? [{
   required_features: ["shader-f16"],
   overrides: { context_window_size: 2048 },
 }] : [];
-const APP_CONFIG = { ...prebuiltAppConfig, model_list: [...prebuiltAppConfig.model_list, ...CUSTOM_MODELS] };
+// WebLLM (the on-phone brain) comes from jsDelivr, and is only fetched when the phone brain is needed,
+// so a slow or unreachable download can't stop IMPERIAL opening when a server brain answers.
+let webllm = null;
+async function loadWebLLM() {
+  if (!webllm) {
+    const lib = await import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm");
+    webllm = { ...lib, appConfig: { ...lib.prebuiltAppConfig, model_list: [...lib.prebuiltAppConfig.model_list, ...CUSTOM_MODELS] } };
+  }
+  return webllm;
+}
 
 const $ = (id) => document.getElementById(id);
 const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { storageFull(k, v); } },
 };
+// Safari keeps about 5 MB for a web app. When that's full, nothing new is saved, so make room by dropping
+// the diagnostics log (the one thing that's safe to lose) and try again. If it's still full, say so once.
+let warnedFull = false;
+function storageFull(k, v) {
+  try { localStorage.removeItem("log"); localStorage.setItem(k, JSON.stringify(v)); return; } catch {}
+  if (warnedFull || k === "log") return;
+  warnedFull = true;
+  setTimeout(() => alert("IMPERIAL's storage on this iPhone is full, so new messages might not be kept. Make a safe copy in Settings, then delete some old chats (ones with photos take the most room)."), 500);
+}
 
 let engine = null;
 let modelName = "";
@@ -277,7 +294,7 @@ async function startup() {
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
 // Download them one at a time into the same cache first, so WebLLM finds them all there.
 async function prefetchWeights(id, onProgress) {
-  const record = APP_CONFIG.model_list.find((m) => m.model_id === id);
+  const record = (await loadWebLLM()).appConfig.model_list.find((m) => m.model_id === id);
   let base = record.model + (record.model.endsWith("/") ? "" : "/");
   if (!/\/resolve\/.+\//.test(base)) base += "resolve/main/";
   const cache = await caches.open("webllm/model");
@@ -318,8 +335,9 @@ async function startEngine(id, onProgress) {
   try {
     await prefetchWeights(id, onProgress);
     log("Download complete, loading into the GPU");
+    const { CreateMLCEngine, appConfig } = await loadWebLLM();
     engine = await CreateMLCEngine(id, {
-      appConfig: APP_CONFIG,
+      appConfig,
       logLevel: "INFO",
       initProgressCallback: (r) => {
         onProgress(r.progress ?? 0, r.text);
@@ -716,7 +734,41 @@ function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "")
   return text;
 }
 
-async function send(text, { hidden = false } = {}) {
+// Whatever goes wrong while answering, Opal mustn't be left stuck "thinking" with the send button turned to stop.
+// The question is already saved, so put things back and offer to answer it again.
+async function send(text, opts) {
+  const before = busy;
+  try {
+    return await answerTurn(text, opts);
+  } catch (err) {
+    log(`Answer failed: ${err.message}${err.stack ? ` (${err.stack.split("\n").find((l) => /app\.js|tools\.js/.test(l))?.trim() ?? ""})` : ""}`);
+    if (before) return "";
+    busy = false;
+    setSendMode(false);
+    store.set("answering", false);
+    const bubble = [...document.querySelectorAll("#messages .msg.opal")].at(-1);
+    const ring = bubble?.querySelector(".ring.pulse");
+    if (ring) {
+      ring.classList.remove("pulse");
+      delete ring.dataset.state;
+      bubble.querySelector(".trail")?.remove();
+      bubble.querySelector(".body")?.classList.remove("streaming");
+      const note = document.createElement("p");
+      note.className = "muted turn-error";
+      note.textContent = `Something went wrong on my side (${plainError(err.message)}).`;
+      bubble.querySelector(".body")?.after(note);
+    }
+    if (current) {
+      current.updated = Date.now();
+      store.set("chats", chats);
+      updateEmpty();
+      offerToFinish(current);
+    }
+    return "";
+  }
+}
+
+async function answerTurn(text, { hidden = false } = {}) {
   text = text.trim();
   const photo = pendingPhoto;
   const files = pendingFiles;
@@ -1065,6 +1117,7 @@ async function send(text, { hidden = false } = {}) {
     store.set("answering", false);
   }
 
+  let lastRaw = ""; // what's arrived of the current step, kept if the answer is cut off
   try {
     for (let step = 0; ; step++) {
       let raw = "";
@@ -1072,13 +1125,14 @@ async function send(text, { hidden = false } = {}) {
       // If that happens, wait until IMPERIAL is open again and start this step over.
       for (let attempt = 0; ; attempt++) {
         const awayBefore = timesAway;
-        raw = "";
+        raw = lastRaw = "";
         // With the mainframe on, leaving the app hands this step to it, so the answer is ready on return.
         handoff = attempt === 0 && server && !server.long && !photo && /groq\.com/.test(server.url) && mainframeOn()
           ? { id: crypto.randomUUID(), chat: current.id, messages, model: server.model, question: text } : null;
         try {
           await think((t) => {
             raw += t;
+            lastRaw = raw;
             // Hold back what might be a tool line; show everything else as it arrives.
             if (!mightBeToolCall(visible(raw))) { show(withoutSuggestions(visible(raw))); onStream?.(step, withoutSuggestions(visible(raw))); }
           });
@@ -1251,10 +1305,15 @@ async function send(text, { hidden = false } = {}) {
       toolNotes.push(`${call.name}: ${call.arg.slice(0, 120)}\n${result.slice(0, 1500)}`);
     }
   } catch (err) {
+    // Keep what had already arrived rather than throw it away with the error.
+    const kept = withoutSuggestions(visible(lastRaw)).trim();
+    if (!answer && kept && !mightBeToolCall(kept)) answer = kept;
     // Running out of free allowance isn't a fault, so say it plainly.
     const spent = err.message.match(/every brain on the server has used its free allowance for now(?:\. (.*))?/);
-    answer += spent ? `\n\n(Something went wrong: every free brain is out of allowance for now.${spent[1] ? ` ${spent[1]}, so try again then` : " Try again in a little while"}${longReader() ? "" : ", or add a free Gemini key in Settings › Long reading so there's always a spare"}.)`
-      : `\n\n(Something went wrong: ${err.message})`;
+    const stopped = err.name === "AbortError" && controller?.signal.aborted;
+    if (stopped) answer += answer ? "" : "*Stopped.*";
+    else answer += spent ? `\n\n(Something went wrong: every free brain is out of allowance for now.${spent[1] ? ` ${spent[1]}, so try again then` : " Try again in a little while"}${longReader() ? "" : ", or add a free Gemini key in Settings › Long reading so there's always a spare"}.)`
+      : `\n\n(Something went wrong: ${plainError(err.message)})`;
   }
   // A reply that stops inside a block hit the brain's length limit. Close the block and say so.
   if (answer.split("```").length % 2 === 0) {
@@ -1645,7 +1704,7 @@ async function longReaderModels(reader) {
   if (longModels) return longModels;
   const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
   try {
-    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
+    const res = await fetch(`${reader.url}/models`, { signal: quickLimit(), headers: { Authorization: `Bearer ${reader.key}` } });
     const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
     const pick = (re) => ids.filter((id) => re.test(id)).sort((a, b) => version(b) - version(a));
     longModels = [...pick(/^gemini-[\d.]+-flash$/), ...pick(/^gemini-[\d.]+-flash-lite$/), ...pick(/^gemini-[\d.]+-flash-preview[\w-]*$/)];
@@ -1662,7 +1721,7 @@ const WRITER_NOTE = "\n\nThis is a big writing job from the user's own files. Re
 // Gemini's Pro models on the user's key, newest first.
 async function proModels(reader) {
   try {
-    const res = await fetch(`${reader.url}/models`, { headers: { Authorization: `Bearer ${reader.key}` } });
+    const res = await fetch(`${reader.url}/models`, { signal: quickLimit(), headers: { Authorization: `Bearer ${reader.key}` } });
     const ids = (await res.json()).data.map((m) => m.id.replace(/^models\//, ""));
     const version = (id) => Number(id.match(/gemini-([\d.]+)/)?.[1] ?? 0);
     return [...ids.filter((id) => /^gemini-[\d.]+-pro$/.test(id)).sort((a, b) => version(b) - version(a)), "gemini-pro-latest"];
@@ -1847,7 +1906,7 @@ async function routerModelList(router) {
   const size = (m) => Math.max(0, ...[...m.id.matchAll(/(\d+(?:\.\d+)?)b(?![a-z])/gi)].map((x) => Number(x[1])),
     ...ROUTER_SIZES.filter(([re]) => re.test(m.id)).map(([, n]) => n));
   try {
-    const res = await fetch(`${router.url}/v1/models`, { headers: { Authorization: `Bearer ${router.key}` } });
+    const res = await fetch(`${router.url}/v1/models`, { signal: quickLimit(), headers: { Authorization: `Bearer ${router.key}` } });
     routerModels = (await res.json()).data
       .filter((m) => m.id.endsWith(":free") && !/embed|rerank|voice|tts|whisper|guard/i.test(m.id)
         && (m.architecture?.output_modalities ?? ["text"]).includes("text"))
@@ -2072,6 +2131,9 @@ async function brainFetch(server, path, init) {
   return res;
 }
 
+// Looking up a server's list of brains happens before an answer, so a slow server can't hold the answer up for long.
+const quickLimit = () => AbortSignal.timeout?.(10000);
+
 // Pulls the readable message out of a server's error reply.
 function plainError(message) {
   return (message.match(/"message":\s*"([^"]+)/)?.[1] ?? message).slice(0, 140);
@@ -2084,7 +2146,7 @@ function apiBase(server) {
 
 async function findVisionModel(server) {
   try {
-    const res = await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} });
+    const res = await fetch(`${server.url}/v1/models`, { signal: quickLimit(), headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} });
     const ids = (await res.json()).data.map((m) => m.id);
     return ids.find((id) => id !== server.model && /vision|[-_/]vl|scout|maverick|llama-4|gemma-3|omni|pixtral|llava/i.test(id)) ?? null;
   } catch {
@@ -2156,7 +2218,7 @@ const HELPER_BRAINS = ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "meta-llama
 async function helperBrain(server) {
   if (!/groq\.com/.test(server.url)) return server.model;
   try {
-    serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
+    serverModels ??= await fetch(`${server.url}/v1/models`, { signal: quickLimit(), headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
       .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
   } catch {}
   return HELPER_BRAINS.find((id) => serverModels?.includes(id) && id !== server.model && !resting(id)) ?? server.model;
@@ -2172,7 +2234,7 @@ function soonestBack(onServer) {
   return model ? { model, at } : null;
 }
 // Safari says "Load failed" and Chrome "Failed to fetch" when the connection drops mid-request.
-const NETWORK_DROP = /Load failed|Failed to fetch|NetworkError|network connection was lost/i;
+const NETWORK_DROP = /Load failed|Failed to fetch|NetworkError|network connection was lost|went quiet mid-answer/i;
 
 function resting(model) {
   const rest = store.get("resting", {});
@@ -2197,7 +2259,7 @@ function restFor(model, message) {
 async function backupBrain(server) {
   if (server.long || server.router) return null;
   try {
-    serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
+    serverModels ??= await fetch(`${server.url}/v1/models`, { signal: quickLimit(), headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
       .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
   } catch {
     serverModels = [];
@@ -2284,8 +2346,17 @@ async function askServerOnce(server, messages, onText, maxTokens) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  // A connection can go silent mid-answer without ever closing, which would leave Opal "thinking" for good.
+  // If nothing arrives for a while, give up on it, and the answer is tried again like a dropped connection.
+  const quiet = server.long ? 150000 : 60000;
   for (;;) {
-    const { value, done } = await reader.read();
+    let stall;
+    const { value, done } = await Promise.race([reader.read(), new Promise((_, fail) => {
+      stall = setTimeout(() => fail(new Error("The brain went quiet mid-answer")), quiet);
+    })]).catch((err) => {
+      reader.cancel().catch(() => {});
+      throw err;
+    }).finally(() => clearTimeout(stall));
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split("\n");
@@ -4975,22 +5046,45 @@ async function setLock(on) {
   $("lock-app").checked = lockOn();
 }
 
-async function unlock() {
+// A second Face ID request while one is showing makes Safari refuse both, so a double tap shares the first.
+let unlocking = null;
+let unlockError = "";
+function unlock() {
+  return (unlocking ??= askFaceId().finally(() => (unlocking = null)));
+}
+async function askFaceId() {
   const id = store.get("lockId", null);
   if (!id) {
     alert("Turn on Face ID in Settings first, so IMPERIAL has a passkey to check.");
     return false;
   }
+  const ask = () => navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials: [{ type: "public-key", id: fromBase64(id) }],
+    userVerification: "required",
+    timeout: 60000,
+  } });
+  const started = Date.now();
   try {
-    await navigator.credentials.get({ publicKey: {
-      challenge: crypto.getRandomValues(new Uint8Array(32)),
-      allowCredentials: [{ type: "public-key", id: fromBase64(id) }],
-      userVerification: "required",
-      timeout: 60000,
-    } });
+    await ask();
+    unlockError = "";
     return true;
   } catch (err) {
-    log(`Unlock failed: ${err.message}`);
+    log(`Unlock failed: ${err.name}: ${err.message}`);
+    // Just back from the background, Safari can turn Face ID down at once before the page has focus.
+    // A refusal that quick isn't the user cancelling, so ask once more.
+    if (err.name === "NotAllowedError" && Date.now() - started < 700 && document.hasFocus?.() !== false) {
+      await sleep(400);
+      try {
+        await ask();
+        unlockError = "";
+        return true;
+      } catch (again) {
+        log(`Unlock failed again: ${again.name}: ${again.message}`);
+      }
+    }
+    unlockError = err.name === "NotAllowedError" ? "Face ID didn't go through. Tap to try again, or use your backup code."
+      : `Face ID couldn't start (${err.message}). Try again, or use your backup code.`;
     return false;
   }
 }
@@ -8034,13 +8128,25 @@ $("new-btn").onclick = () => { if (Date.now() - ($("new-btn").pressedAt ?? 0) > 
 longPress($("new-btn"), (x, y) => { $("new-btn").pressedAt = Date.now(); quickActions(x, y); });
 $("menu-btn").onclick = openSheet;
 $("unlock").onclick = async () => {
-  if (!(await unlock())) return;
+  $("lock-note").textContent = "";
+  if (!(await unlock())) return ($("lock-note").textContent = unlockError);
+  openUp();
+};
+// The owner's backup code opens the lock too, so Face ID trouble never shuts them out.
+$("lock-code").onclick = async () => {
+  const code = prompt("Backup code");
+  if (!code) return;
+  if (await window.backupCodeOk?.(code)) openUp();
+  else $("lock-note").textContent = "That code isn't right.";
+};
+function openUp() {
+  $("lock-note").textContent = "";
   lockNeeded = false;
   $("lock").hidden = true;
   const intro = introAfterUnlock && document.body.dataset.screen === "home" ? startUp() : Promise.resolve();
   introAfterUnlock = false;
   if (briefDue()) intro.then(() => { if (briefDue()) runBrief(); });
-};
+}
 $("lock-app").onchange = (e) => setLock(e.target.checked);
 $("copy-owner").onclick = (e) => { navigator.clipboard?.writeText(store.get("lockId", "")); e.target.textContent = "Copied. Send it to Claude"; };
 $("brief-close").onclick = () => (briefFrom === "home" ? openHome() : openList());
@@ -8554,7 +8660,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if (navigator.storage?.persist) navigator.storage.persist();
 // Qwen3 4B (4-bit) can't run in Safari. Free the 2.3 GB it took, once.
 if (!store.get("removed4B", false)) {
-  deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC", APP_CONFIG).then(() => store.set("removed4B", true), () => {});
+  setTimeout(() => loadWebLLM().then(({ deleteModelAllInfoInCache, appConfig }) => deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC", appConfig))
+    .then(() => store.set("removed4B", true), () => {}), 30000);
 }
 startup();
 setTimeout(dailySafeCopy, 20000);
