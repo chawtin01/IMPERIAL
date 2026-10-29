@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.59.2";
-const BUILD = 138;
+const APP_VERSION = "1.59.3";
+const BUILD = 139;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1524,8 +1524,7 @@ const fileTexts = new Map();
 const fileText = (f) => f.text ?? fileTexts.get(f.id) ?? "";
 // Whether a message is about the chat's files: it names them ("the book", a file's name), they were just shared,
 // or it uses at least two distinctive words that come up again and again in them (a character's name, a place).
-const COMMON_WORDS = new Set("about above after again against being below between could doesn't during every first going great having their there these thing things think those through today tomorrow under until where which while would really thanks thank right maybe still never always something anything nothing everything people little should because before other another years please sorry
- hello night morning evening feeling better start started")
+const COMMON_WORDS = new Set("about above after again against being below between could doesn't during every first going great having their there these thing things think those through today tomorrow under until where which while would really thanks thank right maybe still never always something anything nothing everything people little should because before other another years please sorry hello night morning evening feeling better start started"
   .split(/\s+/));
 const lowerTexts = new Map();
 function filesRelevant(chat, text) {
