@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.59.4";
-const BUILD = 140;
+const APP_VERSION = "1.60.0";
+const BUILD = 141;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1926,11 +1926,34 @@ function nvidiaBrain() {
   const key = store.get("nvidiaKey", "").trim();
   return key ? { url: "https://integrate.api.nvidia.com", key, router: true, nvidia: true } : null;
 }
-// Everyday chats start with Mistral Large 3, which answers straight away. Nemotron Ultra thinks before it answers,
-// which is slower but better on hard problems, so it goes first for those (the deep tool, Think deeply).
+// NVIDIA retires models (Mistral Large 3 went in July 2026), so the everyday brain, a big one that answers straight
+// away, is the first of these families that NVIDIA lists now, newest version first. The list is read once a day.
+const NVIDIA_EVERYDAY = [/deepseek-v\d/, /kimi-k2/, /glm-5/, /mistral-large-[3-9]/, /qwen3[\w.-]*-(235|397|480)b/, /mistral-large/, /mistral-medium/];
+let catalogAsked = 0;
+function nvidiaEveryday() {
+  const listed = store.get("nvidiaCatalog", null);
+  if (!(listed?.at > Date.now() - 86400000) && Date.now() - catalogAsked > 600000) {
+    catalogAsked = Date.now();
+    const brain = nvidiaBrain();
+    if (brain) brainFetch(brain, "/models", { method: "GET", headers: { Authorization: `Bearer ${brain.key}` } })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`Server replied ${res.status}`))))
+      .then((data) => store.set("nvidiaCatalog", { at: Date.now(), ids: (data.data ?? []).map((m) => m.id) }))
+      .catch((err) => log(`NVIDIA's model list couldn't be read: ${err.message}`));
+  }
+  const skip = store.get("nvidiaSkip", {});
+  const ids = (listed?.ids ?? []).filter((id) => !(skip[id] > Date.now()) && !/embed|guard|reward|safety|thinking|vl\b|vision|coder|base/i.test(id));
+  for (const family of NVIDIA_EVERYDAY) {
+    const found = ids.filter((id) => family.test(id)).sort().reverse();
+    if (found.length) return found;
+  }
+  return [];
+}
+// Everyday chats start with the everyday brain. Nemotron Ultra thinks before it answers, which is slower but better
+// on hard problems, so it goes first for those (the deep tool, Think deeply).
 function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const skip = store.get("nvidiaSkip", {});
-  const order = thinker ? NVIDIA_MODELS : [NVIDIA_MODELS[1], NVIDIA_MODELS[0], ...NVIDIA_MODELS.slice(2)];
+  const everyday = nvidiaEveryday().slice(0, 2);
+  const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1, 2), NVIDIA_MODELS[0], ...NVIDIA_MODELS])];
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
 }
@@ -1973,7 +1996,7 @@ const BRAIN_NAMES = {
   "meta/llama-4-maverick-17b-128e-instruct": "Llama 4 Maverick",
 };
 function whoAmI(messages, model) {
-  const line = `\n\n(The brain answering this message is ${BRAIN_NAMES[model] ?? model}. If asked which model you are, say that.)`;
+  const line = `\n\n(The brain answering this message is ${BRAIN_NAMES[model] ?? model.split("/").pop()}. If asked which model you are, say that.)`;
   return messages[0]?.role === "system" && typeof messages[0].content === "string"
     ? [{ ...messages[0], content: messages[0].content + line }, ...messages.slice(1)]
     : messages;
@@ -1981,7 +2004,7 @@ function whoAmI(messages, model) {
 async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, models } = {}) {
   const brain = nvidiaBrain();
   let failure = null;
-  for (const model of (models ?? (vision ? NVIDIA_VISION : nvidiaModels(thinker))).slice(0, only ?? 4)) {
+  for (const model of (models ?? (vision ? NVIDIA_VISION.filter((id) => !(store.get("nvidiaSkip", {})[id] > Date.now())) : nvidiaModels(thinker))).slice(0, only ?? 4)) {
     let started = false;
     try {
       const feed = heldUntilVisible(onText, () => (started = true));
@@ -1995,6 +2018,8 @@ async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, m
       log(`NVIDIA ${model} failed: ${err.message}`);
       // Not on this account, or retired: leave it out for a day.
       if (/Server replied (403|404)/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 86400000 });
+      // Retired for good: leave it out for a year.
+      if (/Server replied 410/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 365 * 86400000 });
       if (/Server replied 401/.test(err.message)) break;
     }
   }
@@ -2035,7 +2060,7 @@ async function brainFetch(server, path, init) {
     }
   }
   const res = await fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
-    body: JSON.stringify({ token: store.get("pushToken", ""), key: server.key, url: direct, payload: JSON.parse(init.body) }) });
+    body: JSON.stringify({ token: store.get("pushToken", ""), key: server.key, url: direct, method: init.method, payload: init.body ? JSON.parse(init.body) : null }) });
   // A notification service set up before 1.57 doesn't know /brain and just says it's running.
   if (res.ok && /text\/plain/.test(res.headers.get("Content-Type") ?? "")) {
     throw new Error("Server replied 503: the notification service needs updating to pass NVIDIA's requests on. In Settings › Notifications, tap Copy the worker and paste it over the worker's code in Cloudflare");

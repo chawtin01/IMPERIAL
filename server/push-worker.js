@@ -30,8 +30,11 @@ export default {
     // only to NVIDIA, and the user's key is passed through, never kept.
     if (url.pathname === "/brain") {
       if (!allowed) return reply("Not allowed.", 403);
-      if (!/^https:\/\/integrate\.api\.nvidia\.com\/v1\//.test(body.url ?? "") || !body.payload) return reply("Not a brain this passes requests to.", 400);
-      const res = await fetch(body.url, { method: "POST", body: JSON.stringify(body.payload),
+      if (!/^https:\/\/integrate\.api\.nvidia\.com\/v1\//.test(body.url ?? "")) return reply("Not a brain this passes requests to.", 400);
+      // A GET only reads the list of models; everything else is a chat request.
+      const list = body.method === "GET" && /\/v1\/models$/.test(body.url);
+      if (!list && !body.payload) return reply("Nothing to pass on.", 400);
+      const res = await fetch(body.url, list ? { headers: { Authorization: `Bearer ${body.key}`, Accept: "application/json" } } : { method: "POST", body: JSON.stringify(body.payload),
         headers: { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json", Accept: body.payload.stream ? "text/event-stream" : "application/json" } });
       return new Response(res.body, { status: res.status, headers: { ...CORS, "Content-Type": res.headers.get("Content-Type") ?? "application/json" } });
     }
