@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.60.0";
-const BUILD = 141;
+const APP_VERSION = "1.60.1";
+const BUILD = 142;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1952,7 +1952,7 @@ function nvidiaEveryday() {
 // on hard problems, so it goes first for those (the deep tool, Think deeply).
 function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const skip = store.get("nvidiaSkip", {});
-  const everyday = nvidiaEveryday().slice(0, 2);
+  const everyday = nvidiaEveryday().slice(0, 1);
   const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1, 2), NVIDIA_MODELS[0], ...NVIDIA_MODELS])];
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
@@ -2018,6 +2018,8 @@ async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, m
       log(`NVIDIA ${model} failed: ${err.message}`);
       // Not on this account, or retired: leave it out for a day.
       if (/Server replied (403|404)/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 86400000 });
+      // Stuck in NVIDIA's queue: leave it out for an hour.
+      if (/took too long/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 3600000 });
       // Retired for good: leave it out for a year.
       if (/Server replied 410/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 365 * 86400000 });
       if (/Server replied 401/.test(err.message)) break;
@@ -2260,7 +2262,8 @@ async function askServerOnce(server, messages, onText, maxTokens) {
   // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes,
   // and OpenRouter's free brains, which are big and often queued, get one.
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.router ? 60000 : 20000);
+  // NVIDIA has other big brains to hand over to, so one stuck in a queue gets 35 seconds.
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.nvidia ? 35000 : server.router ? 60000 : 20000);
   const res = await brainFetch(server, "/chat/completions", {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
@@ -2269,8 +2272,11 @@ async function askServerOnce(server, messages, onText, maxTokens) {
       // Gemini thinks before it answers, and a long think means a long silence. Safari gives up on a request that
       // stays silent for about a minute ("Load failed"), so keep the long-reading brain's thinking short.
       ...(server.long && /gemini-(2\.5|[3-9])/.test(server.model) && { reasoning_effort: "low" }) }),
-  });
-  clearTimeout(timer);
+  }).catch((err) => {
+    // Safari reports our own time limit as a plain "Fetch is aborted", which reads as the user stopping it.
+    if (timeout.signal.aborted && !controller.signal.aborted) throw new Error("Server took too long to respond");
+    throw err;
+  }).finally(() => clearTimeout(timer));
   recordUsage(res);
   if (!res.ok) throw new Error(`Server replied ${res.status}: ${(await res.text()).slice(0, 600)}`);
   const reader = res.body.getReader();
