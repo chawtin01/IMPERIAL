@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.63.0";
-const BUILD = 145;
+const APP_VERSION = "1.64.0";
+const BUILD = 146;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -20,13 +20,26 @@ const CUSTOM_MODELS = HF_USER ? [{
   required_features: ["shader-f16"],
   overrides: { context_window_size: 2048 },
 }] : [];
+// Opal-1: Opal's own brain, Qwen3 1.7B trained on her practice conversations (see training/), built for the phone.
+// She has the same shape as the standard Qwen3 1.7B, so she runs on its program, made for this version of WebLLM;
+// only her weights are her own.
+const OPAL_1 = "Opal-1-q4f16_1-MLC";
+function opal1Model(prebuilt) {
+  const qwen = prebuilt.find((m) => m.model_id === "Qwen3-1.7B-q4f16_1-MLC");
+  return {
+    ...qwen,
+    model_id: OPAL_1,
+    model: `https://huggingface.co/Chawtin01/${OPAL_1}`,
+    model_lib: qwen?.model_lib ?? `https://huggingface.co/Chawtin01/${OPAL_1}/resolve/main/${OPAL_1}-webgpu.wasm`,
+  };
+}
 // WebLLM (the on-phone brain) comes from jsDelivr, and is only fetched when the phone brain is needed,
 // so a slow or unreachable download can't stop IMPERIAL opening when a server brain answers.
 let webllm = null;
 async function loadWebLLM() {
   if (!webllm) {
     const lib = await import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm");
-    webllm = { ...lib, appConfig: { ...lib.prebuiltAppConfig, model_list: [...lib.prebuiltAppConfig.model_list, ...CUSTOM_MODELS] } };
+    webllm = { ...lib, appConfig: { ...lib.prebuiltAppConfig, model_list: [...lib.prebuiltAppConfig.model_list, ...CUSTOM_MODELS, opal1Model(lib.prebuiltAppConfig.model_list)] } };
   }
   return webllm;
 }
@@ -348,7 +361,7 @@ async function startEngine(id, onProgress) {
     }, CHAT_OPTS);
     store.set("readyModel", id);
     log(`Loaded ${id}`);
-    modelName = id.split("-q4")[0].replace("-", " ");
+    modelName = id === OPAL_1 ? "Opal-1" : id.split("-q4")[0].replace("-", " ");
   } finally {
     Cache.prototype.match = originalMatch;
     store.set("loading", null);
@@ -690,12 +703,37 @@ function scrollDown(force = false) {
 // What Opal is told about the app. It never changes, so it sits in the unchanging opening of her instructions.
 const ABOUT_APP = "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both below, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown below when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
 
+// Opal-1 learned her character in training, so she gets the short prompt she was trained with
+// (training/compact_prompt.py): the date, the coming week, her mood, what she knows and the tools.
+const OPAL_1_TOOLS = `Tools (reply with only the tool line, and the app sends back the result):
+[[calc: sum]] [[weather: place]] [[search: query]] [[lookup: topic]] [[read: url]]
+[[remind: what | YYYY-MM-DD HH:MM]] [[event: title | YYYY-MM-DD HH:MM | duration | place]]
+[[list: add | list | item, item]] [[recall: what to look for]]
+[[deep: the whole problem]] hands a genuinely hard problem to a much bigger brain.`;
+function opal1Prompt() {
+  const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const week = Array.from({ length: 7 }, (_, k) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + k + 1));
+  let text = "You are Opal, the personal assistant in the IMPERIAL app, running on the user's iPhone." +
+    `\nToday is ${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]} ${now.getFullYear()} at ${pad(now.getHours())}:${pad(now.getMinutes())}.` +
+    `\nComing days: ${week.map((d) => `${DAYS[d.getDay()].slice(0, 3)} ${iso(d)}`).join(", ")}.`;
+  const f = currentFeeling();
+  if (f && !f.gone) text += `\nYour current mood: ${f.emotion}.`;
+  if (memories.length) text += `\nWhat you know about the user:\n${memories.slice(-8).map((m) => `- ${m}`).join("\n")}`;
+  if (store.get("tools", true)) text += `\n${OPAL_1_TOOLS}`;
+  return text;
+}
+
 // Opal's instructions for one answer. The parts that never change come first, then what changes rarely
 // (memories, protocols, notes), then what changes every time (the time, the chat's summary, files, mood).
 // Groq remembers the opening of a prompt it has just seen, and those remembered tokens don't count against
 // the free allowance, so keeping the unchanging part first and identical makes most of each request free.
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
+  if (!serverModel && store.get("readyModel", null) === OPAL_1) return opal1Prompt();
   let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   text += ABOUT_APP;
