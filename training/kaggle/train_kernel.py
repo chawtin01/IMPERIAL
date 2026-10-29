@@ -47,7 +47,9 @@ def main():
             reasons[why] = reasons.get(why, 0) + 1
         else:
             kept.append(r)
-    real = [json.loads(l) for f in glob.glob("/kaggle/input/**/*.jsonl", recursive=True) for l in open(f)]
+    # The real chats file may arrive as .jsonl or, from a phone, .txt.
+    files = [f for f in glob.glob("/kaggle/input/**/*", recursive=True) if f.endswith((".jsonl", ".txt"))]
+    real = [json.loads(l) for f in files for l in open(f) if l.strip().startswith("{")]
     print(f"Practice conversations: {len(kept)} of {len(synthetic)} pass today's checks (rejected: {reasons})")
     print(f"Real chats: {len(real)}" + ("" if real else " (private dataset not attached)"), flush=True)
     data = kept + real * REAL_WEIGHT
