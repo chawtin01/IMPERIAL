@@ -14,3 +14,8 @@ Opal-1 is trained with the short prompt in `compact_prompt.py`, because the phon
 The "Opal-1 conversations on Kaggle" workflow is the main way to write the data: it runs
 `kaggle/generate_kernel.py` on Kaggle's free T4 GPUs with Qwen3 32B, with no daily limit. It needs the
 KAGGLE_USERNAME and KAGGLE_KEY secrets. The Groq workflow is a small backup, since Groq's allowance is shared with Opal.
+
+**Training:** the "Train Opal-1" workflow runs `kaggle/train_kernel.py` (LoRA rank 32 on Qwen3 1.7B, 2 epochs, plain
+ChatML so it matches the phone's runtime), prints spot-check replies in the log, merges the LoRA and uploads the model
+to a private Hugging Face repo. The real chats are only used if the private Kaggle dataset `opal-1-private` exists
+and "real_chats" is ticked.

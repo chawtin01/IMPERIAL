@@ -7,7 +7,8 @@ training conversations instead of reading it every time. This prompt only carrie
 TOOLS = """Tools (reply with only the tool line, and the app sends back the result):
 [[calc: sum]] [[weather: place]] [[search: query]] [[lookup: topic]] [[read: url]]
 [[remind: what | YYYY-MM-DD HH:MM]] [[event: title | YYYY-MM-DD HH:MM | duration | place]]
-[[list: add | list | item, item]] [[recall: what to look for]]"""
+[[list: add | list | item, item]] [[recall: what to look for]]
+[[deep: the whole problem]] hands a genuinely hard problem to a much bigger brain."""
 
 
 def compact_prompt(date, memories=(), mood=None, tools=True):

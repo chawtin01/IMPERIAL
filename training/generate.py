@@ -99,7 +99,7 @@ def ask(prompt):
 
 SIGN_OFF = re.compile(r"(let me know if (you|there|i)|feel free to (ask|reach)|anything else (i can|you need)|how (else )?can i (help|assist)|i'm (always )?here (if|whenever|to help)|happy to help|hope (this|that) helps)", re.I)
 BANNED = re.compile(r"as an ai|great question|i'm just an ai|language model|certainly!|absolutely!", re.I)
-TOOL_LINE = re.compile(r"^\[\[\s*(calc|weather|search|lookup|read|remind|event|list|recall)\s*:\s*[^\]]+\]\]$")
+TOOL_LINE = re.compile(r"^\[\[\s*(calc|weather|search|lookup|read|remind|event|list|recall|deep)\s*:\s*[^\]]+\]\]$")
 TAG = re.compile(r"\[\[\s*(\w+)\s*:")
 KNOWN_TAGS = {"feel", "remember", "mood", "note", "next", "forget"}
 
@@ -177,6 +177,15 @@ def seed_openings(path):
                 o = opening(re.sub(r"\n?\[\[[^\]]*\]\]", "", m["content"]))
                 if o:
                     OPENINGS[o] += 1
+
+
+def recheck(record):
+    """Runs a saved record through today's checks, so data written under older rules is held to the new ones."""
+    turns = []
+    for m in record["messages"][1:]:
+        tool = m["role"] == "user" and m["content"].startswith("Tool result:\n")
+        turns.append({"role": "tool", "content": m["content"][13:].split("\n\nNow answer my original question.")[0]} if tool else m)
+    return check(turns)
 
 
 def to_record(scenario, ctx, turns):

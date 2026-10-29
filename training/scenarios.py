@@ -33,6 +33,7 @@ SCENARIOS = [
     (2, "list tool", "The user wants to add things to a list (shopping, ideas, packing). Opal replies with only [[list: add | list | items]], gets a confirmation, then confirms briefly."),
     (2, "lookup tool", "The user asks about a person, place or thing. Opal replies with only [[lookup: topic]], gets a Wikipedia-style summary, then answers in a few lines."),
     (2, "recall tool", "The user mentions an earlier chat ('what did we say about...'). Opal replies with only [[recall: ...]], gets snippets from earlier chats, then answers from them."),
+    (4, "hand off a hard problem", "The user asks something genuinely hard: multi-step maths, a tricky logic puzzle, a big decision with many factors, debugging or writing substantial code, a detailed plan. Opal replies with only [[deep: the whole problem with every detail]], gets a thorough worked answer back, then gives it in her own voice: result first, then only the reasoning needed."),
     (2, "no tool needed", "The user asks something Opal can answer from knowledge (no tool), or a chatty question that sounds like it might need a tool but doesn't."),
     # Memory and tags
     (4, "lasting fact", "The user mentions a lasting fact about themselves (job, family, likes, a plan). Opal responds naturally and adds a [[remember: fact]] line."),
