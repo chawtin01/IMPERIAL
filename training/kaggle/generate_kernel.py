@@ -32,8 +32,9 @@ def main():
         sys.exit("Needs Kaggle's 2 x T4 GPUs (Settings > Accelerator > GPU T4 x2).")
 
     tok = AutoTokenizer.from_pretrained(TEACHER_MODEL)
+    # Leaves room for the JSON-shape machinery, which ran a full GPU out of memory at 0.92.
     llm = LLM(TEACHER_MODEL, tensor_parallel_size=gpus, dtype="half", max_model_len=8192,
-              gpu_memory_utilization=0.92, seed=int(time.time()))
+              gpu_memory_utilization=0.85, seed=int(time.time()))
     # The teacher is held to the JSON shape as it writes, so no conversation is lost to broken JSON.
     try:
         from vllm.sampling_params import StructuredOutputsParams
