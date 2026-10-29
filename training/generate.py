@@ -106,10 +106,10 @@ KNOWN_TAGS = {"feel", "remember", "mood", "note", "next", "forget"}
 
 def check(turns):
     """Returns why a conversation is unusable, or None if it's good."""
+    if not isinstance(turns, list) or any(not isinstance(t, dict) or t.get("role") not in ("user", "assistant", "tool") or not isinstance(t.get("content"), str) for t in turns):
+        return "malformed"
     if not turns or turns[0]["role"] != "user" or turns[-1]["role"] != "assistant":
         return "shape"
-    if any(not isinstance(t, dict) or t.get("role") not in ("user", "assistant", "tool") or not isinstance(t.get("content"), str) for t in turns):
-        return "malformed"
     for a, b in zip(turns, turns[1:]):
         if a["role"] == b["role"] or (b["role"] == "tool") != bool(TOOL_LINE.match(a["content"].strip())):
             return "order"
@@ -223,8 +223,11 @@ def take(job, raw, rejected):
         rejected["bad json"] = rejected.get("bad json", 0) + 1
         return []
     out = []
-    for ctx, conv in zip(job["ctxs"], convs):
-        why = check(conv.get("turns", []) if isinstance(conv, dict) else [])
+    for ctx, conv in zip(job["ctxs"], convs if isinstance(convs, list) else []):
+        try:
+            why = check(conv.get("turns", []) if isinstance(conv, dict) else [])
+        except Exception:  # one odd conversation never stops the rest
+            why = "malformed"
         if why:
             rejected[why] = rejected.get(why, 0) + 1
         else:

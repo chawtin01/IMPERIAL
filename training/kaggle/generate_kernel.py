@@ -6,6 +6,9 @@ import json, os, subprocess, sys, time
 COUNT = 1000  # the workflow replaces this with how many conversations to write
 TEACHER_MODEL = "Qwen/Qwen3-32B-AWQ"
 REPO = "https://github.com/chawtin01/IMPERIAL.git"
+CHUNK = 300  # requests per round
+YIELD = 0.3  # roughly the share of the teacher's conversations that pass the checks
+HOURS = 4.5  # stop starting new rounds after this, so the workflow collects before its own time limit
 
 # vLLM starts helper processes that re-import this script, so everything runs inside main().
 def main():
@@ -36,20 +39,28 @@ def main():
     out_path = "/kaggle/working/synthetic.jsonl"
     have, rejected, round_no = 0, {}, 0
     started = time.time()
-    while have < COUNT and round_no < 12:
+    while have < COUNT and round_no < 60:
         round_no += 1
         # One conversation per request, so the model can batch hundreds at once.
-        jobs = [g.new_job(1) for _ in range(int((COUNT - have) * 1.4) + 8)]
+        # Chunks of a few hundred, saved as they finish, so a crash or timeout keeps everything before it.
+        jobs = [g.new_job(1) for _ in range(min(CHUNK, int((COUNT - have) / YIELD) + 8))]
         prompts = [tok.apply_chat_template([{"role": "user", "content": j["prompt"]}], tokenize=False,
                                            add_generation_prompt=True, enable_thinking=False) for j in jobs]
         results = llm.generate(prompts, params)
         with open(out_path, "a") as f:
             for job, res in zip(jobs, results):
-                for record in g.take(job, res.outputs[0].text, rejected):
+                try:
+                    records = g.take(job, res.outputs[0].text, rejected)
+                except Exception as e:
+                    rejected[f"crash: {type(e).__name__}"] = rejected.get(f"crash: {type(e).__name__}", 0) + 1
+                    records = []
+                for record in records:
                     if have < COUNT:
                         f.write(json.dumps(record, ensure_ascii=False) + "\n")
                         have += 1
         print(f"Round {round_no}: {have}/{COUNT} kept after {(time.time() - started) / 60:.0f} min. Rejected so far: {rejected}", flush=True)
+        if time.time() - started > HOURS * 3600:
+            break
 
     print(f"Done: {have} conversations.")
 
