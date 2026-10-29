@@ -1982,18 +1982,24 @@ async function askBig(messages, onText, maxTokens, opts = {}) {
 // the user's own notification service (Settings › Notifications), which passes them on and keeps nothing.
 async function brainFetch(server, path, init) {
   const direct = `${apiBase(server)}${path}`;
-  if (!server.nvidia || !store.get("nvidiaRelay", false)) {
+  // Straight to NVIDIA unless it has blocked Safari within the last day (a blocked request fails at once).
+  if (!server.nvidia || !(store.get("nvidiaRelay", 0) > Date.now() - 86400000)) {
     try {
       return await fetch(direct, init);
     } catch (err) {
       if (!server.nvidia || err.name === "AbortError" || init.signal?.aborted) throw err;
-      if (!pushOn()) throw new Error("NVIDIA needs Opal's notification service to pass its requests on. Turn notifications on in Settings › Notifications");
-      log("NVIDIA blocked a direct request, so it goes through the notification service from now on");
-      store.set("nvidiaRelay", true);
+      if (!pushOn()) throw new Error("NVIDIA doesn't take requests straight from Safari, so it needs Opal's notification service to pass them on. Turn notifications on in Settings › Notifications");
+      log("NVIDIA blocked a direct request, so it goes through the notification service");
+      store.set("nvidiaRelay", Date.now());
     }
   }
-  return fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
+  const res = await fetch(`${pushUrl()}/brain`, { method: "POST", signal: init.signal,
     body: JSON.stringify({ token: store.get("pushToken", ""), key: server.key, url: direct, payload: JSON.parse(init.body) }) });
+  // A notification service set up before 1.57 doesn't know /brain and just says it's running.
+  if (res.ok && /text\/plain/.test(res.headers.get("Content-Type") ?? "")) {
+    throw new Error("Server replied 503: the notification service needs updating to pass NVIDIA's requests on. In Settings › Notifications, tap Copy the worker and paste it over the worker's code in Cloudflare");
+  }
+  return res;
 }
 
 // Pulls the readable message out of a server's error reply.
