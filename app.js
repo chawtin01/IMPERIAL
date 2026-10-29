@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.4";
-const BUILD = 152;
+const APP_VERSION = "2.1.0";
+const BUILD = 153;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -4029,13 +4029,18 @@ function renderBackupNote() {
 
 // ---------- Neural voice ----------
 // Kokoro, a small open voice model, runs on the iPhone itself and sounds far more human than the system voices.
-const KOKORO_VOICES = [["bm_george", "George · British, deep"], ["bm_lewis", "Lewis · British, calm"], ["bm_fable", "Fable · British, bright"],
+// Opal's own voice is a Kokoro voice made just for her, kept in voices/. A new version gets a new name, so phones don't keep the old one.
+const OPAL_VOICE = "bf_opal1";
+const KOKORO_VOICES = [[OPAL_VOICE, "Opal · her own voice"], ["bm_george", "George · British, deep"], ["bm_lewis", "Lewis · British, calm"], ["bm_fable", "Fable · British, bright"],
   ["bf_emma", "Emma · British"], ["bf_isabella", "Isabella · British"], ["af_heart", "Heart · American"], ["am_michael", "Michael · American"]];
 let kokoroLoading = null, kokoro = null, kokoroProgress = 0;
 const kokoroListeners = new Set();
 // The voice model runs in a background worker, so it never freezes the app and its errors are reported in full.
 const KOKORO_WORKER = `
-let tts;
+let tts, opal;
+// Kokoro only knows its own voices, which it fetches from Hugging Face by name. Opal's comes from IMPERIAL instead.
+const plainFetch = self.fetch.bind(self);
+self.fetch = (url, options) => opal && String(url).endsWith("/voices/" + opal.id + ".bin") ? plainFetch(opal.url) : plainFetch(url, options);
 const report = (message) => self.postMessage({ type: "log", message });
 self.addEventListener("error", (e) => report("worker error: " + (e.message || e)));
 self.addEventListener("unhandledrejection", (e) => report("worker rejection: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
@@ -4049,6 +4054,10 @@ self.onmessage = async ({ data }) => {
       report("loading on the " + (gpu ? "graphics chip" : "processor"));
       tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: gpu ? "fp32" : "q8", device: gpu ? "webgpu" : "wasm",
         progress_callback: (e) => { if (e.status === "progress" && /onnx/.test(e.file || "")) self.postMessage({ type: "progress", value: e.progress / 100 }); } });
+      // Its list of voices can't be added to, so its check lets Opal's through as a British voice.
+      opal = data.opal;
+      const check = tts._validate_voice.bind(tts);
+      tts._validate_voice = (voice) => voice === opal.id ? "b" : check(voice);
       self.postMessage({ type: "ready" });
     } else if (data.type === "speak") {
       const t0 = performance.now();
@@ -4091,7 +4100,7 @@ function loadKokoro(onProgress) {
         else reject(new Error(data.message));
       }
     };
-    worker.postMessage({ type: "load", gpu: store.get("neuralGpu", true) });
+    worker.postMessage({ type: "load", gpu: store.get("neuralGpu", true), opal: { id: OPAL_VOICE, url: new URL(`voices/${OPAL_VOICE}.bin`, location.href).href } });
   }).catch((err) => { kokoroLoading = null; kokoroListeners.forEach((fn) => fn(-1)); throw err; });
   return kokoroLoading;
 }
@@ -6889,7 +6898,7 @@ async function startUp() {
   // A beat of darkness after the splash. If launch went to a chat or the brief instead, step aside.
   await wait(400);
   if (!live()) return done();
-  const voice = (store.get("voiceName", "") || "Daniel").replace(/^\w+:/, "").split(/[ _(]/)[0];
+  const voice = store.get("voiceName", "") === `kokoro:${OPAL_VOICE}` ? "OPAL" : (store.get("voiceName", "") || "Daniel").replace(/^\w+:/, "").split(/[ _(]/)[0];
   const today = nextUp().filter((e) => e.at < startOfDay(Date.now()) + 86400000).length;
   const weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
   const lines = [["CORE · BUILD " + BUILD, "ONLINE"], [`MEMORY · ${memories.length} NOTES`, "LOADED"], [`VOICE · ${voice}`, "READY"],
@@ -8337,7 +8346,14 @@ fillVoices();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
 $("voice-pick").onfocus = fillVoices;
 $("neural-on").checked = store.get("neuralOn", false);
-$("neural-on").onchange = (e) => { store.set("neuralOn", e.target.checked); store.set("neuralFailed", 0); fillVoices(); };
+$("neural-on").onchange = (e) => {
+  store.set("neuralOn", e.target.checked);
+  store.set("neuralFailed", 0);
+  // Turning it on gives Opal her own voice, unless a voice was already picked.
+  if (e.target.checked && !store.get("voiceName", "")) store.set("voiceName", `kokoro:${OPAL_VOICE}`);
+  fillVoices();
+  if (e.target.checked && store.get("voiceName", "") === `kokoro:${OPAL_VOICE}`) $("voice-try").click();
+};
 $("voice-pick").onchange = () => {
   store.set("voiceName", $("voice-pick").value);
   if ($("voice-pick").value.startsWith("kokoro:")) $("voice-try").click();

@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=152">
+  <link rel="stylesheet" href="style.css?v=153">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -655,7 +655,7 @@
       <h3>Opal's voice</h3>
       <div class="card rows">
         <label class="toggle"><span>Voice<small>Neural voices run on your iPhone and sound most human; the first use downloads about 90 MB. The others are your iPhone's own voices (download better ones in Settings, Accessibility, Spoken Content, Voices).</small></span></label>
-        <label class="toggle"><span>Experimental neural voices<small>Human-sounding voices that run on your iPhone. Still being tested: if one can't keep up, Opal uses the iPhone voice.</small></span><input type="checkbox" id="neural-on"></label>
+        <label class="toggle"><span>Opal's own voice<small>Opal speaks in her own voice, made just for her, plus a few other human-sounding voices. They run on your iPhone and work offline. Still being tested: if one can't keep up, Opal uses the iPhone voice.</small></span><input type="checkbox" id="neural-on"></label>
         <select id="voice-pick"></select>
         <p id="groq-voice-note" class="muted"></p>
         <label class="toggle"><span>Live conversation<small>In voice mode, Opal hears you through Groq's Whisper and starts answering at her first sentence, like a phone call. Needs your Groq key. The microphone stays on while voice mode is open.</small></span><input type="checkbox" id="live-voice"></label>
@@ -782,7 +782,7 @@
       };
       retry.after(repair);
     };
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=152").catch(failed); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=153").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

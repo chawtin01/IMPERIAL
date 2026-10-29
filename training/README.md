@@ -19,3 +19,14 @@ KAGGLE_USERNAME and KAGGLE_KEY secrets. The Groq workflow is a small backup, sin
 ChatML so it matches the phone's runtime), prints spot-check replies in the log, merges the LoRA and uploads the model
 to a private Hugging Face repo. The real chats are only used if the private Kaggle dataset `opal-1-private` exists
 and "real_chats" is ticked.
+
+## Opal's own voice
+
+Opal speaks with Kokoro, the open voice model (Apache 2.0) that runs on the iPhone. Her voice is a Kokoro voice made
+just for her, in `voices/` (a 510 x 256 grid of numbers, about 0.5 MB). The app loads it in place of Kokoro's own voices.
+
+The "Tune Opal's voice" workflow runs `kaggle/voice_kernel.py` on a free Kaggle T4. It searches voices near hers and keeps
+changes that score better on naturalness (UTMOS), clarity (Whisper's misheard words) and still sounding like her
+(Resemblyzer), then checks the result on lines it never practised on. It saves `before.wav`, `after.wav` and
+`opal-tuned.bin` on the run. To ship a tuned voice, add it to `voices/` under a new name (`bf_opal2.bin`) and change
+`OPAL_VOICE` in `app.js`, so phones fetch the new one instead of their saved copy.

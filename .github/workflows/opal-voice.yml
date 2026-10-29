@@ -1,0 +1,71 @@
+# Tunes Opal's own voice on Kaggle's free GPU (training/kaggle/voice_kernel.py). The result is saved on this run
+# as "opal-voice": listen to before.wav and after.wav, and if after is better, add opal-tuned.bin to voices/
+# under a new name (bf_opal2.bin and so on) and point OPAL_VOICE in app.js at it.
+# Needs the KAGGLE_USERNAME and KAGGLE_KEY repository secrets.
+name: Tune Opal's voice
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: Voice in voices/ to start from (without .bin)
+        default: bf_opal1
+      collect_only:
+        description: Only collect the last run (if this workflow timed out waiting)
+        type: boolean
+        default: false
+
+jobs:
+  tune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Kaggle
+        run: |
+          case "$KAGGLE_KEY" in KGAT_*) echo "KAGGLE_API_TOKEN=$KAGGLE_KEY" >> "$GITHUB_ENV";; esac
+          echo "KAGGLE_USERNAME=$(echo "$KAGGLE_USERNAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          python -m pip install -q --upgrade kaggle
+
+      - name: Send the tuning script to Kaggle
+        if: ${{ !inputs.collect_only }}
+        run: |
+          mkdir -p kernel
+          # Kaggle has no settings box for a script, so the starting voice is written into it.
+          sed 's/os.environ.get("OPAL_START", "bf_opal1")/"${{ inputs.start }}"/' training/kaggle/voice_kernel.py > kernel/voice_kernel.py
+          cat > kernel/kernel-metadata.json <<JSON
+          {"id": "$KAGGLE_USERNAME/tune-opal-voice", "title": "Tune Opal voice", "code_file": "voice_kernel.py",
+           "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true,
+           "machine_shape": "NvidiaTeslaT4", "dataset_sources": [], "competition_sources": [], "kernel_sources": [], "model_sources": []}
+          JSON
+          kaggle kernels push -p kernel --accelerator NvidiaTeslaT4 || kaggle kernels push -p kernel
+
+      - name: Wait for tuning to finish
+        if: ${{ !inputs.collect_only }}
+        run: |
+          sleep 60
+          for i in $(seq 1 220); do
+            s=$(kaggle kernels status "$KAGGLE_USERNAME/tune-opal-voice" 2>&1 | tail -1)
+            echo "$(date +%H:%M) $s"
+            case "$s" in *COMPLETE*|*complete*|*ERROR*|*error*|*CANCEL*|*cancel*) exit 0;; esac
+            sleep 60
+          done
+
+      - name: Collect the tuned voice
+        run: |
+          mkdir -p out
+          kaggle kernels output "$KAGGLE_USERNAME/tune-opal-voice" -p out || true
+          python3 -c "import json,sys; print(''.join(x['data'] for x in json.load(open(sys.argv[1]))))" out/*.log > out/log.txt 2>/dev/null || cp out/*.log out/log.txt
+          grep -E "Starting voice|kept|Held-out|Saved|Error|error" out/log.txt | tail -60 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          ls -la out out/opal-voice || true
+          test -f out/opal-voice/opal-tuned.bin || { echo "::error::Tuning didn't produce a voice. See the log above."; tail -c 3000 out/log.txt; exit 1; }
+          cp out/log.txt out/opal-voice/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opal-voice
+          path: out/opal-voice
