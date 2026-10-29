@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.2";
-const BUILD = 150;
+const APP_VERSION = "2.0.3";
+const BUILD = 151;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -383,6 +383,9 @@ async function loadModel(id) {
     return;
   }
   show("setup");
+  $("setup-cancel").hidden = true;
+  // Only one brain fits in the iPhone's memory, so the old one goes first.
+  if (engine) { await engine.unload().catch(() => {}); engine = null; }
   $("setup-choices").hidden = true;
   $("setup-progress").hidden = false;
   setupMessage("Waking Opal up", "Starting…");
@@ -8133,7 +8136,7 @@ function autosize() {
 
 // ---------- Wiring ----------
 $("custom-4b").hidden = CUSTOM_MODELS.length === 0;
-document.querySelectorAll("#setup-choices button").forEach((b) => b.onclick = () => loadModel(b.dataset.model));
+document.querySelectorAll("#setup-choices [data-model]").forEach((b) => b.onclick = () => loadModel(b.dataset.model));
 $("use-server").onchange = () => store.set("useServer", $("use-server").checked);
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
@@ -8168,13 +8171,14 @@ $("list-models").onclick = async () => {
   }
 };
 // Straight to the brain choices. Reloading went back through the lock, and then a server brain skipped the choices.
-$("switch-brain").onclick = async () => {
-  if (engine) { await engine.unload().catch(() => {}); engine = null; }
-  store.set("readyModel", null);
+// The current brain stays chosen until another is picked, so leaving the choices changes nothing.
+$("switch-brain").onclick = () => {
   $("setup-choices").hidden = false;
   $("setup-progress").hidden = true;
+  $("setup-cancel").hidden = !store.get("readyModel", null);
   setupMessage("Pick Opal's on-phone brain", "One-time download. Use Wi-Fi and keep this screen open.");
 };
+$("setup-cancel").onclick = () => { $("setup-cancel").hidden = true; home(); };
 $("sheet-diag-copy").onclick = (e) => { navigator.clipboard?.writeText($("sheet-diag-text").textContent); e.target.textContent = "Copied"; };
 $("sheet-diag").ontoggle = renderDiag;
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
