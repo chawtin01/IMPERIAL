@@ -1,4 +1,4 @@
-# Trains Opal-1 on Kaggle's free GPU (training/kaggle/train_kernel.py) and uploads the merged model to
+# Trains Opal's brain (Opal-1, or Opal-2 from a bigger base) on Kaggle's free GPU (training/kaggle/train_kernel.py) and uploads the merged model to
 # Hugging Face. Then run "Build brain" with it as the source model to make the phone version.
 # Needs the KAGGLE_USERNAME, KAGGLE_KEY and HF_TOKEN repository secrets.
 name: Train Opal-1
@@ -9,6 +9,9 @@ on:
       hf_repo:
         description: Hugging Face repo for the trained model
         default: Chawtin01/Opal-1
+      base_model:
+        description: The model Opal is trained from (Qwen/Qwen3-1.7B for Opal-1, Qwen/Qwen3-4B for Opal-2)
+        default: Qwen/Qwen3-1.7B
       real_chats:
         description: Include the real chats from the private Kaggle dataset opal-1-private
         type: boolean
@@ -38,7 +41,8 @@ jobs:
       - name: Send the training script to Kaggle
         if: ${{ !inputs.collect_only }}
         run: |
-          mkdir -p kernel && cp training/kaggle/train_kernel.py kernel/
+          mkdir -p kernel
+          sed 's|^BASE = .*|BASE = "${{ inputs.base_model }}"|' training/kaggle/train_kernel.py > kernel/train_kernel.py
           sources='[]'
           if [ "${{ inputs.real_chats }}" = "true" ]; then sources="[\"$KAGGLE_USERNAME/opal-1-private\"]"; fi
           cat > kernel/kernel-metadata.json <<JSON
