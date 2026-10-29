@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.59.3";
-const BUILD = 139;
+const APP_VERSION = "1.59.4";
+const BUILD = 140;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -1964,6 +1964,20 @@ async function askSeeing(messages, onText, maxTokens) {
 
 // NVIDIA's big brains that can see photos, best first.
 const NVIDIA_VISION = ["mistralai/mistral-large-3-675b-instruct-2512", "meta/llama-4-maverick-17b-128e-instruct"];
+// Each brain is told which one it is, so Opal doesn't guess from what the chat says about the routing.
+const BRAIN_NAMES = {
+  "nvidia/nemotron-3-ultra-550b-a55b": "NVIDIA Nemotron 3 Ultra (550B)",
+  "mistralai/mistral-large-3-675b-instruct-2512": "Mistral Large 3 (675B)",
+  "nvidia/llama-3.1-nemotron-ultra-253b-v1": "NVIDIA Llama 3.1 Nemotron Ultra (253B)",
+  "nvidia/nemotron-3-super-120b-a12b": "NVIDIA Nemotron 3 Super (120B)",
+  "meta/llama-4-maverick-17b-128e-instruct": "Llama 4 Maverick",
+};
+function whoAmI(messages, model) {
+  const line = `\n\n(The brain answering this message is ${BRAIN_NAMES[model] ?? model}. If asked which model you are, say that.)`;
+  return messages[0]?.role === "system" && typeof messages[0].content === "string"
+    ? [{ ...messages[0], content: messages[0].content + line }, ...messages.slice(1)]
+    : messages;
+}
 async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, models } = {}) {
   const brain = nvidiaBrain();
   let failure = null;
@@ -1971,7 +1985,7 @@ async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, m
     let started = false;
     try {
       const feed = heldUntilVisible(onText, () => (started = true));
-      await askServerOnce({ ...brain, model }, messages, feed, maxTokens);
+      await askServerOnce({ ...brain, model }, whoAmI(messages, model), feed, maxTokens);
       // Big thinking brains can spend the whole reply on thinking and say nothing: try the next one.
       if (!started) throw new Error("it thought but gave no answer");
       return model;
