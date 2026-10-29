@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.57.1";
-const BUILD = 133;
+const APP_VERSION = "1.58.0";
+const BUILD = 134;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -734,6 +734,9 @@ async function send(text, { hidden = false } = {}) {
     current.files = [...(current.files ?? []).filter((f) => !files.some((n) => n.name === f.name)),
       ...files.map(({ id, name, text }) => ({ id, name, length: text.length }))];
   }
+  // A file the user names that was shared in another chat is brought into this one, so Opal can read it here.
+  const brought = referencedFiles(text).filter((f) => !(current.files ?? []).some((n) => n.name === f.name));
+  if (brought.length) current.files = [...(current.files ?? []), ...brought.map(({ id, name, length }) => ({ id, name, length }))];
   await loadChatFiles(current);
   if (current.messages.length === 1 && !hidden && !current.main) {
     current.title = text.slice(0, 40);
@@ -791,12 +794,18 @@ async function send(text, { hidden = false } = {}) {
   // Gemini still takes big writing jobs, and questions about a whole book, which need all of it at once.
   const huge = !photo && (nvidiaBrain() ?? everydayRouter());
   const hugeServer = huge && { ...huge, model: huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server };
-  const reader = (writing || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
+  // Naming a big file ("in Book Two", "the manuscript") sends the question to Gemini, which reads all of it at once.
+  const named = referencedFiles(text, true).filter((f) => fileText(f).length > BIG_ROOM);
+  const reader = (writing || named.length || (filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
   if (reader) {
-    const models = writing ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader))])] : await longReaderModels(reader);
+    // Gemini Pro takes writing, close reading and hard questions about the files; Flash the rest, and stands in for Pro.
+    const pro = writing || deep || CLOSE_READING.test(text);
+    const models = pro ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader))])] : await longReaderModels(reader);
     server = { ...reader, model: models[0], models, fallback: hugeServer || server, writer: !!writing };
     room = LONG_ROOM;
-    if (writing) trailStep("Handing this to Gemini Pro, the big writing brain").classList.remove("live");
+    if (brought.length) trailStep(`Bringing in ${brought.map((f) => f.name).join(", ")} from another chat`).classList.remove("live");
+    trailStep(writing ? "Handing this to Gemini Pro, the big writing brain"
+      : `Reading ${named.length ? named.map((f) => f.name).join(", ") : "your files"} in full with ${pro ? "Gemini Pro" : "Gemini"}`).classList.remove("live");
   } else if (WANTS_ARTIFACT.test(text) && !photo) {
     const big = await builder();
     if (big) server = { ...big, fallback: server };
@@ -1556,6 +1565,23 @@ const LONG_ROOM = 800000;
 // How much of the user's files NVIDIA's big brains are given (about 30,000 tokens), and the questions that need a
 // whole book at once, which go to Gemini instead.
 const BIG_ROOM = 120000;
+// Questions that need careful reading of a whole file, which go to Gemini Pro rather than Flash.
+const CLOSE_READING = /\b(analy[sz]\w*|critique|feedback|review|edit|improve|rewrite|continuity|plot holes?|consisten\w*|themes?|character arcs?|pacing|compare|why does|what does .* mean)\b/i;
+
+// Shared files the user's message names: by file name (without its extension), or, with files in this chat,
+// by calling them "the book", "my manuscript", "the file" and so on. Searches every chat, newest first.
+const FILE_WORDS = /\b(?:the|my|this|that) (book|novel|manuscript|story|draft|file|document|doc|pdf|chapters?)\b/i;
+function referencedFiles(text, here = false) {
+  const lower = text.toLowerCase();
+  const seen = new Map();
+  const pool = here ? [current] : [current, ...chats.filter((c) => c !== current).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))];
+  for (const chat of pool) for (const f of chat?.files ?? []) {
+    const base = f.name.replace(/\.\w+$/, "").replace(/[_-]+/g, " ").trim().toLowerCase();
+    if (!seen.has(f.name) && base.length >= 4 && lower.includes(base)) seen.set(f.name, f);
+  }
+  if (here && !seen.size && FILE_WORDS.test(text)) for (const f of current?.files ?? []) seen.set(f.name, f);
+  return [...seen.values()];
+}
 const WHOLE_BOOK = /\b(whole|entire|all of (it|the|my)|every (chapter|scene|character)|throughout|continuity|timeline|character bible|summar\w*|plot holes?|consisten\w*|from start to finish)\b/i;
 function longReader() {
   const key = store.get("longKey", "").trim();
