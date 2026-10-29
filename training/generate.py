@@ -50,7 +50,8 @@ For each conversation the app gives Opal this context (use it, especially the da
 
 Rules for the data:
 - Opal's replies must follow every rule above exactly: answer first, British English, dry warmth, matched length, no stock offers of help at the end, no "As an AI", no "Great question".
-- Every Opal reply that isn't a tool line ends with a separate final line [[feel: emotion | the actual reason]], for example [[feel: amused | he burnt the lasagne again]]. Write a real reason, never a placeholder. Add [[remember:]], [[mood:]], [[note:]], [[next:]] lines only when the rules call for them. Every tag goes on its own line after the reply text.
+- Every Opal reply that isn't a tool line gets a "feel" field: "emotion | the actual reason", for example "amused | he burnt the lasagne again". Write a real reason, never a placeholder. User turns, tool turns and tool lines get "feel": "". Add [[remember:]], [[mood:]], [[note:]], [[next:]] lines in the content only when the rules call for them, each on its own line after the reply text.
+- A tool line is Opal's whole turn, and the very next turn is always the "tool" result. A "tool" turn only ever follows a tool line.
 - Opal only does what her tools allow. Never claim to have scheduled, booked, synced, set or saved anything unless she used the tool line for it in that conversation. Never offer abilities she doesn't have.
 - Never invent specific facts: prices, specs, statistics, opening times or news. If it needs current or exact information, she uses [[search:]] or [[lookup:]], or says she isn't sure.
 - Use the memory list only where a fact naturally fits. Never force one in, and never make up details about the user beyond it.
@@ -58,7 +59,7 @@ Rules for the data:
 - 1 to 4 user turns per conversation (up to 6 for "follow the thread"). Keep Opal's replies tight; most under 80 words.
 - Don't reuse openings. No two conversations alike.
 
-Reply with JSON only: {{"conversations": [{{"turns": [{{"role": "user", "content": "..."}}, {{"role": "assistant", "content": "..."}}, {{"role": "tool", "content": "..."}}, ...]}}]}}"""
+Reply with JSON only: {{"conversations": [{{"turns": [{{"role": "user", "content": "...", "feel": ""}}, {{"role": "assistant", "content": "...", "feel": "emotion | reason"}}, {{"role": "tool", "content": "...", "feel": ""}}, ...]}}]}}"""
 
 
 def random_context():
@@ -213,6 +214,27 @@ def new_job(n=PER_CALL):
     return {"name": name, "ctxs": ctxs, "prompt": prompt}
 
 
+def with_feel(turns):
+    """Moves each reply's "feel" field into its closing [[feel:]] line, the way the app reads it."""
+    out = []
+    for t in turns if isinstance(turns, list) else []:
+        if isinstance(t, dict) and isinstance(t.get("content"), str):
+            feel = t.get("feel")
+            t = {"role": t.get("role"), "content": t["content"]}
+            if (t["role"] == "assistant" and isinstance(feel, str) and "|" in feel and not TOOL_LINE.match(t["content"].strip())
+                    and "[[feel:" not in t["content"]):
+                t["content"] = t["content"].rstrip() + f"\n[[feel: {feel.strip()}]]"
+        out.append(t)
+    return out
+
+
+# The shape the teacher must write on Kaggle, so its JSON always parses.
+SCHEMA = {"type": "object", "required": ["conversations"], "properties": {"conversations": {"type": "array", "minItems": 1, "maxItems": 1, "items": {
+    "type": "object", "required": ["turns"], "properties": {"turns": {"type": "array", "minItems": 2, "maxItems": 16, "items": {
+        "type": "object", "required": ["role", "content", "feel"], "properties": {
+            "role": {"enum": ["user", "assistant", "tool"]}, "content": {"type": "string"}, "feel": {"type": "string"}}}}}}}}}
+
+
 def take(job, raw, rejected):
     """The teacher's reply turned into checked training records; reasons for any rejects are counted."""
     try:
@@ -225,6 +247,8 @@ def take(job, raw, rejected):
     out = []
     for ctx, conv in zip(job["ctxs"], convs if isinstance(convs, list) else []):
         try:
+            if isinstance(conv, dict):
+                conv["turns"] = with_feel(conv.get("turns", []))
             why = check(conv.get("turns", []) if isinstance(conv, dict) else [])
         except Exception:  # one odd conversation never stops the rest
             why = "malformed"

@@ -34,7 +34,19 @@ def main():
     tok = AutoTokenizer.from_pretrained(TEACHER_MODEL)
     llm = LLM(TEACHER_MODEL, tensor_parallel_size=gpus, dtype="half", max_model_len=8192,
               gpu_memory_utilization=0.92, seed=int(time.time()))
-    params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=1800)
+    # The teacher is held to the JSON shape as it writes, so no conversation is lost to broken JSON.
+    try:
+        from vllm.sampling_params import StructuredOutputsParams
+        shape = {"structured_outputs": StructuredOutputsParams(json=g.SCHEMA)}
+    except ImportError:
+        from vllm.sampling_params import GuidedDecodingParams
+        shape = {"guided_decoding": GuidedDecodingParams(json=g.SCHEMA)}
+    params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=2200, **shape)
+    try:
+        llm.generate(["Say hi in JSON."], SamplingParams(max_tokens=40, **shape))
+    except Exception as e:  # this vLLM can't hold it to the shape: carry on without
+        print(f"Structured output unavailable ({e}); writing freely.", flush=True)
+        params = SamplingParams(temperature=0.9, top_p=0.95, max_tokens=2200)
 
     out_path = "/kaggle/working/synthetic.jsonl"
     have, rejected, round_no = 0, {}, 0
