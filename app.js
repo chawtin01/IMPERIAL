@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.1";
-const BUILD = 149;
+const APP_VERSION = "2.0.2";
+const BUILD = 150;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -290,6 +290,7 @@ async function startup() {
     return;
   }
   const ready = store.get("readyModel", null);
+  log(`Opening: server brain ${serverBrain() ? "on" : "off"}, on-phone brain ${ready ?? "not chosen"}`);
   if (!serverBrain() && !ready) return show("setup");
   if (serverBrain()) modelName = "server";
   // The full boot sequence plays on the first launch of the day; other launches open straight away.
