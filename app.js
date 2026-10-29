@@ -944,6 +944,21 @@ async function send(text, { hidden = false } = {}) {
         messages[0].content = systemPrompt(server?.model, room, text);
       }
     }
+    // The biggest free brain (NVIDIA's, or OpenRouter's on the bigger allowance) answers everyday chats; Groq if it can't.
+    if (server?.router) {
+      let started = false;
+      try {
+        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 4000, { only: 2 });
+        answeredBy = `${model} · ${via}`;
+        return;
+      } catch (err) {
+        if (started || err.name === "AbortError" || leftNow()) throw err;
+        log(`The bigger brain couldn't answer: ${err.message}`);
+        server = server.fallback;
+        routerTried = true;
+        messages[0].content = systemPrompt(server?.model, room, text);
+      }
+    }
     // If the server says the request is too big for its per-minute allowance, send less of the files and chat.
     const askFitted = async (onT) => {
       for (let tries = 0; ; tries++) {
