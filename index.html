@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=129">
+  <link rel="stylesheet" href="style.css?v=130">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -673,6 +673,12 @@
         <input id="long-key" type="password" placeholder="Gemini key" autocapitalize="off">
       </div>
 
+      <h3>Bigger brains</h3>
+      <div class="card">
+        <p class="muted">The biggest free open models, like Nemotron Ultra, through OpenRouter. Paste a free key from openrouter.ai (no card needed). Opal uses them for hard problems, second opinions and when Groq's allowance runs out, about 50 times a day. Free models may keep what's sent to them.</p>
+        <input id="router-key" type="password" placeholder="OpenRouter key" autocapitalize="off">
+      </div>
+
       <h3>Usage</h3>
       <div class="card">
         <p class="muted" id="usage-text"></p>
@@ -730,7 +736,7 @@
     const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
     const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=129"); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=130"); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

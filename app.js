@@ -8,7 +8,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.54.0";
+const APP_VERSION = "1.55.0";
 const BUILD = 129;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
@@ -960,7 +960,20 @@ async function send(text, { hidden = false } = {}) {
         // Leaving the app breaks the connection; that's not the server being down, so try the server again on return.
         if (leftNow()) throw err;
         const limited = /Server replied 429/.test(err.message);
-        // Every Groq brain is out of allowance: Gemini has a separate one, so let it answer before the phone does.
+        // Every Groq brain is out of allowance (or Groq is down): OpenRouter's biggest free model answers first,
+        // since it's the strongest spare, then Gemini, which has a separate allowance, before the phone does.
+        if (openRouter() && !photo) {
+          try {
+            const model = await askRouter(messages, (t) => { started = true; onText(t); }, 1600, { only: 2 });
+            answeredBy = `${model} · OpenRouter`;
+            note = `*${limited ? "Groq's free allowance is used up for now" : "Groq couldn't be reached"}, so ${routerName(model)} answered.*\n\n`;
+            return;
+          } catch (routerErr) {
+            if (started) throw routerErr;
+            log(`OpenRouter couldn't stand in: ${routerErr.message}`);
+          }
+        }
+        // Gemini has a separate allowance too, so let it answer before the phone does.
         const gemini = limited && longReader();
         if (gemini) {
           try {
@@ -1532,8 +1545,8 @@ async function proModels(reader) {
 // If Pro is busy or not on the free tier, the best Flash model thinks it through instead.
 async function deepThink(problem) {
   const reader = longReader();
-  if (!reader) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free Gemini key in Settings lets you hand hard problems to Gemini Pro.";
-  const models = [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])];
+  if (!reader && !openRouter()) return "There's no bigger brain set up. Answer as best you can, and mention in one line that adding a free Gemini or OpenRouter key in Settings lets you hand hard problems to a bigger brain.";
+  const models = reader ? [...new Set([...(await proModels(reader)), ...(await longReaderModels(reader)).slice(0, 1)])] : [];
   const recent = (current?.messages ?? []).filter((m) => !m.hidden).slice(-6)
     .map((m) => `${m.role === "user" ? "User" : "Opal"}: ${m.content.slice(0, 600)}`).join("\n\n");
   const ask = [
@@ -1552,8 +1565,82 @@ async function deepThink(problem) {
       log(`Deep thinking with ${model} failed: ${err.message}`);
     }
   }
+  // Gemini is busy or missing: OpenRouter's biggest free open model thinks it through instead.
+  if (openRouter()) {
+    let out = "";
+    try {
+      const model = await askRouter(ask, (t) => (out += t), 8000, { only: 2 });
+      out = visible(out).trim();
+      log(`Deep thinking by ${model}`);
+      if (out) return `${routerName(model)} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
+    } catch (err) {
+      log(`Deep thinking on OpenRouter failed: ${err.message}`);
+    }
+  }
   return "The bigger brain couldn't be reached just now. Answer as best you can yourself, and say briefly that you couldn't double-check it.";
 }
+
+// ---------- OpenRouter ----------
+// OpenRouter lends out some of the biggest open models (Nemotron Ultra, DeepSeek, Kimi, Qwen) for free, with a key
+// from openrouter.ai and no card. The free allowance is about 50 requests a day, so they're kept for hard problems,
+// second opinions, and standing in when every Groq brain is out of allowance.
+function openRouter() {
+  const key = store.get("routerKey", "").trim();
+  if (!key || store.get("routerSpent", 0) > Date.now()) return null;
+  return { url: "https://openrouter.ai/api", key, router: true };
+}
+
+// The free models change every few weeks, so read the live list and rank it by size, biggest first.
+// Model names usually give the size ("550b-a55b"); the big families that don't get a rough one.
+const ROUTER_SIZES = [[/kimi-k\d/i, 1000], [/deepseek-(v\d|r\d|chat)/i, 671], [/qwen3[\d.]*-coder(?!-\d)/i, 480], [/glm-[45]/i, 355], [/minimax-m\d/i, 230], [/nemotron[\w.-]*super/i, 120]];
+let routerModels = null;
+async function routerModelList(router) {
+  if (routerModels) return routerModels;
+  const size = (m) => Math.max(0, ...[...m.id.matchAll(/(\d+(?:\.\d+)?)b(?![a-z])/gi)].map((x) => Number(x[1])),
+    ...ROUTER_SIZES.filter(([re]) => re.test(m.id)).map(([, n]) => n));
+  try {
+    const res = await fetch(`${router.url}/v1/models`, { headers: { Authorization: `Bearer ${router.key}` } });
+    routerModels = (await res.json()).data
+      .filter((m) => m.id.endsWith(":free") && !/embed|rerank|voice|tts|whisper|guard/i.test(m.id)
+        && (m.architecture?.output_modalities ?? ["text"]).includes("text"))
+      .sort((a, b) => size(b) - size(a) || (b.context_length ?? 0) - (a.context_length ?? 0))
+      .slice(0, 3).map((m) => m.id);
+  } catch (err) {
+    log(`Couldn't list OpenRouter's free models: ${err.message}`);
+  }
+  if (!routerModels?.length) routerModels = ["nvidia/nemotron-3-ultra-550b-a55b:free"];
+  // OpenRouter's own picker, which finds whichever free model is up.
+  return (routerModels = [...routerModels, "openrouter/free"]);
+}
+
+// Asks OpenRouter's biggest free models in turn. The daily allowance covers every free model at once,
+// so when it's spent, OpenRouter rests until it resets at midnight UTC.
+async function askRouter(messages, onText, maxTokens, { only } = {}) {
+  const router = openRouter();
+  if (!router) throw new Error("there's no OpenRouter key, or its free allowance is spent for today");
+  let failure = null;
+  for (const model of (await routerModelList(router)).slice(0, only ?? 4)) {
+    let started = false;
+    try {
+      await askServerOnce({ ...router, model }, messages, (t) => { started = true; onText(t); }, maxTokens);
+      return model;
+    } catch (err) {
+      if (started || err.name === "AbortError") throw err;
+      failure = err;
+      log(`OpenRouter ${model} failed: ${err.message}`);
+      if (/per-day|per day/i.test(err.message)) {
+        const midnight = new Date();
+        midnight.setUTCHours(24, 0, 0, 0);
+        store.set("routerSpent", midnight.getTime());
+        break;
+      }
+      // A retired model: read the list again next time.
+      if (/Server replied 404/.test(err.message)) routerModels = null;
+    }
+  }
+  throw failure ?? new Error("no free OpenRouter model answered");
+}
+const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free model" : shortModel(model).replace(/:free$/, "");
 
 // Pulls the readable message out of a server's error reply.
 function plainError(message) {
@@ -1644,8 +1731,8 @@ async function helperBrain(server) {
   } catch {}
   return HELPER_BRAINS.find((id) => serverModels?.includes(id) && id !== server.model && !resting(id)) ?? server.model;
 }
-const BACKUP_BRAINS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2", "meta-llama/llama-4-maverick",
-  "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
+const BACKUP_BRAINS = ["openai/gpt-oss-120b", "minimaxai/minimax-m2.7", "qwen/qwen3.8-27b", "meta-models/muse-spark-open",
+  "llama-3.3-70b-versatile", "moonshotai/kimi-k2", "meta-llama/llama-4-maverick", "qwen/qwen3-32b", "meta-llama/llama-4-scout", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 let serverModels = null;
 
 // The brain on this server whose rest ends first: {model, at}.
@@ -1678,7 +1765,7 @@ function restFor(model, message) {
 }
 
 async function backupBrain(server) {
-  if (server.long) return null;
+  if (server.long || server.router) return null;
   try {
     serverModels ??= await fetch(`${server.url}/v1/models`, { headers: server.key ? { Authorization: `Bearer ${server.key}` } : {} })
       .then((r) => r.json()).then((j) => j.data.map((m) => m.id));
@@ -1695,7 +1782,7 @@ async function askServer(server, messages, onText) {
       const next = await backupBrain(server);
       if (!next) {
         // Per-minute limits come back within seconds, so wait for the first brain back rather than give up.
-        const back = server.long ? null : soonestBack((id) => id === chosen || serverModels?.includes(id));
+        const back = server.long || server.router ? null : soonestBack((id) => id === chosen || serverModels?.includes(id));
         if (back && back.at - Date.now() <= 25000 && hop < 4) {
           log(`Every brain is resting, waiting ${Math.ceil((back.at - Date.now()) / 1000)}s for ${back.model}`);
           await sleep(back.at - Date.now() + 500);
@@ -1744,9 +1831,10 @@ function replyRoom(server) {
 async function askServerOnce(server, messages, onText, maxTokens) {
   controller = new AbortController();
   // Give up on the server if it hasn't started replying within 20 seconds.
-  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes.
+  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes,
+  // and OpenRouter's free brains, which are big and often queued, get one.
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : 20000);
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.router ? 60000 : 20000);
   const res = await fetch(`${apiBase(server)}/chat/completions`, {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
@@ -2868,6 +2956,7 @@ function openSheet() {
   $("server-url").value = store.get("serverUrl", "");
   $("server-key").value = store.get("serverKey", "");
   $("long-key").value = store.get("longKey", "");
+  $("router-key").value = store.get("routerKey", "");
   $("server-model").value = store.get("serverModel", "");
   show("sheet");
 }
@@ -3268,7 +3357,7 @@ function feelingsContext() {
 
 // ---------- Backup ----------
 // Everything in one file the user saves to iCloud Drive: chats, memories, settings and shared files' text.
-const SECRET_KEYS = ["serverKey", "longKey", "lockId"];
+const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "lockId"];
 async function backup() {
   const data = {};
   for (let i = 0; i < localStorage.length; i++) {
@@ -3772,7 +3861,9 @@ async function secondOpinion(bubble, msg) {
   if (other) brains.push({ ...server, model: other });
   const big = await builder();
   if (big) brains.push({ ...big, model: big.models[0] });
-  if (brains.length < 2) return alert("Second opinions need at least two brains. Add a Gemini key in Settings › Long reading.");
+  const router = openRouter();
+  if (router) brains.push({ ...router, model: (await routerModelList(router))[0] });
+  if (brains.length < 2) return alert("Second opinions need at least two brains. Add a Gemini or OpenRouter key in Settings › Bigger brains.");
   const status = document.createElement("div");
   status.className = "check";
   status.innerHTML = render(`*Asking ${brains.length} brains: ${brains.map((b) => shortModel(b.model)).join(", ")}…*`);
@@ -3783,8 +3874,9 @@ async function secondOpinion(bubble, msg) {
       let out = "";
       const asked = [opalSystem(b.model), ...history.map((m) => ({ ...m }))];
       if (/qwen/i.test(b.model)) asked.at(-1).content += " /no_think";
-      await askServer({ ...b }, asked, (t) => (out += t));
-      return { model: shortModel(b.model), text: visible(out).trim() };
+      if (b.router) await askRouter(asked, (t) => (out += t), 1600, { only: 2 });
+      else await askServer({ ...b }, asked, (t) => (out += t));
+      return { model: b.router ? routerName(b.model) : shortModel(b.model), text: visible(out).trim() };
     }));
     const got = answers.filter((a) => a.status === "fulfilled" && a.value.text).map((a) => a.value);
     if (got.length < 2) throw new Error("not enough brains answered (the free limits may be used up)");
@@ -7374,6 +7466,7 @@ $("use-server").onchange = () => store.set("useServer", $("use-server").checked)
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
 $("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModels = null; };
+$("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("list-models").onclick = async () => {
   const ul = $("models");
