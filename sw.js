@@ -1,5 +1,5 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v144";
+const CACHE = "imperial-v145";
 // Where the page keeps the notification service's address, so a push can fetch its words.
 const PUSH = "imperial-push";
 // Libraries the app loads from jsDelivr. Their addresses carry a version, so a saved copy never goes stale,
@@ -31,16 +31,22 @@ self.addEventListener("fetch", (e) => {
     }));
     return;
   }
-  if (url.origin !== location.origin) return;
+  if (url.origin !== location.origin || e.request.method !== "GET") return;
+  // A page opened from a notification carries a query (?go=…), and offline the saved page still opens for it.
+  const saved = () => caches.match(e.request, e.request.mode === "navigate" ? { ignoreSearch: true } : undefined);
   e.respondWith(
-    // Skip the browser's HTTP cache so updates arrive straight away.
+    // Skip the browser's HTTP cache so updates arrive straight away. Only good replies are kept, so a server
+    // hiccup (a 404 or 500 mid-update) can't replace a working file, and the saved copy answers instead.
     fetch(e.request, { cache: "no-cache" })
-      .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
-        return res;
+      .then(async (res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+          return res;
+        }
+        return (await saved()) ?? res;
       })
-      .catch(() => caches.match(e.request))
+      .catch(async (err) => (await saved()) ?? Promise.reject(err))
   );
 });
 
