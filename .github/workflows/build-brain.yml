@@ -154,6 +154,8 @@ jobs:
           export MLC_LLM_SOURCE_DIR="$HOME/mlc-llm"
           export TVM_SOURCE_DIR="$HOME/mlc-llm/3rdparty/tvm"
           python -m mlc_llm compile "$OUT/mlc-chat-config.json" --device webgpu -o "$LIB"
+          # Newer MLC names the weights list tensor-cache.json; the app's WebLLM looks for ndarray-cache.json.
+          [ -f "$OUT/ndarray-cache.json" ] || cp "$OUT/tensor-cache.json" "$OUT/ndarray-cache.json"
           ls -la "$OUT"
 
       - name: Upload to Hugging Face
