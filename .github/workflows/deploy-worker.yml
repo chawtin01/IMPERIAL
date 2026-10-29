@@ -32,6 +32,8 @@ jobs:
               if api "$BASE/$s/content" | grep -q "Opal's notification service"; then NAME=$s; break; fi
             done
           fi
+          # Only one worker on the account (Opal's is opal-push): that's the one.
+          if [ -z "$NAME" ] && [ "$(api "$BASE" | jq '.result | length')" = "1" ]; then NAME=$(api "$BASE" | jq -r '.result[0].id'); fi
           if [ -z "$NAME" ]; then
             echo "::error::Couldn't find the notification worker. Workers on the account: $(api "$BASE" | jq -r '[.result[].id] | join(", ")'). Add a repository variable WORKER_NAME with its name."
             exit 1
