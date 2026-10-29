@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.64.0";
-const BUILD = 146;
+const APP_VERSION = "1.64.1";
+const BUILD = 147;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -8158,7 +8158,14 @@ $("list-models").onclick = async () => {
     ul.append(li);
   }
 };
-$("switch-brain").onclick = () => { store.set("readyModel", null); location.reload(); };
+// Straight to the brain choices. Reloading went back through the lock, and then a server brain skipped the choices.
+$("switch-brain").onclick = async () => {
+  if (engine) { await engine.unload().catch(() => {}); engine = null; }
+  store.set("readyModel", null);
+  $("setup-choices").hidden = false;
+  $("setup-progress").hidden = true;
+  setupMessage("Pick Opal's on-phone brain", "One-time download. Use Wi-Fi and keep this screen open.");
+};
 $("sheet-diag-copy").onclick = (e) => { navigator.clipboard?.writeText($("sheet-diag-text").textContent); e.target.textContent = "Copied"; };
 $("sheet-diag").ontoggle = renderDiag;
 $("diag-copy").onclick = () => navigator.clipboard?.writeText($("diag-text").textContent);
