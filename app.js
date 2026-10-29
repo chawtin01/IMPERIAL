@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.0";
-const BUILD = 148;
+const APP_VERSION = "2.0.1";
+const BUILD = 149;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -289,19 +289,17 @@ async function startup() {
     $("diag").open = true;
     return;
   }
-  if (serverBrain()) {
-    modelName = "server";
-    // The full boot sequence plays on the first launch of the day; other launches open straight away.
-    if (!reduceMotion && store.get("bootDay", "") !== new Date().toDateString()) {
-      store.set("bootDay", new Date().toDateString());
-      await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
-    }
-    home();
-    return;
-  }
   const ready = store.get("readyModel", null);
-  if (ready) loadModel(ready);
-  else show("setup");
+  if (!serverBrain() && !ready) return show("setup");
+  if (serverBrain()) modelName = "server";
+  // The full boot sequence plays on the first launch of the day; other launches open straight away.
+  if (!reduceMotion && store.get("bootDay", "") !== new Date().toDateString()) {
+    store.set("bootDay", new Date().toDateString());
+    await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
+  }
+  home();
+  // With no server brain, the phone brain loads behind the home screen, so the app opens straight away.
+  if (!serverBrain() && navigator.gpu) startEngine(ready, () => {}).catch((err) => log(`Couldn't wake the on-phone brain: ${err.message}`));
 }
 
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
@@ -334,7 +332,17 @@ async function prefetchWeights(id, onProgress) {
 }
 
 // Downloads (if needed) and loads an on-phone brain, reporting progress as (fraction, text).
-async function startEngine(id, onProgress) {
+// One load at a time: opening the app starts loading in the background, and a message sent meanwhile waits for
+// the same load (taking over its progress) instead of starting a second one.
+let engineStarting = null;
+let engineProgress = () => {};
+function startEngine(id, onProgress) {
+  engineProgress = onProgress;
+  engineStarting ??= loadEngine(id, (fraction, text) => engineProgress(fraction, text)).finally(() => { engineStarting = null; });
+  return engineStarting;
+}
+
+async function loadEngine(id, onProgress) {
   store.set("loading", id);
   log(`Loading ${id}`);
   let lastText = "";
