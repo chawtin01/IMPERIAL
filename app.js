@@ -8,8 +8,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.58.0";
-const BUILD = 134;
+const APP_VERSION = "1.58.1";
+const BUILD = 135;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -839,7 +839,7 @@ async function send(text, { hidden = false } = {}) {
 
   // Bigger tasks get a short plan first, so Opal works through them a tool at a time, then a check of her answer.
   const plan = server && !voiceOn && !current.rehearsal && store.get("tools", true) && store.get("agent", true)
-    && (deep || MULTI_STEP.test(text) || (text.match(/\?/g) ?? []).length >= 2) ? await makePlan(text, trailStep) : null;
+    && (deep || MULTI_STEP.test(text)) ? await makePlan(text, trailStep) : null;
   if (plan) messages[0].content += `\n\nYour plan for this request. Work through it one tool at a time, skip any step that turns out not to be needed, and answer once you have what you need:\n${plan.map((p, i) => `${i + 1}. ${p}`).join("\n")}`;
   const toolNotes = []; // what each tool found, for checking the answer
   let checked = false;
@@ -941,7 +941,7 @@ async function send(text, { hidden = false } = {}) {
     if (server?.router) {
       let started = false;
       try {
-        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 4000, { only: 2 });
+        const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 8000, { only: 2 });
         answeredBy = `${model} · ${via}`;
         return;
       } catch (err) {
@@ -1004,7 +1004,7 @@ async function send(text, { hidden = false } = {}) {
         // answers first, since it's the strongest spare, then Gemini, which has a separate allowance, before the phone does.
         if (bigBrain() && !photo && !routerTried) {
           try {
-            const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 4000, { only: 2 });
+            const { model, via } = await askBig(messages, (t) => { started = true; onText(t); }, 8000, { only: 2 });
             answeredBy = `${model} · ${via}`;
             note = `*${limited ? "Groq's free allowance is used up for now" : "Groq couldn't be reached"}, so ${routerName(model)} answered.*\n\n`;
             return;
@@ -1699,7 +1699,7 @@ async function deepThink(problem) {
   if (bigBrain()) {
     let out = "";
     try {
-      const { model } = await askBig(ask, (t) => (out += t), 8000, { only: 2 });
+      const { model } = await askBig(ask, (t) => (out += t), 8000, { only: 2, thinker: true });
       out = visible(out).trim();
       log(`Deep thinking by ${model}`);
       if (out) return `${routerName(model)} worked it through:\n${out}\n\nGive the user this answer in your own voice: the result first, then only the reasoning they need. Keep any numbers, steps or code exactly as given.`;
@@ -1745,6 +1745,19 @@ async function routerModelList(router) {
 
 // Asks OpenRouter's biggest free models in turn. The daily allowance covers every free model at once,
 // so when it's spent, OpenRouter rests until it resets at midnight UTC.
+// Passes a reply on only once it has words to show, so a brain that only thinks (<think>…) and stops
+// leaves nothing behind, and the next brain can answer cleanly.
+function heldUntilVisible(onText, onStart) {
+  let got = "", sent = 0;
+  return (t) => {
+    got += t;
+    if (!visible(got).trim()) return;
+    if (!sent) onStart();
+    onText(got.slice(sent));
+    sent = got.length;
+  };
+}
+
 async function askRouter(messages, onText, maxTokens, { only } = {}) {
   const router = openRouter();
   if (!router) throw new Error("there's no OpenRouter key, or its free allowance is spent for today");
@@ -1752,7 +1765,9 @@ async function askRouter(messages, onText, maxTokens, { only } = {}) {
   for (const model of (await routerModelList(router)).slice(0, only ?? 4)) {
     let started = false;
     try {
-      await askServerOnce({ ...router, model }, messages, (t) => { started = true; onText(t); }, maxTokens);
+      const feed = heldUntilVisible(onText, () => (started = true));
+      await askServerOnce({ ...router, model }, messages, feed, maxTokens);
+      if (!started) throw new Error("it thought but gave no answer");
       return model;
     } catch (err) {
       if (started || err.name === "AbortError") throw err;
@@ -1795,18 +1810,24 @@ function nvidiaBrain() {
   const key = store.get("nvidiaKey", "").trim();
   return key ? { url: "https://integrate.api.nvidia.com", key, router: true, nvidia: true } : null;
 }
-function nvidiaModels() {
+// Everyday chats start with Mistral Large 3, which answers straight away. Nemotron Ultra thinks before it answers,
+// which is slower but better on hard problems, so it goes first for those (the deep tool, Think deeply).
+function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const skip = store.get("nvidiaSkip", {});
-  const ok = NVIDIA_MODELS.filter((id) => !(skip[id] > Date.now()));
-  return ok.length ? ok : NVIDIA_MODELS;
+  const order = thinker ? NVIDIA_MODELS : [NVIDIA_MODELS[1], NVIDIA_MODELS[0], ...NVIDIA_MODELS.slice(2)];
+  const ok = order.filter((id) => !(skip[id] > Date.now()));
+  return ok.length ? ok : order;
 }
-async function askNvidia(messages, onText, maxTokens, { only } = {}) {
+async function askNvidia(messages, onText, maxTokens, { only, thinker } = {}) {
   const brain = nvidiaBrain();
   let failure = null;
-  for (const model of nvidiaModels().slice(0, only ?? 4)) {
+  for (const model of nvidiaModels(thinker).slice(0, only ?? 4)) {
     let started = false;
     try {
-      await askServerOnce({ ...brain, model }, messages, (t) => { started = true; onText(t); }, maxTokens);
+      const feed = heldUntilVisible(onText, () => (started = true));
+      await askServerOnce({ ...brain, model }, messages, feed, maxTokens);
+      // Big thinking brains can spend the whole reply on thinking and say nothing: try the next one.
+      if (!started) throw new Error("it thought but gave no answer");
       return model;
     } catch (err) {
       if (started || err.name === "AbortError") throw err;
