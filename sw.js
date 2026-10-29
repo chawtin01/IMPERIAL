@@ -1,5 +1,5 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v151";
+const CACHE = "imperial-v152";
 // Where the page keeps the notification service's address, so a push can fetch its words.
 const PUSH = "imperial-push";
 // Libraries the app loads from jsDelivr. Their addresses carry a version, so a saved copy never goes stale,
@@ -14,8 +14,10 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
+  // Only old copies of the app go. Everything else stays, above all the on-phone brain WebLLM keeps
+  // (about 1 GB), which every update used to delete and download again.
   e.waitUntil(caches.keys().then((keys) =>
-    Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH && k !== LIBS).map((k) => caches.delete(k)))));
+    Promise.all(keys.filter((k) => k.startsWith("imperial-v") && k !== CACHE).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
