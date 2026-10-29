@@ -8,7 +8,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.55.0";
+const APP_VERSION = "1.56.0";
 const BUILD = 129;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
@@ -796,6 +796,9 @@ async function send(text, { hidden = false } = {}) {
   } else if (WANTS_ARTIFACT.test(text) && !photo) {
     const big = await builder();
     if (big) server = { ...big, fallback: server };
+  } else if (!photo && everydayRouter()) {
+    const router = everydayRouter();
+    server = { ...router, model: (await routerModelList(router))[0], fallback: server };
   }
   const messages = [
     { role: "system", content: systemPrompt(server?.model, room, text) + (server?.writer ? WRITER_NOTE : "") },
@@ -864,6 +867,7 @@ async function send(text, { hidden = false } = {}) {
   };
 
   // Runs one turn on the server, or on the phone if there's no server or it can't be reached.
+  let routerTried = false;
   async function think(onText) {
     // Whether the user left the app during this attempt, which breaks the connection without anything being wrong.
     const awayThink = timesAway;
@@ -910,6 +914,21 @@ async function send(text, { hidden = false } = {}) {
           : /503/.test(failure) ? "Google's servers are busy right now" : NETWORK_DROP.test(failure) ? "the connection dropped while it was reading" : plainError(failure)}), so I've read the most relevant parts instead.*\n\n`;
         server = server.fallback;
         room = server ? 12000 : 400;
+        messages[0].content = systemPrompt(server?.model, room, text);
+      }
+    }
+    // OpenRouter's big free brain answers everyday chats when the account has the bigger allowance; Groq if it can't.
+    if (server?.router) {
+      let started = false;
+      try {
+        const model = await askRouter(messages, (t) => { started = true; onText(t); }, 1600, { only: 2 });
+        answeredBy = `${model} · OpenRouter`;
+        return;
+      } catch (err) {
+        if (started || err.name === "AbortError" || leftNow()) throw err;
+        log(`OpenRouter couldn't answer: ${err.message}`);
+        server = server.fallback;
+        routerTried = true;
         messages[0].content = systemPrompt(server?.model, room, text);
       }
     }
@@ -962,7 +981,7 @@ async function send(text, { hidden = false } = {}) {
         const limited = /Server replied 429/.test(err.message);
         // Every Groq brain is out of allowance (or Groq is down): OpenRouter's biggest free model answers first,
         // since it's the strongest spare, then Gemini, which has a separate allowance, before the phone does.
-        if (openRouter() && !photo) {
+        if (openRouter() && !photo && !routerTried) {
           try {
             const model = await askRouter(messages, (t) => { started = true; onText(t); }, 1600, { only: 2 });
             answeredBy = `${model} · OpenRouter`;
@@ -1639,6 +1658,19 @@ async function askRouter(messages, onText, maxTokens, { only } = {}) {
     }
   }
   throw failure ?? new Error("no free OpenRouter model answered");
+}
+// An account that has ever bought $10 of credit gets 1,000 free requests a day instead of 50, which is enough for
+// OpenRouter's biggest free model to answer every chat, with Groq behind it. Checked once a day.
+function everydayRouter() {
+  const router = openRouter();
+  if (!router) return null;
+  const tier = store.get("routerTier", null);
+  if (!tier || tier.key !== router.key.slice(-6) || Date.now() - tier.at > 86400000) {
+    fetch(`${router.url}/v1/key`, { headers: { Authorization: `Bearer ${router.key}` } }).then((r) => r.json())
+      .then((j) => store.set("routerTier", { key: router.key.slice(-6), at: Date.now(), paid: j.data?.is_free_tier === false }))
+      .catch((err) => log(`Couldn't check the OpenRouter allowance: ${err.message}`));
+  }
+  return tier?.paid && tier.key === router.key.slice(-6) ? router : null;
 }
 const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free model" : shortModel(model).replace(/:free$/, "");
 
@@ -7466,7 +7498,7 @@ $("use-server").onchange = () => store.set("useServer", $("use-server").checked)
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
 $("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModels = null; };
-$("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; };
+$("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; everydayRouter(); };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
 $("list-models").onclick = async () => {
   const ul = $("models");
