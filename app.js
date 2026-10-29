@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "1.61.0";
-const BUILD = 143;
+const APP_VERSION = "1.62.0";
+const BUILD = 144;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -3794,15 +3794,20 @@ function feelingsContext() {
 // ---------- Backup ----------
 // Everything in one file the user saves to iCloud Drive: chats, memories, settings and shared files' text.
 const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "nvidiaKey", "lockId"];
-async function backup() {
+// Never in any copy: the safe copy's passphrase, and this iPhone's own Face ID record.
+const NEVER_COPIED = ["safePass", "lockId"];
+async function backupBundle(withKeys) {
   const data = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (!store.get("backupKeys", false) && SECRET_KEYS.includes(k)) continue;
+    if (NEVER_COPIED.includes(k) || (!withKeys && SECRET_KEYS.includes(k))) continue;
     data[k] = localStorage.getItem(k);
   }
   const files = await allFileTexts().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ app: "IMPERIAL", version: APP_VERSION, made: new Date().toISOString(), data, files })], { type: "application/json" });
+  return { app: "IMPERIAL", version: APP_VERSION, made: new Date().toISOString(), data, files };
+}
+async function backup() {
+  const blob = new Blob([JSON.stringify(await backupBundle(store.get("backupKeys", false)))], { type: "application/json" });
   const name = `IMPERIAL backup ${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([blob], name, { type: "application/json" });
   try {
@@ -3818,18 +3823,81 @@ async function backup() {
 
 async function restore(file) {
   try {
-    const backup = JSON.parse(await file.text());
+    await applyBackup(JSON.parse(await file.text()));
+  } catch (err) {
+    alert(`Couldn't restore: ${err.message}`);
+  }
+}
+async function applyBackup(backup) {
+  {
     if (backup.app !== "IMPERIAL" || !backup.data) throw new Error("that isn't an IMPERIAL backup");
     if (!confirm(`Restore the backup from ${new Date(backup.made).toLocaleString()}? It replaces your chats, memories and settings on this iPhone.`)) return;
-    const keep = Object.fromEntries(SECRET_KEYS.map((k) => [k, localStorage.getItem(k)]));
+    const keep = Object.fromEntries([...SECRET_KEYS, ...NEVER_COPIED].map((k) => [k, localStorage.getItem(k)]));
     localStorage.clear();
     for (const [k, v] of Object.entries(backup.data)) localStorage.setItem(k, v);
     for (const [k, v] of Object.entries(keep)) if (v !== null && localStorage.getItem(k) === null) localStorage.setItem(k, v);
     for (const [id, text] of Object.entries(backup.files ?? {})) await saveFileText(id, text);
     location.reload();
-  } catch (err) {
-    alert(`Couldn't restore: ${err.message}`);
   }
+}
+
+// ---------- Safe copy ----------
+// Once a day, Opal's whole self (everything a backup holds, keys included) is compressed and encrypted on the
+// iPhone with the user's passphrase, then kept by their notification service, which can't read it. It's found
+// again by an id made from the same passphrase, so a new iPhone needs only the passphrase and the service's address.
+async function safeKeys(pass) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode("imperial-safe-copy"), iterations: 310000, hash: "SHA-256" }, base, 512));
+  const key = await crypto.subtle.importKey("raw", bits.slice(0, 32), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return { key, id: [...bits.slice(32)].map((b) => b.toString(16).padStart(2, "0")).join("") };
+}
+async function saveSafeCopy() {
+  const pass = store.get("safePass", "");
+  if (!pass) throw new Error("set a passphrase first");
+  if (!pushOn()) throw new Error("it's kept by your notification service, so turn notifications on in Settings › Notifications first");
+  const { key, id } = await safeKeys(pass);
+  const json = JSON.stringify(await backupBundle(true));
+  const packed = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, packed);
+  if (sealed.byteLength > 24e6) throw new Error("it's over Cloudflare's 25 MB limit");
+  const res = await fetch(`${pushUrl()}/safe?id=${id}&token=${encodeURIComponent(store.get("pushToken", ""))}`, { method: "POST", body: new Blob([iv, sealed]) });
+  if (/text\/plain/.test(res.headers.get("Content-Type") ?? "") && res.ok) throw new Error("the notification service needs updating");
+  if (!res.ok) throw new Error(`the notification service said ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  store.set("safeAt", Date.now());
+  store.set("safeSize", sealed.byteLength);
+  renderSafeNote();
+}
+// Run once a day, quietly, a little after the app opens.
+async function dailySafeCopy() {
+  if (!store.get("safePass", "") || !pushOn() || Date.now() - store.get("safeAt", 0) < 20 * 3600000) return;
+  try { await saveSafeCopy(); log("Safe copy saved"); } catch (err) { log(`Safe copy not saved: ${err.message}`); }
+}
+async function restoreSafeCopy() {
+  try {
+    const url = (pushUrl() || prompt("Your notification service's address (it ends in workers.dev):") || "").trim().replace(/\/+$/, "");
+    if (!url) return;
+    const pass = prompt("Your safe copy passphrase:");
+    if (!pass) return;
+    const { key, id } = await safeKeys(pass);
+    const res = await fetch(`${url}/safe?id=${id}`);
+    if (res.status === 404) throw new Error("there's no safe copy for that passphrase on this service");
+    if (!res.ok) throw new Error(`the notification service said ${res.status}`);
+    const box = new Uint8Array(await res.arrayBuffer());
+    const packed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12) }, key, box.slice(12));
+    const json = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    store.set("safePass", pass);
+    await applyBackup(JSON.parse(json));
+  } catch (err) {
+    alert(`Couldn't restore the safe copy: ${err.message}`);
+  }
+}
+function renderSafeNote() {
+  const at = store.get("safeAt", 0);
+  $("safe-note").textContent = !store.get("safePass", "")
+    ? "Set a passphrase and Opal keeps an encrypted copy of everything with your notification service, updated once a day. Only the passphrase can open it, so pick one you'll remember: it can't be recovered."
+    : at ? `Last safe copy: ${new Date(at).toLocaleString([], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} (${(store.get("safeSize", 0) / 1e6).toFixed(1)} MB). Updated once a day when you open the app.`
+    : "Passphrase set. The first safe copy is saved shortly after you open the app.";
 }
 
 function renderBackupNote() {
@@ -8133,6 +8201,24 @@ $("deep-memory").onchange = (e) => { store.set("deepMemory", e.target.checked); 
 $("backup-keys").checked = store.get("backupKeys", false);
 $("backup-keys").onchange = (e) => store.set("backupKeys", e.target.checked);
 $("restore-btn").onclick = () => $("restore-input").click();
+$("safe-pass").value = store.get("safePass", "") ? "••••••••" : "";
+$("safe-pass").onchange = (e) => {
+  const pass = e.target.value;
+  if (pass === "••••••••") return;
+  if (pass && pass.length < 10) { alert("Use at least 10 characters: a short phrase you'll remember is best."); e.target.value = ""; return; }
+  if (pass && prompt("Type the passphrase again to be sure:") !== pass) { alert("Those didn't match, so nothing was changed."); e.target.value = store.get("safePass", "") ? "••••••••" : ""; return; }
+  store.set("safePass", pass);
+  store.set("safeAt", 0);
+  e.target.value = pass ? "••••••••" : "";
+  renderSafeNote();
+};
+$("safe-now").onclick = async () => {
+  $("safe-now").disabled = true;
+  try { await saveSafeCopy(); } catch (err) { alert(`Couldn't save the safe copy: ${err.message}`); }
+  $("safe-now").disabled = false;
+};
+$("safe-restore").onclick = restoreSafeCopy;
+renderSafeNote();
 $("restore-input").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) restore(f); };
 $("debrief-on").onchange = (e) => store.set("debrief", e.target.checked);
 $("recap-on").onchange = (e) => store.set("recap", e.target.checked);
@@ -8471,3 +8557,4 @@ if (!store.get("removed4B", false)) {
   deleteModelAllInfoInCache("Qwen3-4B-q4f16_1-MLC", APP_CONFIG).then(() => store.set("removed4B", true), () => {});
 }
 startup();
+setTimeout(dailySafeCopy, 20000);
