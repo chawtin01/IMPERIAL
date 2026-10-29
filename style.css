@@ -290,6 +290,8 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .made-image { margin: 8px 0; max-width: 300px; }
 .made-image img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; border: 1px solid var(--line); background: var(--field); }
 .made-image figcaption { display: none; font-size: 14px; color: var(--muted); margin-top: 6px; }
+.made-image.chart { max-width: 100%; }
+.made-image.chart img { aspect-ratio: auto; object-fit: contain; background: #fff; }
 .made-image.loading img { animation: shimmer 1.4s ease-in-out infinite; }
 .made-image.loading figcaption, .made-image.failed figcaption { display: block; }
 .made-image.failed img { display: none; }

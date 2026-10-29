@@ -3,6 +3,8 @@
 
 export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool line and nothing else:
 [[calc: 17.5% of 2340]] or [[calc: (3.2^2 + 4) / 7]] for any arithmetic. Always use it rather than doing maths in your head.
+[[python: code]] to run real Python on the user's phone, for anything harder than simple arithmetic: statistics, dates, money over time, unit conversions, data, puzzles, simulations, or checking your own working. print() what you need; you get the output back. numpy, pandas, sympy and matplotlib work; for a chart, plot it with matplotlib and call plt.show(), and the user sees it. Never guess a result you could compute.
+[[research: the question]] when the user asks you to research something, write a report, do a deep dive or compare options properly. It searches the web, reads several pages, and writes a report with sources, which the user gets as your answer.
 [[lookup: topic]] to read Wikipedia's summary of a person, place, thing or event.
 [[weather: place]] for the current weather and the next 3 days.
 [[search: query]] to search the live web, for news, prices, opening times, sports results or anything recent or uncertain.
@@ -22,14 +24,21 @@ export const TOOL_GUIDE = `You have tools. To use one, reply with ONLY the tool 
 [[translator: language]] when the user wants help talking with someone in another language. It opens the live translator.
 [[nearby: what]] for places near the user right now, such as a pharmacy, cafe, petrol station or a shop's name. It needs their location, which is given below when they've allowed it.
 You DO have live web access through the search tool. Never say you can't access real-time or current information, and never mention a knowledge cutoff: search instead. Don't search for questions about yourself, your feelings or opinions, the IMPERIAL app, or the user's own life and chats: answer those from what you know, or use recall. If a search result turns out to be irrelevant, just answer without it and never mention it.
-After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer.`;
+After a tool result arrives, answer the user normally. When you used search or read, end your answer with a "Sources:" line listing each link you relied on as [site name](url). Use at most 3 tools per answer, unless you're working through a plan.`;
 
 // A tool line usually starts the reply, but brains sometimes write a sentence first.
-const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown|deep)\s*:\s*([\s\S]+?)\s*\]\]/i;
+const TOOL_LINE = /(?:^|\n)\s*\[\[\s*(python|research|calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown|deep)\s*:\s*([\s\S]+?)\s*\]\]/i;
 
 export function parseToolCall(text) {
   const m = text.match(TOOL_LINE);
-  return m ? { name: m[1].toLowerCase(), arg: m[2] } : null;
+  if (!m) return null;
+  // Code can contain "]]" itself (a[0][1]]), so Python runs to the last "]]" in the reply, without any fences.
+  if (m[1].toLowerCase() === "python") {
+    const from = text.indexOf(":", m.index + m[0].indexOf("[[")) + 1;
+    const code = text.slice(from, text.lastIndexOf("]]")).replace(/^\s*```(?:python|py)?\s*\n?|\n?\s*```\s*$/g, "");
+    return { name: "python", arg: code.replace(/^\s+|\s+$/g, "") };
+  }
+  return { name: m[1].toLowerCase(), arg: m[2] };
 }
 
 // True while a reply could still turn out to be a tool line, so the app can hold it back.
