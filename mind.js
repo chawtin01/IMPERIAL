@@ -33,16 +33,18 @@ export function bm25(texts, query, { k1 = 1.2, b = 0.75 } = {}) {
   });
 }
 
-// Joins rankings by place rather than score (reciprocal rank fusion), so keyword and meaning each get a fair say.
+// Joins rankings by place rather than score (reciprocal rank fusion), each list weighted by how far it's trusted.
 function fuse(...lists) {
   const out = new Map();
-  for (const scores of lists) {
-    if (!scores) continue;
+  for (const [scores, weight] of lists) {
+    if (!scores || !weight) continue;
     scores.map((s, i) => ({ s, i })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s)
-      .forEach(({ i }, rank) => out.set(i, (out.get(i) ?? 0) + 1 / (60 + rank)));
+      .forEach(({ i }, rank) => out.set(i, (out.get(i) ?? 0) + weight / (60 + rank)));
   }
   return out;
 }
+// How much meaning counts against keywords when ranking a file's passages. Measured with bench/retrieval.py.
+export const MEANING_WEIGHT = 0.5;
 
 // ---------- Router ----------
 // Which strategy a message needs. The brain still decides what to say; this decides how much work goes round it:
@@ -222,10 +224,10 @@ function mapText(map, full, openings = true) {
 
 // Ranks a long file's passages for a question: keyword (BM25) and, when the meaning index has scored them, meaning,
 // fused by rank. A chapter the question names, or the end or start it asks about, is lifted to the top.
-export function rankPassages(full, query, meaning = null, map = bookMap(full)) {
+export function rankPassages(full, query, meaning = null, map = bookMap(full), meaningWeight = MEANING_WEIGHT) {
   const chunks = [];
   for (let i = 0; i < full.length; i += PASSAGE) chunks.push(full.slice(i, i + PASSAGE));
-  const fused = fuse(bm25(chunks, query), meaning);
+  const fused = fuse([bm25(chunks, query), 1], [meaning, meaningWeight]);
   const lift = (from, to, by) => { for (let i = Math.floor(from / PASSAGE); i * PASSAGE < to && i < chunks.length; i++) fused.set(i, (fused.get(i) ?? 0) + by); };
   const named = [...String(query).matchAll(/\b(?:chapter|part|act|scene)\s+(\d+|[ivxlc]+|[a-z]+)\b/gi)].map((m) => m[0].toLowerCase());
   for (const c of map ?? []) {
@@ -239,7 +241,7 @@ export function rankPassages(full, query, meaning = null, map = bookMap(full)) {
 // What Opal reads of a long file for one question, in at most room characters: the file's map (when it has
 // chapters), then the best passages, in file order, each labelled with the chapter it's from. With room to spare,
 // the opening comes too, and the passage after each of the top few (a slice often cuts a scene in half).
-export function pickPassages(full, room, query, meaning = null) {
+export function pickPassages(full, room, query, meaning = null, { meaningWeight = MEANING_WEIGHT } = {}) {
   const map = bookMap(full);
   let head = "";
   if (map) {
@@ -248,7 +250,7 @@ export function pickPassages(full, room, query, meaning = null) {
     head = head.length <= room / 4 ? `Map of the file (headings, where they start, the names special to each):\n${head}\n\n` : "";
   }
   const budget = room - head.length;
-  const { chunks, order } = rankPassages(full, query, meaning, map);
+  const { chunks, order } = rankPassages(full, query, meaning, map, meaningWeight);
   const roomy = budget / (PASSAGE + 60) >= 16;
   const picked = new Set(roomy || !head ? [0] : []);
   const fits = () => (picked.size + 1) * (PASSAGE + 60) <= budget;

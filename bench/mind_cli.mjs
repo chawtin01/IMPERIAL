@@ -51,13 +51,16 @@ async function meaning(full, query) {
   return vecs.map((v) => v.reduce((n, x, d) => n + x * q[d], 0));
 }
 
+// BENCH_MEANING_WEIGHT tries another weight for meaning without changing the app's.
+const weight = () => (process.env.BENCH_MEANING_WEIGHT ? { meaningWeight: Number(process.env.BENCH_MEANING_WEIGHT) } : {});
+
 async function filesContext(arch, name, full, room, query) {
   let text = "\n\nFiles the user has shared in this chat (oldest first). Their text is right here, so answer from it directly; never use a tool to open them:";
   if (full.length <= room) return `${text}\n\nFile "${name}" (complete):\n${full}`;
   const seen = Math.round((room / full.length) * 100) || "under 1";
   text += `\n\nFile "${name}" is long (about ${Math.round(full.length / 5.5).toLocaleString()} words), so you're only shown about ${seen}% of it: ` +
     `its opening and the passages that best match the question. If asked about the whole thing, say honestly that you can only see parts of it.`;
-  if (arch === "smart") return `${text} ${mind.READ_AGAIN(name)}\n${mind.pickPassages(full, room, query, await meaning(full, query))}`;
+  if (arch === "smart") return `${text} ${mind.READ_AGAIN(name)}\n${mind.pickPassages(full, room, query, await meaning(full, query), weight())}`;
   return `${text}\n${oldExcerpts(full, room, query)}`;
 }
 
@@ -79,7 +82,7 @@ const out = { route: mind.strategyFor(req.query ?? "", { files: !!req.file }) };
 if (req.op === "calc") {
   const { calculate } = await load("../tools.js");
   try { out.text = `${req.query} = ${calculate(req.query)}`; } catch (err) { out.text = `The calculator couldn't work that out: ${err.message}`; }
-} else if (req.op === "read") out.text = req.arch === "smart" ? mind.pickPassages(req.text, req.room, req.query, await meaning(req.text, req.query)) : oldExcerpts(req.text, req.room, req.query);
+} else if (req.op === "read") out.text = req.arch === "smart" ? mind.pickPassages(req.text, req.room, req.query, await meaning(req.text, req.query), weight()) : oldExcerpts(req.text, req.room, req.query);
 else {
   out.memories = memories(req.arch, req);
   out.files = req.file ? await filesContext(req.arch, req.file[0], req.file[1], req.room, req.query) : "";
