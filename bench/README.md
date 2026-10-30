@@ -1,6 +1,6 @@
 # Opal's test bench
 
-83 everyday tasks in the shape of real use (reminders, calendar, lists, tools, maths, coding, advice, venting, chat,
+85 everyday tasks in the shape of real use (reminders, calendar, lists, tools, maths, coding, advice, venting, chat,
 memory, questions about Opal and about a book chapter), plus the jobs where the system round the brain matters most:
 a whole novel far bigger than a free brain is sent at once, memories that change over time, and sums in several steps.
 They run through any brain and are scored, so each new brain or app
@@ -20,8 +20,12 @@ version can be compared with the last. Results: **https://chawtin01.github.io/IM
 not too long for a nod, and so on), then gpt-oss-120b marks it 1 to 5 against the rubric. A task's score is the share of
 checks passed averaged with the judge's mark, out of 100. Tasks that only need a tool line are scored by the checks alone.
 
-**Prompts.** Brains get the prompt the app would send them: the short phone prompt from `training/compact_prompt.py` for
-`hf:` brains (Opal-1, Opal-2), and the full `persona.js` and `tools.js` prompt for server brains.
+**Brains.** `gguf:Opal-1` and `gguf:Opal-2` run Opal's own brains from their llama.cpp files in the private
+`Chawtin01/Opal-GGUF` repo, with llama-server on the runner. `hf:` runs any Hugging Face model with transformers (the
+untrained Qwen3, say), and `groq:` and `nvidia:` use those services.
+
+**Prompts.** Brains get the prompt the app would send them: the short phone prompt from `training/compact_prompt.py`
+(the same as `opal1Prompt()` in `app.js`) for `gguf:` and `hf:` brains, and the full `persona.js` and `tools.js` prompt for server brains.
 
 **Before and after.** `--arch baseline` answers the way the app did before `mind.js` (every memory in one flat list,
 long files cut by shared words); `--arch smart` is the app now (dated memories where a newer fact replaces an older one,
@@ -38,7 +42,7 @@ never learning from Claude, GPT or Gemini.
 **Running it.** The "Opal test bench" workflow runs by hand with any list of brains, on its own after "Train Opal-1" or
 "Opal learns" uploads a new Opal-1 or Opal-2, and on changes to `persona.js` or `tools.js` when there's an NVIDIA key. Locally:
 
-    python bench/run.py --brain hf:Chawtin01/Opal-1 --brain groq:llama-3.3-70b-versatile --only reminders,maths
+    python bench/run.py --brain gguf:Opal-1 --brain gguf:Opal-2 --brain groq:auto --only reminders,maths
     python bench/run.py --brain nvidia:nvidia/nemotron-3-super-120b-a12b --arch baseline --arch smart --only "long book,memory updates"
     python bench/retrieval.py        # no keys needed
     node bench/mind_test.mjs

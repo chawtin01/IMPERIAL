@@ -65,7 +65,7 @@ jobs:
           mkdir -p out
           kaggle kernels output "$KAGGLE_USERNAME/train-hey-opal" -p out || true
           python3 -c "import json,sys; print(''.join(x['data'] for x in json.load(open(sys.argv[1]))))" out/*.log > out/log.txt 2>/dev/null || cp out/*.log out/log.txt
-          grep -E "Voices|Voice |Spoken|Room|Features|Everyday|step |threshold|RESULT|Done|Error|error|Traceback" out/log.txt | tail -60 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          grep -E "Voices|Voice |Spoken|Room|Features|Everyday|step |bar |RESULT|Done|Error|error|Traceback" out/log.txt | tail -60 | tee -a "$GITHUB_STEP_SUMMARY" || true
           test -s out/hey_opal.onnx && test -s out/hey_opal.json || { echo "::error::Training didn't produce a model. See the log above."; tail -c 4000 out/log.txt; exit 1; }
           python3 - <<'PY'
           import json, sys
