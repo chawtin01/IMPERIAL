@@ -19,6 +19,7 @@ IMPERIAL is a personal assistant app for iPhone. Its assistant, Opal, runs entir
 | `index.html`, `style.css` | The screens, plus the purple ring design |
 | `app.js` | Chat, memory, voice and model loading |
 | `persona.js` | Opal's instructions |
+| `mind.js` | How Opal works round the brain: which strategy a message needs (plan, work it out with a tool, check the answer), which memories to bring (newer facts replace older ones), and which parts of a long file to read (a chapter map plus the best passages) |
 | `wake.js`, `wake/` | The "Hey Opal" wake word, which listens on the phone |
 | `sw.js`, `manifest.webmanifest` | Make it install and open like an app |
 | `native-ios/` | A native SwiftUI version, kept for later. It needs a Mac to build |
