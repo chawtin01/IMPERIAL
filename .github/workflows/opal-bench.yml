@@ -72,11 +72,12 @@ jobs:
               );;
             push|pull_request)
               brains="${NVIDIA_API_KEY:+nvidia:nvidia/nemotron-3-super-120b-a12b}"
-              # Without an NVIDIA key, a pull request is scored on Groq, but only on the tasks the system round the brain
-              # changes most, so it takes a small share of the free daily allowance Opal shares.
-              if [ -z "$brains" ] && [ "${{ github.event_name }}" = pull_request ] && [ -n "$GROQ_API_KEY" ]; then
-                brains="groq:auto"
+              if [ "${{ github.event_name }}" = pull_request ]; then
+                # A pull request is scored on the tasks the system round the brain changes most, which keeps it quick
+                # and inside the free Gemini allowance. Without an NVIDIA key it runs on Groq, a small share of the
+                # free daily allowance Opal shares.
                 echo "only=long book,memory updates,multi-step" >> "$GITHUB_OUTPUT"
+                if [ -z "$brains" ] && [ -n "$GROQ_API_KEY" ]; then brains="groq:auto"; fi
               fi
               # With a free Gemini key, a frontier model answers the same tasks with everything in its window, as the yardstick.
               if [ -n "$brains" ] && [ "${{ github.event_name }}" = pull_request ] && [ -n "$GEMINI_API_KEY" ]; then brains="$brains gemini:auto"; fi
