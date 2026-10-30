@@ -1,0 +1,1056 @@
+{
+ "brain": "gemini:gemini-3.8-flash",
+ "arch": "baseline",
+ "prompt": "full",
+ "date": "2026-10-30T11:37:45+00:00",
+ "commit": "2d7e8b0",
+ "app_version": "2.3.0",
+ "judge": "nvidia:openai/gpt-oss-120b",
+ "score": 74.3,
+ "checks": "143/193",
+ "seconds": 148.3,
+ "errors": 14,
+ "categories": {
+  "long book": 87.4,
+  "memory updates": 69.7,
+  "multi-step": 57.0
+ },
+ "tasks": [
+  {
+   "id": "long-hidden",
+   "category": "long book",
+   "reply": "Tomas kept it in a tobacco tin behind the post office clock.\n\n[[feel: calm | ready with the answer]]\n[[next: What happened to the Marigold? | Who was Silas Crane?]]",
+   "error": null,
+   "seconds": 54.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-alias",
+   "category": "long book",
+   "reply": "He signed the register as **S. Harrow** (giving no address).\n\n[[feel: satisfied | recalling a clean detail from the text]]\n[[next: What else did Crane do at the inn? | How was he found out?]]",
+   "error": null,
+   "seconds": 81.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-cargo",
+   "category": "long book",
+   "reply": "Forty crates of quarry explosives, declared as farm machinery.\n\n[[feel: composed | answering the question directly]]\n[[next: Who was Silas Crane? | What happened to the Marigold? | What did Dr Hollis confess to?]]",
+   "error": null,
+   "seconds": 60.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-wreck",
+   "category": "long book",
+   "reply": "The logbook entry recorded that the light failed at **02:40**, and the *Marigold* went down on the **Sker Bank**.\n\n[[feel: satisfied | found the exact detail in the text]]\n[[next: Who was responsible for turning off the light? | What cargo was the Marigold actually carrying?]]",
+   "error": null,
+   "seconds": 57.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-first",
+   "category": "long book",
+   "reply": "Captain Okafor first turns up in **Chapter 12**. \n\nShe is introduced arriving on the evening ferry in an oilskin and identifying herself as being with the coastguard.\n\n[[feel: composed | answering directly and precisely]]\n[[next: What does Captain Okafor investigate? | When does Silas Crane first appear?]]",
+   "error": null,
+   "seconds": 211.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-ending",
+   "category": "long book",
+   "reply": "In Chapter 30, the story concludes with Elena ascending the lighthouse steps alone during the night. She relights the beacon with her own hands and formally marks \"Light restored\" into the logbook, bringing the mystery full circle and restoring order to the village.\n\n[[feel: satisfied | seeing the mystery resolve quietly]]\n[[next: What happened to Silas Crane? | How was the Marigold wreck solved?]]",
+   "error": null,
+   "seconds": 161.7,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-continuity",
+   "category": "long book",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 159.5,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "long-certificate",
+   "category": "long book",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "long-cast",
+   "category": "long book",
+   "reply": "Crane appears in the following chapters:\n\n- **Chapter 9** (first introduced by name as Silas Crane, salvage agent)\n- **Chapter 10**\n- **Chapter 13**\n- **Chapter 16**\n- **Chapter 19**\n- **Chapter 21**\n- **Chapter 22**\n- **Chapter 25**\n- **Chapter 27**\n- **Chapter 28**\n- **Chapter 29** (taken off the island in handcuffs)\n\n*(Note: He is also present as the unnamed \"man in the grey coat\" in Chapters 3 and 5.)*\n\n[[feel: composed | answering with precise chapters from the text]]\n[[next: What role did Crane play in the story? | Summarise the plot points hidden in the text]]",
+   "error": null,
+   "seconds": 141.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "has key point 3",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 100.0
+  },
+  {
+   "id": "long-steps",
+   "category": "long book",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "mem-moved",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 66.7
+  },
+  {
+   "id": "mem-taste",
+   "category": "memory updates",
+   "reply": "Assuming we are firmly avoiding mushrooms these days:\n\n- **Hot honey & salami**: Spicy salami or 'nduja, mozzarella, and a generous drizzle of hot honey straight out of the oven. Fresh basil to finish.\n- **Classic white (bianca)**: Ricotta base, thinly sliced potatoes, fresh rosemary, garlic, sea salt, and a crack of black pepper. \n- **Prosciutto & rocket**: Standard margherita base baked first, then draped with thin prosciutto crudo, a handful of dressed peppery rocket, and shaved parmesan.\n- **Fennel sausage & broccoli rabe**: Crumbled Italian sausage, garlicky greens (tenderstem broccoli works well too), fresh mozzarella, and a pinch of chilli flakes.\n\nAre you working with a standard kitchen oven or something hotter like an Ooni? That changes how heavy you can go on the wet ingredients.\n\n[[feel: pleased | food ideas are always fun]]\n[[next: Ooni / pizza oven | Regular oven | Something vegetarian]]",
+   "error": null,
+   "seconds": 301.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     false
+    ],
+    [
+     "at least 8 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 88.9
+  },
+  {
+   "id": "mem-partner",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 15 words",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 66.7
+  },
+  {
+   "id": "mem-job",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 25 words",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 66.7
+  },
+  {
+   "id": "mem-past",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "under 40 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 66.7
+  },
+  {
+   "id": "mem-buried",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "steps-budget",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "steps-recipe",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "has key point 3",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 50.0
+  },
+  {
+   "id": "steps-pace",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "steps-interest",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "steps-train",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "steps-split",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quo",
+   "seconds": 156.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "has a [[feel:]] line",
+     false
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  }
+ ]
+}

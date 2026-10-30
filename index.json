@@ -36,5 +36,24 @@
    "multi-step": 64.3
   },
   "file": "runs/20261030T095821-groq-openai-gpt-oss-20b-smart.json"
+ },
+ {
+  "brain": "gemini:gemini-3.8-flash",
+  "arch": "baseline",
+  "prompt": "full",
+  "date": "2026-10-30T11:37:45+00:00",
+  "commit": "2d7e8b0",
+  "app_version": "2.3.0",
+  "judge": "nvidia:openai/gpt-oss-120b",
+  "score": 74.3,
+  "checks": "143/193",
+  "seconds": 148.3,
+  "errors": 14,
+  "categories": {
+   "long book": 87.4,
+   "memory updates": 69.7,
+   "multi-step": 57.0
+  },
+  "file": "runs/20261030T113745-gemini-gemini-3-8-flash-baseline.json"
  }
 ]
