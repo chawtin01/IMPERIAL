@@ -1,7 +1,7 @@
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { runPython } from "./python.js";
-import { strategyFor, COMPUTE_NOTE, noteFact, factsFrom, pickMemories, memoryText, pickPassages, READ_AGAIN } from "./mind.js";
+import { strategyFor, COMPUTE_NOTE, noteFact, factsFrom, pickMemories, memoryText, pickPassages, READ_AGAIN, PASSAGE } from "./mind.js";
 import { wakeInfo, listenForWake } from "./wake.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
@@ -10,8 +10,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.3.0";
-const BUILD = 159;
+const APP_VERSION = "2.3.1";
+const BUILD = 160;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -898,6 +898,8 @@ async function answerTurn(text, { hidden = false } = {}) {
   const brought = referencedFiles(text).filter((f) => !(current.files ?? []).some((n) => n.name === f.name));
   if (brought.length) current.files = [...(current.files ?? []), ...brought.map(({ id, name, length }) => ({ id, name, length }))];
   await loadChatFiles(current);
+  // Which parts of the chat's files this message is about, by meaning. Never hold the answer up for long.
+  if (current.files?.length) await Promise.race([rankPassages(current.files, text), sleep(3000)]);
   if (current.messages.length === 1 && !hidden && !current.main) {
     current.title = text.slice(0, 40);
     $("chat-title").textContent = current.title;
@@ -1400,7 +1402,7 @@ async function answerTurn(text, { hidden = false } = {}) {
         const name = named.toLowerCase();
         const file = (current.files ?? []).find((f) => f.name.toLowerCase() === name || f.name.toLowerCase().includes(name) || name.includes(f.name.toLowerCase()));
         result = file
-          ? `Text of "${file.name}":\n${excerpts(fileText(file), server?.long ? LONG_ROOM : server ? 12000 : 2000, want || text)}`
+          ? `Text of "${file.name}":\n${excerpts(fileText(file), server?.long ? LONG_ROOM : server ? 12000 : 2000, want || text, want ? null : passageScores(file, text))}`
           : "That isn't a web address. The text of the user's shared files is already in your instructions, so answer from it.";
       } else {
         result = await runTool(call, serverBrain());
@@ -1705,6 +1707,9 @@ function filesRelevant(chat, text) {
   if (!chat?.files?.length || !text) return false;
   if (referencedFiles(text, true).length || WHOLE_BOOK.test(text) || HEAVY_WRITING.test(text)) return true;
   if (chat.messages.filter((m) => m.role === "user").slice(-2).some((m) => m.files?.length)) return true;
+  // Once every file's passages are indexed, meaning decides: a passage has to clear Opal Recall's cut-off.
+  const ranked = chat.files.map((f) => passageScores(f, text));
+  if (ranked.every(Boolean)) return ranked.some((scores) => scores.some((x) => x >= passageRanks.threshold));
   const words = [...new Set(text.toLowerCase().match(/[a-z']{5,}/g) ?? [])].filter((w) => !COMMON_WORDS.has(w));
   let hits = 0;
   for (const w of words) {
@@ -1743,7 +1748,7 @@ function chatFilesContext(files, room, query = "") {
     const seen = Math.round((share / full.length) * 100) || "under 1";
     text += `\n\nFile "${file.name}" is long (about ${Math.round(full.length / 5.5).toLocaleString()} words), so you're only shown about ${seen}% of it: ` +
       `its opening and the passages that best match the question. If asked about the whole thing, say honestly that you can only see parts of it. ${READ_AGAIN(file.name)}\n` +
-      excerpts(full, share, query);
+      excerpts(full, share, query, passageScores(file, query));
   }
   return text;
 }
@@ -4700,42 +4705,82 @@ async function secondOpinion(bubble, msg) {
 // ---------- Ask your past ----------
 // Searches every other chat for the words asked about, and returns the best-matching passages.
 // ---------- Deep memory search ----------
-// Each message gets a "meaning fingerprint" from a small model on the phone, so a search for "my holiday plans"
-// also finds "the trip to Spain". Fingerprints are kept in IndexedDB; keyword search is the fallback.
-const EMBEDDER = "Xenova/all-MiniLM-L6-v2";
+// Each message, and each passage of a shared file, gets a "meaning fingerprint" from a small model on the phone,
+// so a search for "my holiday plans" also finds "the trip to Spain". Fingerprints are kept in IndexedDB; keyword
+// search is the fallback. The model is Opal Recall, her own, trained to find the right memory, message or book
+// passage (training/kaggle/recall_kernel.py), with its own cut-off for "nothing here is relevant". Until it's on
+// Hugging Face, or if it won't load, the general MiniLM model does the job.
+const RECALL_MODEL = "Chawtin01/Opal-Recall";
+const FALLBACK_EMBEDDER = { id: "Xenova/all-MiniLM-L6-v2", pooling: "mean", threshold: 0.3 };
+const MAX_PASSAGES = 1200; // passages of PASSAGE characters (mind.js), about 300,000 words; longer files are matched by keyword
 let embedderLoading = null;
+async function recallInfo() {
+  const res = await fetch(`https://huggingface.co/${RECALL_MODEL}/resolve/main/opal_recall.json`, { cache: "no-cache" }).catch(() => null);
+  if (res?.ok) {
+    const info = await res.json().catch(() => null);
+    if (info) store.set("recallInfo", info);
+    return info;
+  }
+  if (res && [401, 404].includes(res.status)) { store.set("recallInfo", null); return null; }
+  return store.get("recallInfo", null); // offline: keep using the model the fingerprints were made with
+}
 function embedder() {
-  embedderLoading ??= import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js")
-    .then(({ pipeline }) => pipeline("feature-extraction", EMBEDDER, { dtype: "q8", device: "wasm" }))
-    .catch((err) => { embedderLoading = null; throw err; });
+  embedderLoading ??= (async () => {
+    const { pipeline } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js");
+    const info = await recallInfo();
+    let choice = info ? { id: RECALL_MODEL, pooling: info.pooling ?? "cls", threshold: info.threshold ?? 0.5 } : FALLBACK_EMBEDDER;
+    let run;
+    try {
+      run = await pipeline("feature-extraction", choice.id, { dtype: "q8", device: "wasm" });
+    } catch (err) {
+      if (choice === FALLBACK_EMBEDDER) throw err;
+      log(`Opal Recall wouldn't load (${err.message}), so memory search uses MiniLM`);
+      choice = FALLBACK_EMBEDDER;
+      run = await pipeline("feature-extraction", choice.id, { dtype: "q8", device: "wasm" });
+    }
+    // Fingerprints from different models don't compare, so a new model starts the index again.
+    if (store.get("memoryModel", FALLBACK_EMBEDDER.id) !== choice.id) {
+      await Promise.all(["vectors", "passages"].map((name) => vectors("readwrite", (s) => s.clear(), name)));
+      store.set("memoryModel", choice.id);
+      log(`Memory search now uses ${choice.id}; re-indexing your chats and files`);
+    }
+    return { ...choice, run };
+  })().catch((err) => { embedderLoading = null; throw err; });
   return embedderLoading;
 }
 async function embed(texts) {
-  const out = await (await embedder())(texts, { pooling: "mean", normalize: true });
+  const { run, pooling } = await embedder();
+  const out = await run(texts, { pooling, normalize: true });
   return out.tolist();
 }
+const dot = (a, b) => { let s = 0; for (let d = 0; d < a.length; d++) s += a[d] * b[d]; return s; };
 
 const vectorDb = new Promise((resolve, reject) => {
-  const open = indexedDB.open("imperial-memory", 1);
-  open.onupgradeneeded = () => open.result.createObjectStore("vectors");
+  const open = indexedDB.open("imperial-memory", 2);
+  open.onupgradeneeded = () => {
+    for (const name of ["vectors", "passages"]) if (!open.result.objectStoreNames.contains(name)) open.result.createObjectStore(name);
+  };
   open.onsuccess = () => resolve(open.result);
   open.onerror = () => reject(open.error);
 });
-function vectors(mode, fn) {
+function vectors(mode, fn, name = "vectors") {
   return vectorDb.then((d) => new Promise((resolve, reject) => {
-    const req = fn(d.transaction("vectors", mode).objectStore("vectors"));
+    const req = fn(d.transaction(name, mode).objectStore(name));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   }));
 }
 const fingerprint = (m) => `${m.content.length}:${m.content.slice(0, 40)}`;
+const passageCount = (f) => Math.ceil(fileText(f).length / PASSAGE);
+const passageRange = (f) => IDBKeyRange.bound(`${f.id}:`, `${f.id}:￿`);
 
-// Index a few new messages at a time, in the background after answers.
+// Index a few new messages and file passages at a time, in the background after answers.
 let indexing = false;
 async function indexMemories(limit = 48) {
   if (indexing || !store.get("deepMemory", true)) return;
   indexing = true;
   try {
+    await embedder(); // first, so a change of model clears the old fingerprints before any are counted
     const known = new Set(await vectors("readonly", (s) => s.getAllKeys()));
     const todo = [];
     for (const chat of chats) {
@@ -4751,9 +4796,29 @@ async function indexMemories(limit = 48) {
       const vecs = await embed(batch.map((t) => t.text));
       await Promise.all(batch.map((t, k) => vectors("readwrite", (s) => s.put(Float32Array.from(vecs[k]), t.key))));
     }
+    // Then the passages of files shared in chats, so questions about them find the right part by meaning.
+    const files = [...new Map(chats.filter((c) => !c.locked).flatMap((c) => c.files ?? []).map((f) => [f.id, f])).values()];
+    const passages = [];
+    for (const f of files) {
+      if (!fileTexts.has(f.id) && !f.text) fileTexts.set(f.id, (await loadFileText(f.id).catch(() => "")) ?? "");
+      const n = passageCount(f);
+      if (!n || n > MAX_PASSAGES) continue;
+      const have = new Set(await vectors("readonly", (s) => s.getAllKeys(passageRange(f)), "passages"));
+      const full = fileText(f);
+      for (let i = 0; i < n; i++) if (!have.has(`${f.id}:${i}`)) passages.push({ key: `${f.id}:${i}`, text: full.slice(i * PASSAGE, (i + 1) * PASSAGE) });
+    }
+    const passageLimit = Math.max(0, limit - todo.length);
+    for (let i = 0; i < Math.min(passages.length, passageLimit); i += 8) {
+      const batch = passages.slice(i, Math.min(i + 8, passageLimit));
+      const vecs = await embed(batch.map((t) => t.text));
+      await Promise.all(batch.map((t, k) => vectors("readwrite", (s) => s.put(Float32Array.from(vecs[k]), t.key), "passages")));
+    }
     const left = Math.max(0, todo.length - limit);
-    $("memory-index-note").textContent = left ? `Indexing your chats: ${left} messages to go.` : "All your chats are searchable by meaning.";
-    if (left) setTimeout(() => indexMemories(limit), 3000);
+    const filesLeft = Math.max(0, passages.length - passageLimit);
+    $("memory-index-note").textContent = left || filesLeft
+      ? `Indexing your chats${filesLeft ? " and files" : ""}: ${left + filesLeft} ${left ? "messages" : "passages"} to go.`
+      : "All your chats and files are searchable by meaning.";
+    if (left || filesLeft) setTimeout(() => indexMemories(limit), 3000);
   } catch (err) {
     log(`Memory indexing paused: ${err.message}`);
   } finally {
@@ -4761,12 +4826,39 @@ async function indexMemories(limit = 48) {
   }
 }
 
+// How well each passage of the chat's files matches the message being answered, worked out just before answering.
+// Files whose passages aren't all indexed yet are left out, and fall back to keyword matching.
+let passageRanks = { query: null, threshold: 1, files: new Map() };
+async function rankPassages(files, query) {
+  const ranks = { query, threshold: 1, files: new Map() };
+  passageRanks = ranks;
+  if (!store.get("deepMemory", true) || !files?.length || !query) return;
+  try {
+    const [q] = await embed([query]);
+    ranks.threshold = (await embedder()).threshold;
+    for (const f of files) {
+      const n = passageCount(f);
+      if (!n || n > MAX_PASSAGES) continue;
+      const [keys, vals] = await Promise.all([vectors("readonly", (s) => s.getAllKeys(passageRange(f)), "passages"),
+        vectors("readonly", (s) => s.getAll(passageRange(f)), "passages")]);
+      if (keys.length < n) continue;
+      const scores = new Array(n).fill(-1);
+      keys.forEach((k, j) => { const i = +k.slice(f.id.length + 1); if (i < n) scores[i] = dot(q, vals[j]); });
+      if (scores.every((s) => s > -1)) ranks.files.set(f.id, scores);
+    }
+  } catch (err) {
+    log(`Couldn't rank file passages by meaning: ${err.message}`);
+  }
+}
+const passageScores = (file, query) => (passageRanks.query === query && passageRanks.files.get(file.id)) || null;
+
 async function deepRecall(query, except) {
   const why = decisionsContext(query).replace(/^\n\n[^\n]*\n/, "");
   const keyword = (why ? `Decisions you noted, with their reasons:\n${why}\n\n` : "") + journalRecall(query) + recallChats(query, except);
   if (!store.get("deepMemory", true)) return keyword;
   try {
     const [q] = await embed([query]);
+    const { threshold } = await embedder();
     const keys = await vectors("readonly", (s) => s.getAllKeys());
     const vals = await vectors("readonly", (s) => s.getAll());
     const hits = [];
@@ -4775,9 +4867,8 @@ async function deepRecall(query, except) {
       const chat = chats.find((c) => c.id === chatId);
       const m = chat?.messages[+i];
       if (!chat || chat === except || chat.locked || !m || key !== `${chatId}:${i}:${fingerprint(m)}`) return;
-      let score = 0;
-      for (let d = 0; d < q.length; d++) score += q[d] * vals[n][d];
-      if (score > 0.3) hits.push({ chat, m, score });
+      const score = dot(q, vals[n]);
+      if (score > threshold) hits.push({ chat, m, score });
     });
     if (!hits.length) return keyword;
     hits.sort((a, b) => b.score - a.score);
