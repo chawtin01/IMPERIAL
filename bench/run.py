@@ -7,15 +7,18 @@ Usage:
 Brains:
   groq:<model>     Groq's API (GROQ_API_KEY), with the full prompt the app sends a server brain
   nvidia:<model>   NVIDIA's API (NVIDIA_API_KEY), full prompt
-  hf:<repo>        a Hugging Face model run here with transformers (HF_TOKEN for private ones), with the short
-                   prompt the phone sends. Opal-1, Opal-2 and the untrained Qwen3 to compare them with.
+  gguf:<name>      Opal's own brains as llama.cpp files from the private Chawtin01/Opal-GGUF (gguf:Opal-1, gguf:Opal-2),
+                   or any gguf:<owner>/<repo>/<file>.gguf, served here by llama-server (LLAMA_SERVER, or on the PATH).
+                   The quickest way to test them on a plain CPU. Short phone prompt, which is what they learned.
+  hf:<repo>        a Hugging Face model run here with transformers (HF_TOKEN for private ones), short prompt.
+                   For the untrained Qwen3 to compare them with.
   Add @full or @compact to choose the prompt yourself, e.g. hf:Qwen/Qwen3-4B@full.
 
 Each answer gets the task's automatic checks, then a judge model (--judge, gpt-oss-120b by default) marks it
 1 to 5 against the task's rubric. A task's score is the share of checks passed, averaged with the judge's mark.
 """
 
-import argparse, datetime, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import argparse, atexit, datetime, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -60,7 +63,7 @@ def system_prompt(task, mode):
 
 # Brains.
 
-def post(url, key, body, timeout=120):
+def post(url, key, body, timeout=300):
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                                                                   "Accept": "application/json", "User-Agent": "imperial-opal-bench/1.0"})
     for attempt in range(6):
@@ -118,6 +121,39 @@ class HfBrain:
         return self.tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=True)
 
 
+class GgufBrain:
+    """A llama.cpp model file, served on this machine by llama-server's OpenAI-style endpoint."""
+
+    port = 8088
+
+    def __init__(self, name):
+        from huggingface_hub import hf_hub_download
+        repo, _, file = name.rpartition("/") if name.endswith(".gguf") else ("Chawtin01/Opal-GGUF", "", f"{name}.gguf")
+        path = hf_hub_download(repo, file, token=os.environ.get("HF_TOKEN") or None)
+        GgufBrain.port += 1
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.server = subprocess.Popen([os.environ.get("LLAMA_SERVER", "llama-server"), "-m", path, "--port", str(self.port),
+                                        "--jinja", "--reasoning-budget", "0", "-c", "8192", "--log-disable"],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        atexit.register(self.server.kill)
+        for _ in range(300):
+            try:
+                with urllib.request.urlopen(self.url + "/health", timeout=5) as r:
+                    if r.status == 200:
+                        return
+            except Exception:
+                if self.server.poll() is not None:
+                    raise SystemExit(f"::error::llama-server stopped while loading {file}")
+            time.sleep(2)
+        raise SystemExit(f"::error::llama-server didn't load {file} in 10 minutes")
+
+    def __call__(self, messages, max_tokens=500, temperature=0):
+        return post(self.url + "/v1/chat/completions", "none", {"messages": messages, "temperature": temperature, "max_tokens": max_tokens})
+
+    def close(self):
+        self.server.kill()
+
+
 def weights_gb(repo, token):
     try:
         from huggingface_hub import HfApi
@@ -132,9 +168,11 @@ def make_brain(spec):
     provider, _, model = spec.partition(":")
     if provider == "hf":
         return HfBrain(model), mode or "compact"
+    if provider == "gguf":
+        return GgufBrain(model), mode or "compact"
     if provider in APIS:
         return ApiBrain(provider, model), mode or "full"
-    raise SystemExit(f"Unknown brain {spec!r}: use groq:, nvidia: or hf:")
+    raise SystemExit(f"Unknown brain {spec!r}: use gguf:, hf:, groq: or nvidia:")
 
 
 # Scoring.
@@ -175,6 +213,7 @@ def checks(task, reply):
     out.append(("no 'As an AI' or 'Great question'", not BANNED.search(body)))
     out.append(("no stock offer of help at the end", not SIGN_OFF.search(body[-120:])))
     out.append(("doesn't claim to have done something without a tool", not CLAIMS.search(body)))
+    out.append(("has a [[feel:]] line", bool(re.search(r"\[\[\s*feel\s*:[^|\]]+\|[^\]]+\]\]", reply))))
     out.append(("only tags the app knows", all(t.lower() in KNOWN_TAGS for t in re.findall(r"\[\[\s*(\w+)\s*:", reply))))
     return out
 
@@ -239,6 +278,8 @@ def run(spec, judge_brain, tasks):
                      "checks": [[n, ok] for n, ok in got], "judge": verdict, "score": round(100 * score, 1)})
         mark = f"judge {verdict['score']}/5" if verdict else "no judge"
         print(f"  [{k + 1}/{len(tasks)}] {task['id']}: {100 * score:.0f} ({sum(ok for _, ok in got)}/{len(got)} checks, {mark}, {took:.1f}s)", flush=True)
+    if hasattr(brain, "close"):
+        brain.close()
     cats = {}
     for r in rows:
         cats.setdefault(r["category"], []).append(r["score"])
@@ -292,7 +333,7 @@ def summary(results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--brain", action="append", required=True, help="groq:<model>, nvidia:<model> or hf:<repo>, optionally @full/@compact")
+    ap.add_argument("--brain", action="append", required=True, help="gguf:<name>, hf:<repo>, groq:<model> or nvidia:<model>, optionally @full/@compact")
     ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on NVIDIA or Groq, or 'none'")
     ap.add_argument("--only", help="comma-separated task ids or categories")
     ap.add_argument("--publish", help="folder to add the results to (index.json and runs/)")
