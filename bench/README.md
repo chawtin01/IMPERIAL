@@ -17,8 +17,8 @@ checks passed averaged with the judge's mark, out of 100. Tasks that only need a
 **Prompts.** Brains get the prompt the app would send them: the short phone prompt from `training/compact_prompt.py` for
 `hf:` brains (Opal-1, Opal-2), and the full `persona.js` and `tools.js` prompt for server brains.
 
-**Running it.** The "Opal test bench" workflow runs by hand with any list of brains, on its own after "Train Opal-1"
-finishes, and on changes to `persona.js` or `tools.js` when there's an NVIDIA key. Locally:
+**Running it.** The "Opal test bench" workflow runs by hand with any list of brains, on its own after "Train Opal-1" or
+"Opal learns" uploads a new Opal-1 or Opal-2, and on changes to `persona.js` or `tools.js` when there's an NVIDIA key. Locally:
 
     python bench/run.py --brain hf:Chawtin01/Opal-1 --brain groq:llama-3.3-70b-versatile --only reminders,maths
 

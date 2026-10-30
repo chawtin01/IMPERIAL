@@ -16,9 +16,9 @@ on:
       judge:
         description: "The brain that marks answers: auto, none, groq:<model> or nvidia:<model>"
         default: auto
-  # A newly trained Opal-1 is tested as soon as training finishes.
+  # A newly trained Opal-1 or Opal-2 is tested as soon as training finishes.
   workflow_run:
-    workflows: [Train Opal-1]
+    workflows: [Train Opal-1, Opal learns]
     types: [completed]
   # A change to Opal's instructions or tools is tested on a server brain, so you can see whether it helped.
   # Only with an NVIDIA key, because a full run would use up Groq's daily allowance, which Opal shares.
@@ -48,7 +48,21 @@ jobs:
         run: |
           case "${{ github.event_name }}" in
             workflow_dispatch) brains="${{ inputs.brains }}";;
-            workflow_run) brains="hf:Chawtin01/Opal-1";;
+            workflow_run)
+              # Whichever of Opal-1 and Opal-2 that run uploaded, if either. Nothing new means no test.
+              python -m pip install -q huggingface_hub
+              brains=$(python - "${{ github.event.workflow_run.created_at }}" <<'PY'
+          import sys, datetime
+          from huggingface_hub import HfApi
+          since = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+          for repo in ("Chawtin01/Opal-1", "Chawtin01/Opal-2"):
+              try:
+                  if HfApi().model_info(repo).last_modified > since:
+                      print(f"hf:{repo}")
+              except Exception:
+                  pass
+          PY
+              );;
             push)
               if [ -z "$NVIDIA_API_KEY" ]; then echo "No NVIDIA_API_KEY secret, so this change isn't tested automatically." >> "$GITHUB_STEP_SUMMARY"; fi
               brains="${NVIDIA_API_KEY:+nvidia:nvidia/nemotron-3-super-120b-a12b}";;
