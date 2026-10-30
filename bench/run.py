@@ -452,6 +452,25 @@ def summary(results):
     return "\n".join(lines)
 
 
+def paired(results):
+    """Scores on only the tasks every run answered without an error, so a rate limit or a broken call on one side
+    can't pass for a difference between them."""
+    if len(results) < 2:
+        return ""
+    clean = set.intersection(*({t["id"] for t in r["tasks"] if not t["error"]} for r in results))
+    if not clean:
+        return "\nNo task was answered without an error by every run, so there's no fair comparison."
+    cats = sorted({t["category"] for r in results for t in r["tasks"] if t["id"] in clean})
+    lines = [f"\nOn the {len(clean)} tasks every run answered:", "| Brain | Arch | Score | " + " | ".join(cats) + " |",
+             "| --- | --- | --- | " + " | ".join("---" for _ in cats) + " |"]
+    for r in results:
+        rows = [t for t in r["tasks"] if t["id"] in clean]
+        by = {c: [t["score"] for t in rows if t["category"] == c] for c in cats}
+        lines.append(f"| {r['brain']} | {r.get('arch', 'baseline')} | **{sum(t['score'] for t in rows) / len(rows):.1f}** | "
+                     + " | ".join(f"{sum(v) / len(v):.1f}" if v else "" for v in by.values()) + " |")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain", action="append", required=True, help="groq:<model>, nvidia:<model>, gemini:<model> or hf:<repo>, optionally @full/@compact; <model> can be auto")
@@ -488,6 +507,7 @@ def main():
             elif args.publish:
                 print("Every task failed, so this run isn't saved.")
     print(summary(results))
+    print(paired(results))
 
 
 if __name__ == "__main__":
