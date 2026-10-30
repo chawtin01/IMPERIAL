@@ -10,8 +10,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.3.1";
-const BUILD = 160;
+const APP_VERSION = "2.4.0";
+const BUILD = 161;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -2323,7 +2323,11 @@ function renderUsage() {
 
 // ---------- Server brain ----------
 // Any OpenAI-compatible chat server (llama.cpp, Ollama, Groq and others) can be Opal's brain.
+const OPAL_CLOUD = "https://opal-brain.conahhawtin.workers.dev";
+
 function serverBrain() {
+  // Opal Cloud (Settings › Bigger brains) stands in for the server brain while it's on.
+  if (store.get("opalCloud", false) && store.get("hfKey", "").trim()) return { url: OPAL_CLOUD, key: store.get("hfKey", "").trim(), model: "Opal-Cloud" };
   const url = store.get("serverUrl", "").trim().replace(/\/+$/, "");
   if (!url || !store.get("useServer", false)) return null;
   // Opal Cloud takes the same Hugging Face key as Settings › Bigger brains.
@@ -8594,6 +8598,13 @@ showFeeling();
 setTimeout(() => catchUpDecisions(), 8000);
 $("learn-chats").checked = store.get("learnChats", false);
 $("learn-chats").onchange = (e) => { store.set("learnChats", e.target.checked); if (e.target.checked) weeklyLearning(); };
+$("opal-cloud").checked = store.get("opalCloud", false);
+$("opal-cloud").onchange = (e) => {
+  store.set("opalCloud", e.target.checked);
+  serverModels = null;
+  if (e.target.checked && !store.get("hfKey", "").trim()) alert("Add your Hugging Face key above first, then Opal Cloud can answer.");
+  log(`Opal Cloud ${e.target.checked ? "on" : "off"}`);
+};
 $("why-memory").checked = store.get("whyMemory", true);
 $("why-memory").onchange = (e) => store.set("whyMemory", e.target.checked);
 setInterval(setAurora, 15 * 60000);

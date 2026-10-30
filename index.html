@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=160">
+  <link rel="stylesheet" href="style.css?v=161">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -693,6 +693,7 @@
         <p class="muted">Opal-2, the on-phone brain that learns from your chats, is kept private on your Hugging Face account. Paste a read key from huggingface.co › Settings › Access Tokens so this iPhone can download her. It stays on this iPhone.</p>
         <input id="hf-key" type="password" placeholder="Hugging Face key" autocapitalize="off">
         <label class="toggle"><span>Learn from my chats<small>Once a week, your chats go to a private dataset on your Hugging Face account, and Opal-2 is retrained on the replies you kept (only from open brains whose terms allow it, never Gemini or Llama, and never your redos). Locked chats, photos and files stay on this iPhone. Needs a key with write access.</small></span><input type="checkbox" id="learn-chats"></label>
+        <label class="toggle"><span>Answer with Opal Cloud<small>Opal's own brain, trained on your chats, running free on Cloudflare. Works anywhere, with no download, using the Hugging Face key above. While it's on it answers instead of your server brain, which keeps its settings for when you turn this off.</small></span><input type="checkbox" id="opal-cloud"></label>
       </div>
 
       <h3>Usage</h3>
@@ -788,7 +789,7 @@
       };
       retry.after(repair);
     };
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=160").catch(failed); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=161").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {
