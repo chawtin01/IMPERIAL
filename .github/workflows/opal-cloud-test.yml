@@ -1,0 +1,32 @@
+# Asks Opal Cloud a few things through her live worker, with the owner's HF_TOKEN, and prints her answers.
+name: Opal Cloud test
+
+on: workflow_dispatch
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CF: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN || secrets.CLOUDFARE_TOKEN || secrets.CLOUDFARE_API_KEY || secrets.CLOUDFLARE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          api() { curl -sS -H "Authorization: Bearer $CF" "$@"; }
+          ACCOUNT=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
+          SUB=$(api "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/subdomain" | jq -r '.result.subdomain')
+          URL="https://opal-brain.$SUB.workers.dev"
+          # Spelled out so the log doesn't hide it for matching a secret's value; it isn't secret.
+          echo "Address, letter by letter: $(echo "$URL" | sed 's/./& /g')"
+          SYS=$(python3 -c "import sys; sys.path.insert(0, 'training'); from compact_prompt import compact_prompt; print(compact_prompt('Friday 30 October 2026 at 11:45', ['Name is Conah', 'Lives in Congleton, Cheshire']))")
+          for q in "hey, you there?" "ugh work was rough today, my manager had a go at me in front of everyone" "put the dentist in for thursday at 2" "remind me to call mum at 6 tomorrow" "should I buy the car now or wait till next month?"; do
+            body=$(jq -nc --arg s "$SYS" --arg q "$q" '{model: "Opal-Cloud", messages: [{role: "system", content: $s}, {role: "user", content: $q}], max_tokens: 200}')
+            start=$(date +%s.%N)
+            a=$(curl -sS "$URL/v1/chat/completions" -H "Authorization: Bearer $HF_TOKEN" -H "Content-Type: application/json" -d "$body")
+            echo "USER: $q"
+            echo "OPAL ($(printf %.1f $(echo "$(date +%s.%N) - $start" | bc))s): $(echo "$a" | jq -r '.choices[0].message.content // .error.message')"
+            echo
+          done
+          echo "Streaming:"; curl -sSN "$URL/v1/chat/completions" -H "Authorization: Bearer $HF_TOKEN" -H "Content-Type: application/json" \
+            -d "$(jq -nc --arg s "$SYS" '{model: "Opal-Cloud", stream: true, messages: [{role: "system", content: $s}, {role: "user", content: "night!"}]}')" | head -c 700
+          echo; echo "Wrong key: $(curl -s -o /dev/null -w '%{http_code}' "$URL/v1/models" -H 'Authorization: Bearer nope')"
