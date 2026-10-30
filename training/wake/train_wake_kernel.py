@@ -248,16 +248,16 @@ def main():
     model = torch.nn.Sequential(
         torch.nn.Flatten(), torch.nn.Linear(16 * 96, 128), torch.nn.LayerNorm(128), torch.nn.ReLU(),
         torch.nn.Linear(128, 128), torch.nn.LayerNorm(128), torch.nn.ReLU(),
-        torch.nn.Linear(128, 1), torch.nn.Sigmoid()).to(dev)
+        torch.nn.Linear(128, 1)).to(dev)  # scores as logits while training; the saved model adds the sigmoid
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=1e-3, total_steps=STEPS, pct_start=0.1)
     tp, tn, tz = (torch.tensor(a, device=dev) for a in (X_pos, X_near, X_noise))
     nprng = np.random.default_rng(0)
-    bce = torch.nn.BCELoss(reduction="none")
+    bce = torch.nn.BCEWithLogitsLoss()
 
     @torch.no_grad()
     def score(x, batch=8192):
-        return np.concatenate([model(torch.tensor(x[i:i + batch], device=dev).float()).squeeze(1).cpu().numpy()
+        return np.concatenate([torch.sigmoid(model(torch.tensor(x[i:i + batch], device=dev).float())).squeeze(1).cpu().numpy()
                                for i in range(0, len(x), batch)])
 
     # Hard negatives: the everyday sounds and near misses the model currently mistakes for her name, found
@@ -276,13 +276,14 @@ def main():
         z = tz[torch.randint(len(tz), (64,), device=dev)]
         c = torch.tensor(X_acav[np.sort(nprng.integers(0, len(X_acav), 1024))], device=dev).float()
         h = hard[torch.randint(len(hard), (256,), device=dev)] if len(hard) else hard
-        x = torch.cat([a, b, z, c, h])
-        y = torch.cat([torch.ones(256, device=dev), torch.zeros(len(x) - 256, device=dev)])
+        # Each kind of sound is averaged on its own, so a big batch of negatives can't drown out her name.
         # Mistakes count more as training goes on, which is what keeps false wakes rare.
         ramp = min(1, step / (0.6 * STEPS))
-        w = torch.cat([torch.ones(256, device=dev), torch.full((256,), 2 + 28 * ramp, device=dev), torch.full((64,), 2.0, device=dev),
-                       torch.full((1024,), 1 + 99 * ramp, device=dev), torch.full((len(h),), 100.0, device=dev)])
-        loss = (bce(model(x).squeeze(1).clamp(1e-7, 1 - 1e-7), y) * w).mean()
+        f = lambda t: model(t).squeeze(1)
+        loss = bce(f(a), torch.ones(len(a), device=dev)) + (1 + 9 * ramp) * bce(f(b), torch.zeros(len(b), device=dev)) \
+            + bce(f(z), torch.zeros(len(z), device=dev)) + (1 + 29 * ramp) * bce(f(c), torch.zeros(len(c), device=dev))
+        if len(h):
+            loss = loss + 10 * bce(f(h), torch.zeros(len(h), device=dev))
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -320,7 +321,7 @@ def main():
 
     # ---------- Saving ----------
     x0 = torch.zeros(1, 16, 96)
-    cpu = model.cpu()
+    cpu = torch.nn.Sequential(model.cpu(), torch.nn.Sigmoid()).eval()
     kwargs = dict(input_names=["input"], output_names=["score"], opset_version=13)
     try:
         torch.onnx.export(cpu, x0, f"{OUT}/hey_opal.onnx", dynamo=False, **kwargs)
