@@ -127,17 +127,26 @@ def listed_models(provider, key):
 class ApiBrain:
     def __init__(self, provider, model, avoid=()):
         self.url, env = APIS[provider]
-        self.key = os.environ.get(env, "")
+        self.key = os.environ.get(env, "").strip()  # a secret pasted with a newline breaks the header
         if not self.key:
             raise SystemExit(f"::error::{provider} needs the {env} repository secret.")
         if model == "auto" and provider == "gemini":
-            # The newest Pro model on the list, e.g. models/gemini-3-pro before models/gemini-2.5-pro.
+            # The newest Pro model on the list that answers (Google closes older ones to new users while still listing them).
             have = [m.removeprefix("models/") for m in listed_models(provider, self.key)]
-            pro = sorted((m for m in have if re.fullmatch(r"gemini-[\d.]+-pro(-latest)?", m)),
-                         key=lambda m: [float(x) for x in re.findall(r"[\d.]+", m)[:1]], reverse=True)
-            model = pro[0] if pro else next((m for m in have if "pro" in m), None)
+            def newest(kind):
+                return sorted((m for m in have if re.fullmatch(rf"gemini-[\d.]+-{kind}(-latest|-preview)?", m)),
+                              key=lambda m: (float(re.findall(r"[\d.]+", m)[0]), not m.endswith("-preview")), reverse=True)
+            model = None
+            for m in newest("pro") + newest("flash")[:1]:  # Flash only if no Pro is open to this key
+                try:
+                    post(self.url, self.key, {"model": m, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 2000,
+                                              "reasoning_effort": "low"})
+                    model = m
+                    break
+                except Exception as e:  # noqa: BLE001
+                    print(f"gemini:{m} isn't available: {str(e)[:120]}", flush=True)
             if not model:
-                raise SystemExit("::error::Gemini lists no Pro model to compare with.")
+                raise SystemExit("::error::Gemini has no Pro or Flash model this key can use.")
             print(f"Comparing with gemini:{model}", flush=True)
         if model == "auto":
             have = listed_models(provider, self.key)
