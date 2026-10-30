@@ -155,6 +155,7 @@ def main():
     model.save_pretrained(OUT, safe_serialization=True)
     config = json.load(open(f"{OUT}/adapter_config.json"))
     config["model_type"] = "mistral"  # Cloudflare needs to be told the family
+    config["base_model_name_or_path"] = "mistralai/Mistral-7B-Instruct-v0.2"  # the only name Cloudflare accepts
     json.dump(config, open(f"{OUT}/adapter_config.json", "w"), indent=2)
     for f in os.listdir(OUT):
         if f not in ("adapter_config.json", "adapter_model.safetensors"):

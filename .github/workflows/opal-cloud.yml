@@ -87,6 +87,8 @@ jobs:
         run: |
           if [ -z "$CF" ]; then echo "::error::Add the CLOUDFLARE_API_TOKEN repository secret first."; exit 1; fi
           rm -rf adapter && hf download "$ADAPTER_REPO" --local-dir adapter --include "adapter_*" > /dev/null
+          # Trained on the ungated 4-bit copy; Cloudflare only accepts the original base's name.
+          jq '.base_model_name_or_path = "mistralai/Mistral-7B-Instruct-v0.2" | .model_type = "mistral"' adapter/adapter_config.json > c.json && mv c.json adapter/adapter_config.json
           api() { curl -sS -H "Authorization: Bearer $CF" "$@"; }
           ACCOUNT=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id // empty')
           AI="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/ai"
