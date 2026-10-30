@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=152">
+  <link rel="stylesheet" href="style.css?v=153">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -648,7 +648,7 @@
         <label class="toggle"><span>Use tools<small>Calculator, Wikipedia, weather and web search. Lookups go to those services.</small></span><input type="checkbox" id="tools"></label>
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
         <label class="toggle"><span>Plan and check<small>For bigger tasks Opal makes a short plan, works through it a tool at a time, and has a second brain check her answer. Uses a little more of the free allowance.</small></span><input type="checkbox" id="agent"></label>
-        <label class="toggle"><span>Always listening<small>While IMPERIAL is open, say "Opal" on any screen and she answers. Your iPhone shows the microphone is in use.</small></span><input type="checkbox" id="always-listen"></label>
+        <label class="toggle"><span>Always listening<small>While IMPERIAL is open, say "Hey Opal" on any screen and she answers. Listening for her name happens on your iPhone, so nothing is sent anywhere until you call her. iPhone only lets web apps use the microphone while they're open on screen, so she stops listening when you leave IMPERIAL or lock the phone, and your iPhone shows the microphone is in use.</small></span><input type="checkbox" id="always-listen"></label>
         <label class="toggle"><span>Use my location<small>While IMPERIAL is open, Opal knows which town you're in, for local weather and "nearest pharmacy open now". Places come from OpenStreetMap.<span id="location-note" class="block"></span></small></span><input type="checkbox" id="use-location"></label>
       </div>
 
@@ -782,7 +782,7 @@
       };
       retry.after(repair);
     };
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=152").catch(failed); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=153").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

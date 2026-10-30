@@ -1,6 +1,7 @@
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { runPython } from "./python.js";
+import { wakeInfo, listenForWake } from "./wake.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -8,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.4";
-const BUILD = 152;
+const APP_VERSION = "2.1.0";
+const BUILD = 153;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -6627,7 +6628,7 @@ function renderDesk() {
   $("desk-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const next = nextUp()[0], weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
   $("desk-line").textContent = [next && `${next.title} at ${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, weather].filter(Boolean).join(" · ") || "All quiet";
-  $("desk-hint").textContent = store.get("alwaysListen", false) && Recognition ? `Say "Opal" to talk · tap to leave` : "Tap the orb to talk · tap anywhere else to leave";
+  $("desk-hint").textContent = store.get("alwaysListen", false) && Recognition ? `Say "${useWake() ? "Hey Opal" : "Opal"}" to talk · tap to leave` : "Tap the orb to talk · tap anywhere else to leave";
   const m = now.getMinutes();
   $("desk-orb").style.translate = `${Math.sin(m / 3) * 14}px ${Math.cos(m / 4) * 10}px`;
 }
@@ -7102,12 +7103,20 @@ function renderPods() {
 }
 
 // ---------- Always listening ----------
-// With Settings › Always listening on, saying "Opal" anywhere in the app (while it's open) starts voice mode.
+// With Settings › Always listening on, saying "Hey Opal" anywhere in the app (while it's open) starts voice mode.
+// The Hey Opal model (wake.js) listens on the phone without gaps. Until it's trained, or if it can't load,
+// Apple's speech recognition listens in 12-second turns for "Opal" instead.
 let ambientRec = null, ambientOff = false, ambientWoke = false;
-const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !busy &&
-  !ambientOff && ["list", "chat", "life", "home", "desk"].includes(document.body.dataset.screen);
+let wakeModel = null, wakeFailed = false, wakeMic = null;
+wakeInfo().then((i) => (wakeModel = i));
+const useWake = () => !!wakeModel && !wakeFailed;
+const ambientScreen = () => ["list", "chat", "life", "home", "desk"].includes(document.body.dataset.screen);
+const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !ambientOff;
 function ambient() {
-  if (ambientRec || !canAmbient()) return;
+  if (!canAmbient()) return stopWake();
+  if (!ambientScreen() || ambientRec || wakeMic) return;
+  if (useWake()) return startWake();
+  if (busy) return;
   let heard = "";
   const rec = (ambientRec = new Recognition());
   rec.interimResults = true;
@@ -7121,17 +7130,39 @@ function ambient() {
   rec.onend = () => {
     if (ambientRec === rec) ambientRec = null;
     const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
-    if (!m || !store.get("alwaysListen", false) || voiceOn) return;
-    haptic();
-    if (["home", "desk"].includes(document.body.dataset.screen)) { /* voice uses the main conversation */ }
-    else if (document.body.dataset.screen !== "chat" || !current) newChat();
-    else if (current.messages.length && busy) return;
-    ambientWoke = true;
-    openVoice(m[1].trim());
-    ambientWoke = false;
+    if (m) woken(m[1].trim());
   };
   setTimeout(() => { try { rec.stop(); } catch {} }, 12000);
   try { rec.start(); } catch (err) { ambientRec = null; log(`Always listening: ${err.message}`); }
+}
+function woken(firstWords = "") {
+  if (!store.get("alwaysListen", false) || voiceOn || !ambientScreen()) return;
+  haptic();
+  if (["home", "desk"].includes(document.body.dataset.screen)) { /* voice uses the main conversation */ }
+  else if (document.body.dataset.screen !== "chat" || !current) newChat();
+  else if (current.messages.length && busy) return;
+  ambientWoke = true;
+  openVoice(firstWords);
+  ambientWoke = false;
+}
+// The microphone stays on between screens, since asking for it again and again is slow on iPhone.
+// It's let go whenever something else needs it, and when IMPERIAL leaves the screen.
+async function startWake() {
+  const starting = (wakeMic = listenForWake({ onWake: () => woken(), log }));
+  try {
+    const mic = await starting;
+    if (wakeMic === starting) wakeMic = mic; else mic.stop();
+  } catch (err) {
+    if (wakeMic === starting) wakeMic = null;
+    log(`Hey Opal couldn't listen: ${err.message}`);
+    // No microphone without a tap: try again after the next one. Anything else: use speech recognition.
+    if (err.name === "NotAllowedError") ambientOff = true; else wakeFailed = true;
+  }
+}
+function stopWake() {
+  const mic = wakeMic;
+  wakeMic = null;
+  mic?.stop?.();
 }
 let ambientHush = 0;
 function stopAfterPauseOf(rec) {
@@ -7139,6 +7170,7 @@ function stopAfterPauseOf(rec) {
   ambientHush = setTimeout(() => { try { rec.stop(); } catch {} }, 1200);
 }
 function stopAmbient() {
+  stopWake();
   const rec = ambientRec;
   ambientRec = null;
   try { rec?.abort(); } catch {}
