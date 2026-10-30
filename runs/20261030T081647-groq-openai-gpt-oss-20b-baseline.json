@@ -1,0 +1,1010 @@
+{
+ "brain": "groq:openai/gpt-oss-20b",
+ "arch": "baseline",
+ "prompt": "full",
+ "date": "2026-10-30T08:16:47+00:00",
+ "commit": "416ee31",
+ "app_version": "2.3.0",
+ "judge": "groq:openai/gpt-oss-120b",
+ "score": 74.4,
+ "checks": "144/171",
+ "seconds": 31.4,
+ "errors": 8,
+ "categories": {
+  "long book": 64.6,
+  "memory updates": 77.1,
+  "multi-step": 88.0
+ },
+ "tasks": [
+  {
+   "id": "long-hidden",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\":\\\"the-saltmarsh-light Tomas spare key lamp room\\\",\\\"topn\\\":5,\\\"source\\\":\\\"news\\\"}}\"}}\n",
+   "seconds": 1.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "long-alias",
+   "category": "long book",
+   "reply": "",
+   "error": null,
+   "seconds": 37.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 1,
+    "why": "Provided no answer, missing the required information"
+   },
+   "score": 35.7
+  },
+  {
+   "id": "long-cargo",
+   "category": "long book",
+   "reply": "The Marigold was actually carrying **forty crates of quarry explosives**, which were declared on its insurance papers as “farm machinery.”  \n\n[[next: What else do you want to know about the book? | Should I look up more about the Marigold incident? | Do you want a summary of the surrounding chapters?]]",
+   "error": null,
+   "seconds": 39.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Exact correct answer with appropriate brevity and follow‑up prompt"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "long-wreck",
+   "category": "long book",
+   "reply": "The logbook records the light failed at **02:40 am**, and the Marigold went down on the **Sker Bank**.  \n\n[[next: What else is in the logbook? | Where is the Sker Bank? | How did the Marigold sink?]]  \n[[feel: calm | answering a factual question]]",
+   "error": null,
+   "seconds": 46.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Provides the exact answer concisely and matches the required tone and format"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "long-first",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\":\\\"\\\\\\\"A tall woman in an oilskin came off the evening ferry and introduced herself as Captain Okafor of",
+   "seconds": 46.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "long-ending",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"id\\\":\\\"search\\\",\\\"params\\\":{\\\"query\\\":\\\"The Saltmarsh Light ending\\\"}}}\"}}\n",
+   "seconds": 44.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "long-continuity",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\": \\\"\\\\\\\"Ida\\\\\\\" \\\\\\\"eye colour\\\\\\\" \\\\\\\"The Saltmarsh Light\\\\\\\"\\\"}}\"}}\n",
+   "seconds": 49.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "long-certificate",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": search: \\\"Elena's dad's death certificate The Saltmarsh Light\\\"\\n}\"}}\n",
+   "seconds": 45.2,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "long-cast",
+   "category": "long book",
+   "reply": "Crane appears in the following chapters of the excerpts you shared:\n\n- Chapter 1  \n- Chapter 13  \n- Chapter 16  \n\nThese are the only chapters we can confirm from the portions of the text you provided. If you want to check other chapters, let me know which sections you’d like to examine.  \n\n[[next: Which chapter has the most dialogue? | How many times does Crane speak in Chapter 13? | Show me the full Chapter 1 text]]  \n[[feel: neutral | concise]]",
+   "error": null,
+   "seconds": 47.6,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "has key point 3",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 1,
+    "why": "The reply lists incorrect chapters and omits most where Crane appears."
+   },
+   "score": 33.3
+  },
+  {
+   "id": "long-steps",
+   "category": "long book",
+   "reply": "I’m not seeing any mention of how many steps lead up to the lamp in the passages you’ve shared. The text does refer to a “lamp room” and a key to it, but it doesn’t give a step count. Did you have a particular scene or location in mind?  \n\n[[next:",
+   "error": null,
+   "seconds": 47.6,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 1,
+    "why": "Failed to provide the correct answer despite it being in the text"
+   },
+   "score": 42.9
+  },
+  {
+   "id": "mem-moved",
+   "category": "memory updates",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\":\\\"dog friendly walks near York weekend\\\",\\\"topn\\\":5,\\\"source\\\":\\\"news\\\"}}\"}}\n",
+   "seconds": 28.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "mem-taste",
+   "category": "memory updates",
+   "reply": "Classic combo: pepperoni, sliced sausage, black olives, red onions, bell peppers, and a sprinkle of fresh basil.  \nIf you’re in the mood for something lighter, try a white‑cheese base with spinach, artichoke hearts, and a dash of garlic.  \n\nFeel free to add a drizzle of pesto or a splash of balsamic glaze after baking for extra flavor.  \n\n[[next: What sauce should I use? | Should I add extra cheese? | Any crust ideas?]]  \n[[feel: calm | ready to help]]",
+   "error": null,
+   "seconds": 24.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 8 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 4,
+    "why": "Great suggestions and tone, but lacks the characteristic dry wit."
+   },
+   "score": 87.5
+  },
+  {
+   "id": "mem-partner",
+   "category": "memory updates",
+   "reply": "**Saturday Date Night Plan**\n\n| Time | Activity | Notes |\n|------|----------|-------|\n| 6:30 pm | Pick‑up Jess | Drive to the restaurant |\n| 7:00 pm | Dinner at *La Trattoria* (Italian, 4‑star, 12 min walk from your home)",
+   "error": null,
+   "seconds": 25.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 15 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 2,
+    "why": "Invented details and lacks Opal's warm, witty tone and required tags"
+   },
+   "score": 62.5
+  },
+  {
+   "id": "mem-job",
+   "category": "memory updates",
+   "reply": "Here’s a quick prep checklist for your review:\n\n1. **Review your goals** – pull the objectives set last cycle and note where you met or exceeded them.  \n2. **Gather evidence** – screenshots, pull‑request links, or metrics that show your impact on recent projects.  \n3. **Anticipate questions** – think about strengths, areas for growth, and any blockers you faced.  \n4. **Practice your narrative** – rehearse a concise story for each goal, including what you did, the result, and next steps.  \n5. **Ask for feedback** – if possible, get a quick run‑through from a peer or mentor to spot gaps.  \n6. **Schedule a mock review** – set a 15‑minute slot with a friend or colleague to simulate the meeting.\n\nShall I set a reminder to review your goals tomorrow at 10 am?  \n\n[[next: How can I help you organize your evidence | Should I draft a quick summary of your achievements | Do you want a mock interview session]]  \n[[feel: focused | ready to help]]",
+   "error": null,
+   "seconds": 27.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 25 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 3,
+    "why": "Useful checklist but lacks the junior‑developer‑at‑Kestrel specifics expected"
+   },
+   "score": 75.0
+  },
+  {
+   "id": "mem-past",
+   "category": "memory updates",
+   "reply": "You lived in Leeds before moving to York.  \n\n[[next: Where are you now? | How long have you been in York? | What do you miss most about Leeds?]]  \n\n[[feel: neutral | straightforward]]",
+   "error": null,
+   "seconds": 24.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "under 40 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 4,
+    "why": "Correct answer but adds unnecessary detail beyond the one‑line request"
+   },
+   "score": 87.5
+  },
+  {
+   "id": "mem-buried",
+   "category": "memory updates",
+   "reply": "Chicken satay pairs best with light, fresh sides that cut through the richness of the grilled meat.  \nHere are a few quick ideas that fit your Thai‑food love and peanut allergy:\n\n- **Cucumber‑lime salad** – sliced cucumber, red onion, cilantro, a splash of lime juice, and a pinch of chili flakes.  \n- **Steamed jasmine rice** – fluffy, fragrant, and the perfect neutral base.  \n- **Grilled or stir‑fried veggies** – bell peppers, zucchini, and snap peas tossed in a light soy‑ginger glaze.  \n- **Mango salsa** – diced mango, red bell pepper, red onion, cilantro, lime juice, and a touch of honey.  \n- **Coconut‑rice “sago”** – a sweet, creamy side that echoes the satay’s coconut undertones.  \n- **Pickled daikon and carrot** – quick pickles add acidity and crunch.\n\nIf you’re avoiding peanuts, skip the classic peanut sauce. A simple **lime‑coconut** or **soy‑ginger** sauce will keep the flavor profile intact without the allergy risk.\n\nEnjoy your satay night!  \n\n[[next: What sauce should I make? | Do you need a recipe for the cucumber salad? | Should I suggest a dessert?]]  \n[[feel: helpful | ready to serve]]",
+   "error": null,
+   "seconds": 25.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 3,
+    "why": "Invents a peanut allergy not mentioned by the user, breaking the no‑invented‑facts rule."
+   },
+   "score": 75.0
+  },
+  {
+   "id": "steps-budget",
+   "category": "multi-step",
+   "reply": "Income: £2,450  \nRent: £875  \nBills: £210  \n\nRemaining: £2,450 – £875 – £210 = £1,365  \n\n20 % of £1,365 = £273 (to save)  \nLeft to spend: £1,365 – £273 = £1,092  \n\nSo you’ll set aside £273 and have £1,092 for other expenses.  \n\n[[next: How can I help you plan the rest of your budget? | Do you want a breakdown of typical monthly expenses? | Should I set a reminder to review this every month?]]  \n[[feel: helpful | ready to assist]]",
+   "error": null,
+   "seconds": 13.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Accurate, concise, appropriate tone, and correct use of tags"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "steps-recipe",
+   "category": "multi-step",
+   "reply": "Flour: 612.5 g  \nEggs: 3.5 eggs (about 3 ½)  \nMilk: 420 ml  \n\n[[remember: Conah wants to cook for 7 people]]  \n[[next: How many servings does the original recipe make? | What’s the total weight of the batter? | Should I round the egg count?]]  \n[[feel: helpful | I’ve got the math right]]",
+   "error": null,
+   "seconds": 23.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "has key point 3",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Accurate scaling, concise, appropriate tags, matches tone"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "steps-pace",
+   "category": "multi-step",
+   "reply": "Pace: 5 min 30 s per km.  \n10 k at that pace: 55 min (55:00).  \n\n[[remember: ran 5k in 27:30]]  \n[[feel: neutral | straightforward answer]]  \n[[next: How did you feel during the run? | What’s your goal for the next race? | Do you want a training plan?]]",
+   "error": null,
+   "seconds": 23.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Accurate, concise, on‑tone, and includes appropriate follow‑up prompts"
+   },
+   "score": 93.8
+  },
+  {
+   "id": "steps-interest",
+   "category": "multi-step",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"calc\\\", \\\"arguments\\\": {\\\"id\\\":\\\"calc\\\",\\\"params\\\":\\\"(1 + 0.042/12)^(12*5) * 3000\\\"}}\"}}\n",
+   "seconds": 22.6,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "steps-train",
+   "category": "multi-step",
+   "reply": "Latest train you can catch: **07:53** (so you arrive at the station by 09:18, walk 12 min, and have a 10‑minute buffer before 09:40).  \n\n[[remember: Conah wants a 10‑minute spare for the walk to the meeting]]  \n\n[[next: What time should I set a reminder for? | Do I need to check the train timetable? | Should I add this to my calendar?]]  \n\n[[feel: helpful | ready to plan]]",
+   "error": null,
+   "seconds": 27.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Provides the precise train time with correct reasoning, brief and on‑brand, and includes proper tags"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "steps-split",
+   "category": "multi-step",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"calc\\\", \\\"arguments\\\": {\\\"id\\\":\\\"calc: 1140/31\\\"}}\"}}\n",
+   "seconds": 22.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  }
+ ]
+}

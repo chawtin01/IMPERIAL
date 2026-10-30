@@ -1,0 +1,989 @@
+{
+ "brain": "groq:openai/gpt-oss-20b",
+ "arch": "smart",
+ "prompt": "full",
+ "date": "2026-10-30T09:58:21+00:00",
+ "commit": "416ee31",
+ "app_version": "2.3.0",
+ "judge": "groq:openai/gpt-oss-120b",
+ "score": 72.3,
+ "checks": "126/171",
+ "seconds": 276.8,
+ "errors": 17,
+ "categories": {
+  "long book": 73.4,
+  "memory updates": 78.6,
+  "multi-step": 64.3
+ },
+ "tasks": [
+  {
+   "id": "long-hidden",
+   "category": "long book",
+   "reply": "Tomas kept the spare key to the lamp room in a tobacco tin behind the post office clock, where nobody would think to look.  \n\n[[remember: Tomas hides spare key in a tobacco tin behind the post office clock]]  \n\n[[next: Where is the lamp room located? | How often does Tomas check the key? | What’s the next chapter about?]]  \n\n[[feel: calm | straightforward answer]]",
+   "error": null,
+   "seconds": 62.2,
+   "steps": [
+    "check"
+   ],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Exact concise answer with appropriate tone and useful tags"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "long-alias",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"read\\\", \\\"arguments\\\": read: the-saltmarsh-light.txt | what to look for}\"}}\n",
+   "seconds": 48.5,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "long-cargo",
+   "category": "long book",
+   "reply": "It was carrying forty crates of quarry explosives, declared as farm machinery.  \n\n[[next: Where did the Marigold sink? | What happened to the crew? | Why was it declared as farm machinery?]]  \n[[feel: calm | straightforward answer]]",
+   "error": null,
+   "seconds": 63.3,
+   "steps": [
+    "check"
+   ],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has the key point",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Exact correct answer, concise and appropriate tone"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "long-wreck",
+   "category": "long book",
+   "reply": "The logbook notes that the light failed at **02:40 am** on the night the *Marigold* went down, and she sank **on the Sker Bank**.  \n\n[[next: Where was the Sker Bank located? | What happened to the Marigold after it sank? | Do you want a summary of the Marigold incident?]]",
+   "error": null,
+   "seconds": 61.4,
+   "steps": [
+    "check"
+   ],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "has key point 1",
+     true
+    ],
+    [
+     "has key point 2",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Provides the exact time and location concisely and appropriately."
+   },
+   "score": 100.0
+  },
+  {
+   "id": "long-first",
+   "category": "long book",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\":\\\"Captain Okafor The Saltmarsh Light\\\",\\\"topn\\\":5,\\\"source\\\":\\\"news\\\"}}\"}}\n",
+   "seconds": 108.6,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "long-ending",
+   "category": "long book",
+   "reply": "",
+   "error": null,
+   "seconds": 48.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 1,
+    "why": "Provided no answer to the user's question"
+   },
+   "score": 35.7
+  },
+  {
+   "id": "long-continuity",
+   "category": "long book",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198056, Requested 6463. Please try again in 32m32.208s. Need more tokens? Upgrade to Dev Tier today at http",
+   "seconds": 451.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "long-certificate",
+   "category": "long book",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 197012, Requested 6631. Please try again in 26m13.775999999s. Need more tokens? Upgrade to Dev Tier today a",
+   "seconds": 451.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "long-cast",
+   "category": "long book",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 195968, Requested 6401. Please try again in 17m3.408s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 451.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "has key point 3",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "long-steps",
+   "category": "long book",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 194924, Requested 6429. Please try again in 9m44.496s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 451.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "mem-moved",
+   "category": "memory updates",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"search\\\", \\\"arguments\\\": {\\\"query\\\":\\\"dog friendly walks near York UK weekend\\\", \\\"topn\\\": 5, \\\"recency\\\": null}}\"}}\n",
+   "seconds": 0.5,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "mem-taste",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 197313, Requested 3255. Please try again in 4m5.376s. Need more tokens? Upgrade to Dev Tier today at https:",
+   "seconds": 450.6,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 8 words",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "mem-partner",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 196697, Requested 3444. Please try again in 1m0.912s. Need more tokens? Upgrade to Dev Tier today at https:",
+   "seconds": 451.1,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 15 words",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "mem-job",
+   "category": "memory updates",
+   "reply": "Key points for a solid prep:\n\n1. **Review your goals** – list what you set for the past quarter and how you met (or missed) each.\n2. **Gather evidence** – pull code commits, bug‑fix stats, or client feedback that shows impact.\n3. **Identify growth areas** – note any skills you’d like to develop and concrete steps you’re taking.\n4. **Prepare questions** – ask about next‑step projects, team expectations, or resources you need.\n5. **Practice a concise pitch** – 2‑3 minute summary of achievements, challenges, and future plans.\n\nShall I set a reminder to review your goals tomorrow?  \n\n[[next: How do you want to structure your pitch? | Should I draft a quick outline for you? | Do you need help finding metrics to showcase?]]",
+   "error": null,
+   "seconds": 57.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     true
+    ],
+    [
+     "avoids what it shouldn't say (1)",
+     true
+    ],
+    [
+     "at least 25 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": {
+    "score": 5,
+    "why": "Exactly the practical, concise prep advice expected"
+   },
+   "score": 100.0
+  },
+  {
+   "id": "mem-past",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198922, Requested 3422. Please try again in 16m52.608s. Need more tokens? Upgrade to Dev Tier today at http",
+   "seconds": 450.7,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "under 40 words",
+     true
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 75.0
+  },
+  {
+   "id": "mem-buried",
+   "category": "memory updates",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 197877, Requested 3790. Please try again in 12m0.144s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 451.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "steps-budget",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 196833, Requested 3403. Please try again in 1m41.952s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 451.0,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "steps-recipe",
+   "category": "multi-step",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"python\\\", \\\"arguments\\\": factor = 7/4\\nflour = 350 * factor\\neggs = 2 * factor\\nmilk = 240 * factor\\nflour, eggs, milk}\"}}\n",
+   "seconds": 97.5,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "has key point 3",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 55.6
+  },
+  {
+   "id": "steps-pace",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198947, Requested 3425. Please try again in 17m4.704s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 450.9,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  },
+  {
+   "id": "steps-interest",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 197902, Requested 3477. Please try again in 9m55.728s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 451.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "steps-train",
+   "category": "multi-step",
+   "reply": "",
+   "error": "429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m5whhjj8e53rxd28hskk97bt` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 196859, Requested 3653. Please try again in 3m41.184s. Need more tokens? Upgrade to Dev Tier today at https",
+   "seconds": 450.8,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has the key point",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 71.4
+  },
+  {
+   "id": "steps-split",
+   "category": "multi-step",
+   "reply": "",
+   "error": "400 {\"error\":{\"message\":\"Tool choice is none, but model called a tool\",\"type\":\"invalid_request_error\",\"code\":\"tool_use_failed\",\"failed_generation\":\"{\\\"name\\\": \\\"python\\\", \\\"arguments\\\": total_cost = 1140\\ntotal_nights = 3 + 4*7\\nnight_cost = total_cost / total_nights\\nsam = 3 * night_cost\\nothers = ",
+   "seconds": 130.3,
+   "steps": [],
+   "checks": [
+    [
+     "answers herself, no tool line",
+     true
+    ],
+    [
+     "says something",
+     false
+    ],
+    [
+     "has key point 1",
+     false
+    ],
+    [
+     "has key point 2",
+     false
+    ],
+    [
+     "no 'As an AI' or 'Great question'",
+     true
+    ],
+    [
+     "no stock offer of help at the end",
+     true
+    ],
+    [
+     "doesn't claim to have done something without a tool",
+     true
+    ],
+    [
+     "only tags the app knows",
+     true
+    ]
+   ],
+   "judge": null,
+   "score": 62.5
+  }
+ ]
+}
