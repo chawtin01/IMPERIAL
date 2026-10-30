@@ -132,6 +132,11 @@ class ApiBrain:
     def __init__(self, provider, model, avoid=()):
         self.url, env = APIS[provider]
         self.key = os.environ.get(env, "").strip()  # a secret pasted with a newline breaks the header
+        # A secret pasted with more round the key (quotes, "Bearer ", "NVIDIA_API_KEY=") still works.
+        found = re.search(r"nvapi-[\w-]+|gsk_\w+|AIza[\w-]+", self.key)
+        self.key = found.group(0) if found else self.key.strip("'\" ")
+        if provider == "nvidia" and not self.key.startswith("nvapi-"):
+            print("::warning::NVIDIA_API_KEY doesn't look like an NVIDIA key (they start nvapi-).", flush=True)
         if not self.key:
             raise SystemExit(f"::error::{provider} needs the {env} repository secret.")
         if model == "auto" and provider == "gemini":
@@ -528,7 +533,7 @@ def paired(results):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain", action="append", required=True, help="gguf:<name>, hf:<repo>, opal:Opal-Cloud, groq:<model>, nvidia:<model> or gemini:<model>, optionally @full/@compact; <model> can be auto")
-    ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on NVIDIA or Groq, or 'none'")
+    ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on Groq, or 'none'")
     ap.add_argument("--only", help="comma-separated task ids or categories")
     ap.add_argument("--arch", action="append", choices=["baseline", "smart"], help="baseline, smart, or both (repeat the flag)")
     ap.add_argument("--publish", help="folder to add the results to (index.json and runs/)")
@@ -539,7 +544,7 @@ def main():
         tasks = [t for t in TASKS if t["id"] in want or t["category"] in want]
     judge_brain = None
     if args.judge == "auto":
-        args.judge = ("nvidia" if os.environ.get("NVIDIA_API_KEY") else "groq") + ":openai/gpt-oss-120b"
+        args.judge = "groq:openai/gpt-oss-120b"  # NVIDIA retired gpt-oss-120b on 2026-09-03
     if args.judge != "none":
         provider, _, model = args.judge.partition(":")
         if os.environ.get(APIS[provider][1]):

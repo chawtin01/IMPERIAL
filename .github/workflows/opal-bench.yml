@@ -2,7 +2,7 @@
 # and adds the results to the bench-results branch, which the page at /bench/ shows.
 # Server brains need GROQ_API_KEY or NVIDIA_API_KEY; Opal-1 and Opal-2 need HF_TOKEN, since they're private.
 # Opal's own brains run here from their llama.cpp files (gguf:), which a plain CPU answers quickly.
-# Answers are marked by gpt-oss-120b, on NVIDIA when there's a key (no daily cap) or else Groq.
+# Answers are marked by gpt-oss-120b on Groq (NVIDIA retired it on 2026-09-03).
 name: Opal test bench
 
 on:
@@ -92,7 +92,7 @@ jobs:
           esac
           [ "$arch" = both ] && arch="baseline smart"
           judge="${{ inputs.judge || 'auto' }}"
-          if [ "$judge" = auto ]; then judge=$([ -n "$NVIDIA_API_KEY" ] && echo nvidia:openai/gpt-oss-120b || echo groq:openai/gpt-oss-120b); fi
+          if [ "$judge" = auto ]; then judge=groq:openai/gpt-oss-120b; fi  # NVIDIA retired it on 2026-09-03
           args=""
           for b in $brains; do args="$args --brain $b"; done
           [ -n "$args" ] && for a in $arch; do args="$args --arch $a"; done
