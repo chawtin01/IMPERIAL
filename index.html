@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=152">
+  <link rel="stylesheet" href="style.css?v=154">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -34,6 +34,7 @@
     <p id="setup-detail" class="muted">One-time download. Use Wi-Fi and keep this screen open.</p>
     <div id="setup-choices" class="choices">
       <button data-model="Opal-1-q4f16_1-MLC">Wake Opal-1 <span>Opal's own brain, trained to be her · about 1 GB</span></button>
+      <button data-model="Opal-2-q4f16_1-MLC" class="secondary">Opal-2 <span>Bigger, learns from your chats · private · about 2.3 GB · experimental</span></button>
       <button data-model="Qwen3-1.7B-q4f16_1-MLC" class="secondary">Standard brain <span>Qwen3 1.7B · about 1 GB</span></button>
       <button data-model="Qwen3-4B-q3f16_1-MLC" class="secondary" id="custom-4b" hidden>Smarter brain <span>Opal's own build of Qwen3 4B · about 1.9 GB · experimental</span></button>
       <button data-model="Qwen3-0.6B-q4f16_1-MLC" class="secondary">Lighter brain <span>Qwen3 0.6B · about 400 MB</span></button>
@@ -648,7 +649,7 @@
         <label class="toggle"><span>Use tools<small>Calculator, Wikipedia, weather and web search. Lookups go to those services.</small></span><input type="checkbox" id="tools"></label>
         <label class="toggle"><span>Think deeply<small>Slower, better on hard problems.</small></span><input type="checkbox" id="deep"></label>
         <label class="toggle"><span>Plan and check<small>For bigger tasks Opal makes a short plan, works through it a tool at a time, and has a second brain check her answer. Uses a little more of the free allowance.</small></span><input type="checkbox" id="agent"></label>
-        <label class="toggle"><span>Always listening<small>While IMPERIAL is open, say "Opal" on any screen and she answers. Your iPhone shows the microphone is in use.</small></span><input type="checkbox" id="always-listen"></label>
+        <label class="toggle"><span>Always listening<small>While IMPERIAL is open, say "Hey Opal" on any screen and she answers. Listening for her name happens on your iPhone, so nothing is sent anywhere until you call her. iPhone only lets web apps use the microphone while they're open on screen, so she stops listening when you leave IMPERIAL or lock the phone, and your iPhone shows the microphone is in use.</small></span><input type="checkbox" id="always-listen"></label>
         <label class="toggle"><span>Use my location<small>While IMPERIAL is open, Opal knows which town you're in, for local weather and "nearest pharmacy open now". Places come from OpenStreetMap.<span id="location-note" class="block"></span></small></span><input type="checkbox" id="use-location"></label>
       </div>
 
@@ -687,6 +688,9 @@
         <input id="nvidia-key" type="password" placeholder="NVIDIA key" autocapitalize="off">
         <p class="muted">The biggest free open models, like Nemotron Ultra, through OpenRouter. Paste a free key from openrouter.ai (no card needed). Opal uses them for hard problems, second opinions and when Groq's allowance runs out, about 50 times a day. Add $10 of credit to your OpenRouter account once (free models don't spend it) and the allowance becomes 1,000 a day, so the biggest one answers every chat. Free models may keep what's sent to them.</p>
         <input id="router-key" type="password" placeholder="OpenRouter key" autocapitalize="off">
+        <p class="muted">Opal-2, the on-phone brain that learns from your chats, is kept private on your Hugging Face account. Paste a read key from huggingface.co › Settings › Access Tokens so this iPhone can download her. It stays on this iPhone.</p>
+        <input id="hf-key" type="password" placeholder="Hugging Face key" autocapitalize="off">
+        <label class="toggle"><span>Learn from my chats<small>Once a week, your chats go to a private dataset on your Hugging Face account, and Opal-2 is retrained on the replies you kept (only from open brains whose terms allow it, never Gemini or Llama, and never your redos). Locked chats, photos and files stay on this iPhone. Needs a key with write access.</small></span><input type="checkbox" id="learn-chats"></label>
       </div>
 
       <h3>Usage</h3>
@@ -782,7 +786,7 @@
       };
       retry.after(repair);
     };
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=152").catch(failed); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=154").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

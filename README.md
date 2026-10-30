@@ -19,5 +19,18 @@ IMPERIAL is a personal assistant app for iPhone. Its assistant, Opal, runs entir
 | `index.html`, `style.css` | The screens, plus the purple ring design |
 | `app.js` | Chat, memory, voice and model loading |
 | `persona.js` | Opal's instructions |
+| `wake.js`, `wake/` | The "Hey Opal" wake word, which listens on the phone |
 | `sw.js`, `manifest.webmanifest` | Make it install and open like an app |
 | `native-ios/` | A native SwiftUI version, kept for later. It needs a Mac to build |
+
+## Hey Opal
+
+With Settings › Always listening on, saying "Hey Opal" on any screen opens voice mode. A small wake-word model
+listens on the phone, so nothing is sent anywhere until you call her. It follows [openWakeWord](https://github.com/dscripka/openWakeWord)
+(Apache 2.0): `wake/melspectrogram.onnx` and `wake/embedding_model.onnx` are its shared speech models, and
+`wake/hey_opal.onnx` is Opal's own, trained for free on Kaggle by the "Train Hey Opal" workflow
+(`training/wake/train_wake_kernel.py`) from about a thousand synthetic voices. The workflow only saves a new model if it
+hears enough new voices and rarely wakes by mistake. Until there's a model, Apple's speech recognition listens for "Opal" instead.
+
+iPhone only lets a web app use the microphone while it's open on screen, so she can't hear you from the lock screen or
+another app. The microphone indicator shows while she's listening.
