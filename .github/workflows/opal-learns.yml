@@ -82,3 +82,8 @@ jobs:
       name: Opal-2-q4f16_1-MLC
       hf_user: Chawtin01
       private: true
+
+  serve:
+    needs: train
+    uses: ./.github/workflows/opal-server.yml
+    secrets: inherit

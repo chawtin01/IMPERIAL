@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.2.1";
-const BUILD = 155;
+const APP_VERSION = "2.2.2";
+const BUILD = 156;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -792,7 +792,8 @@ function opal1Prompt() {
 // the free allowance, so keeping the unchanging part first and identical makes most of each request free.
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
-  if (!serverModel && isOpalBrain(store.get("readyModel", null))) return opal1Prompt();
+  // Opal's own brains learned the short prompt, whether on the phone or on the Opal server.
+  if (serverModel ? /^Opal-\d/.test(serverModel) : isOpalBrain(store.get("readyModel", null))) return opal1Prompt();
   let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   text += ABOUT_APP;
@@ -2316,7 +2317,9 @@ function renderUsage() {
 function serverBrain() {
   const url = store.get("serverUrl", "").trim().replace(/\/+$/, "");
   if (!url || !store.get("useServer", false)) return null;
-  return { url, key: store.get("serverKey", "").trim(), model: store.get("serverModel", "").trim() || "opal" };
+  // The Opal server on Hugging Face takes the same Hugging Face key as Settings › Bigger brains.
+  const key = store.get("serverKey", "").trim() || (/\.hf\.space$/.test(url) ? store.get("hfKey", "").trim() : "");
+  return { url, key, model: store.get("serverModel", "").trim() || "opal" };
 }
 
 let controller = null;
