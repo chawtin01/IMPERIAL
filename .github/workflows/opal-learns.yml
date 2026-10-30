@@ -1,6 +1,6 @@
 # Every week, Opal learns from how she's really used: it collects the chats IMPERIAL shared to the private
 # Hugging Face dataset (Settings › Bigger brains › Learn from my chats), keeps only good replies from open brains,
-# adds them to the private Kaggle dataset, retrains Opal-2 and rebuilds her phone version.
+# adds them to the private Kaggle dataset, retrains Opal-2, rebuilds her phone version and retrains Opal Cloud.
 # The chats never touch this public repository: they pass through this machine only, and the log shows counts.
 # Needs the KAGGLE_USERNAME, KAGGLE_KEY and HF_TOKEN repository secrets.
 name: Opal learns
@@ -82,3 +82,10 @@ jobs:
       name: Opal-2-q4f16_1-MLC
       hf_user: Chawtin01
       private: true
+
+  cloud:
+    needs: train
+    uses: ./.github/workflows/opal-cloud.yml
+    secrets: inherit
+    with:
+      real_chats: true
