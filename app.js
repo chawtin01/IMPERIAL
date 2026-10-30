@@ -3788,10 +3788,14 @@ function bestVoice() {
   return voices.sort((a, b) => score(b) - score(a))[0] ?? null;
 }
 
+// Words every voice says wrongly, spelt the way they should sound.
+const SAY_AS = [[/\bConah\b/gi, "Conner"]];
+const soundsLike = (text) => SAY_AS.reduce((t, [word, sound]) => t.replace(word, sound), text);
+
 // Speak a reply without the markdown, links and source lists that read badly aloud.
 function say(text, then = () => {}, onProgress) {
   quiet();
-  const plain = text
+  let plain = text
     .replace(/```[\s\S]*?```/g, " I've put the code in the chat. ")
     .replace(/\bSources?:[\s\S]*$/i, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -3801,6 +3805,7 @@ function say(text, then = () => {}, onProgress) {
     .replace(/^[ \t]*[-*] \[[ xX]\] +/gm, "")
     .replace(/[*`#_>]/g, "")
     .trim();
+  plain = soundsLike(plain);
   if (!plain) return then();
   const picked = store.get("voiceName", "");
   if (picked.startsWith("kokoro:") && store.get("neuralOn", false)) return sayNeural(plain, picked.slice(7), then, onProgress);
@@ -7625,6 +7630,7 @@ function makeSpeaker() {
   const sp = { alive: () => token === speakToken, done: new Promise((r) => (resolveDone = r)) };
   sp.push = (text) => {
     if (!text.trim()) return;
+    text = soundsLike(text);
     // The on-phone neural voice speaks a whole answer at once.
     if (neural) return void (held += ` ${text}`);
     for (const piece of speechPieces(text)) items.push({ text: piece, audio: groqVoice ? groqSpeech(piece, groqVoice).catch((err) => (log(err.message), null)) : null });
