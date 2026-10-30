@@ -1,0 +1,79 @@
+# Puts Opal-1 and Opal-2 on a free Hugging Face Space as an OpenAI-compatible server brain.
+# Converts each private trained model to a small GGUF file (kept in a private repo), then creates or updates
+# the Space from server/opal-space. The Space only answers the owner's Hugging Face key.
+# Needs the HF_TOKEN repository secret (write access). "Opal learns" runs it after each weekly retrain.
+name: Opal server
+
+on:
+  workflow_dispatch:
+    inputs:
+      brains:
+        description: Trained models to serve, as repo=name pairs
+        default: Chawtin01/Opal-1=Opal-1 Chawtin01/Opal-2=Opal-2
+      quant:
+        description: GGUF quantization (Q4_K_M is a good balance on CPU)
+        default: Q4_K_M
+  workflow_call:
+    inputs:
+      brains: {type: string, default: Chawtin01/Opal-1=Opal-1 Chawtin01/Opal-2=Opal-2}
+      quant: {type: string, default: Q4_K_M}
+
+env:
+  GGUF_REPO: Chawtin01/Opal-GGUF
+  SPACE: Chawtin01/opal-server
+
+jobs:
+  serve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make room and get llama.cpp
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          git clone -q --depth 1 https://github.com/ggml-org/llama.cpp
+          python -m pip install -q --upgrade huggingface_hub
+          python -m pip install -q -r llama.cpp/requirements/requirements-convert_hf_to_gguf.txt
+          cmake -S llama.cpp -B build -DLLAMA_CURL=OFF -DGGML_NATIVE=OFF > /dev/null
+          cmake --build build --target llama-quantize -j 4 > /dev/null
+          df -h / | tail -1
+
+      - name: Convert the brains
+        run: |
+          python -c "from huggingface_hub import create_repo; create_repo('$GGUF_REPO', private=True, exist_ok=True)"
+          for pair in ${{ inputs.brains }}; do
+            repo=${pair%%=*}; name=${pair##*=}
+            hf download "$repo" --local-dir src > /dev/null
+            # Training saved this as a list (newer transformers); the converter's older transformers wants a dict.
+            python -c "import json; p='src/tokenizer_config.json'; c=json.load(open(p)); c.pop('extra_special_tokens', None) if isinstance(c.get('extra_special_tokens'), list) else None; json.dump(c, open(p, 'w'), indent=2)"
+            python llama.cpp/convert_hf_to_gguf.py src --outtype f16 --outfile big.gguf
+            rm -rf src
+            build/bin/llama-quantize big.gguf "$name.gguf" ${{ inputs.quant }} > /dev/null
+            rm big.gguf
+            ls -la "$name.gguf"
+            hf upload "$GGUF_REPO" "$name.gguf" "$name.gguf" --commit-message "$name from $repo" > /dev/null
+            rm "$name.gguf"
+          done
+
+      - name: Create or update the Space
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api, space = HfApi(), os.environ["SPACE"]
+          api.create_repo(space, repo_type="space", space_sdk="docker", exist_ok=True)
+          api.add_space_secret(space, "HF_TOKEN", os.environ["HF_TOKEN"])
+          api.add_space_variable(space, "GGUF_REPO", os.environ["GGUF_REPO"])
+          api.upload_folder(repo_id=space, repo_type="space", folder_path="server/opal-space", commit_message="Update Opal server")
+          api.restart_space(space)
+          PY
+          url="https://$(echo "$SPACE" | tr '/' '-' | tr '[:upper:]' '[:lower:]').hf.space"
+          echo "Server address for IMPERIAL: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          for i in $(seq 1 40); do
+            sleep 30
+            if curl -sf "$url/health"; then echo; echo "The server is up." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          done
+          echo "::warning::The Space hasn't answered yet. It may still be building: check https://huggingface.co/spaces/$SPACE"

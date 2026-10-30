@@ -1,6 +1,7 @@
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { runPython } from "./python.js";
+import { wakeInfo, listenForWake } from "./wake.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
 // Safari gives a web page far less memory than a native app, so Opal uses small models.
@@ -8,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.0.4";
-const BUILD = 152;
+const APP_VERSION = "2.2.2";
+const BUILD = 156;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -20,18 +21,28 @@ const CUSTOM_MODELS = HF_USER ? [{
   required_features: ["shader-f16"],
   overrides: { context_window_size: 2048 },
 }] : [];
-// Opal-1: Opal's own brain, Qwen3 1.7B trained on her practice conversations (see training/), built for the phone.
-// She has the same shape as the standard Qwen3 1.7B, so she runs on its program, made for this version of WebLLM;
-// only her weights are her own.
+// Opal's own brains (see training/), built for the phone. Each has the same shape as a standard Qwen3, so she runs
+// on its program, made for this version of WebLLM; only her weights are her own. Opal-1 (Qwen3 1.7B) learned from
+// practice conversations only, so she's public. Opal-2 (Qwen3 4B) also learns from the user's own chats, so she's
+// private: the app downloads her with the user's Hugging Face key, which stays on this iPhone.
 const OPAL_1 = "Opal-1-q4f16_1-MLC";
-function opal1Model(prebuilt) {
-  const qwen = prebuilt.find((m) => m.model_id === "Qwen3-1.7B-q4f16_1-MLC");
-  return {
-    ...qwen,
-    model_id: OPAL_1,
-    model: `https://huggingface.co/Chawtin01/${OPAL_1}`,
-    model_lib: qwen?.model_lib ?? `https://huggingface.co/Chawtin01/${OPAL_1}/resolve/main/${OPAL_1}-webgpu.wasm`,
-  };
+const OPAL_2 = "Opal-2-q4f16_1-MLC";
+const OWN_BRAINS = [
+  { id: OPAL_1, base: "Qwen3-1.7B-q4f16_1-MLC" },
+  { id: OPAL_2, base: "Qwen3-4B-q4f16_1-MLC", private: true },
+];
+const isOpalBrain = (id) => OWN_BRAINS.some((b) => b.id === id);
+function ownBrains(prebuilt) {
+  return OWN_BRAINS.map(({ id, base, private: hidden }) => {
+    const qwen = prebuilt.find((m) => m.model_id === base);
+    return {
+      ...qwen,
+      model_id: id,
+      model: `https://huggingface.co/Chawtin01/${id}`,
+      model_lib: qwen?.model_lib ?? `https://huggingface.co/Chawtin01/${id}/resolve/main/${id}-webgpu.wasm`,
+      private: !!hidden,
+    };
+  });
 }
 // WebLLM (the on-phone brain) comes from jsDelivr, and is only fetched when the phone brain is needed,
 // so a slow or unreachable download can't stop IMPERIAL opening when a server brain answers.
@@ -39,7 +50,7 @@ let webllm = null;
 async function loadWebLLM() {
   if (!webllm) {
     const lib = await import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm");
-    webllm = { ...lib, appConfig: { ...lib.prebuiltAppConfig, model_list: [...lib.prebuiltAppConfig.model_list, ...CUSTOM_MODELS, opal1Model(lib.prebuiltAppConfig.model_list)] } };
+    webllm = { ...lib, appConfig: { ...lib.prebuiltAppConfig, model_list: [...lib.prebuiltAppConfig.model_list, ...CUSTOM_MODELS, ...ownBrains(lib.prebuiltAppConfig.model_list)] } };
   }
   return webllm;
 }
@@ -271,23 +282,32 @@ function setupMessage(title, detail) {
   $("setup-detail").textContent = detail;
 }
 
+// iOS stops the app when the on-phone brain (about 1 GB) doesn't fit, sometimes while it loads and sometimes just
+// after. Loading it again on the next launch only crashes again, so after a crash the phone brain rests for a day
+// and a bigger brain answers. It still wakes if nothing else can answer, or when it's picked again in the brain choices.
+const PHONE_REST = 86400000;
+const phoneResting = () => store.get("phoneCrash", 0) > Date.now() - PHONE_REST;
 async function startup() {
   await collectDeviceInfo();
-  const crashed = store.get("loading", null);
-  if (crashed) {
+  // "justLoaded" is set for a short while after a load, so a crash straight after loading counts too.
+  const crashed = store.get("loading", null) ?? store.get("justLoaded", null);
+  const crashedAnswering = store.get("answering", false);
+  if (crashed || crashedAnswering) {
     store.set("loading", null);
-    log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
-    setupMessage("Opal crashed last time",
-      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and take a screenshot.");
-    $("diag").open = true;
-    return;
-  }
-  if (store.get("answering", false)) {
+    store.set("justLoaded", null);
     store.set("answering", false);
-    log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
-    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Code details and take a screenshot.");
-    $("diag").open = true;
-    return;
+    store.set("phoneCrash", Date.now());
+    log(crashed ? `Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`
+      : "Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
+    // With a bigger brain to answer, open as usual and leave the phone brain resting, rather than stop on a warning.
+    if (!serverBrain() && !bigBrain()) {
+      setupMessage(crashed ? "Opal crashed last time" : "Opal crashed while answering",
+        crashed ? "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and take a screenshot."
+          : "Try the lighter brain, or tap Code details and take a screenshot.");
+      $("diag").open = true;
+      return;
+    }
+    log("The on-phone brain rests for a day, and the bigger brains answer");
   }
   const ready = store.get("readyModel", null);
   log(`Opening: server brain ${serverBrain() ? "on" : "off"}, on-phone brain ${ready ?? "not chosen"}`);
@@ -299,8 +319,11 @@ async function startup() {
     await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
   }
   home();
-  // With no server brain, the phone brain loads behind the home screen, so the app opens straight away.
-  if (!serverBrain() && navigator.gpu) startEngine(ready, () => {}).catch((err) => log(`Couldn't wake the on-phone brain: ${err.message}`));
+  // With no other brain, the phone brain loads behind the home screen, so the app opens straight away.
+  // With NVIDIA or OpenRouter set up it only loads when they can't answer, as holding it costs a gigabyte of memory.
+  if (!serverBrain() && !bigBrain() && ready && !phoneResting() && navigator.gpu) {
+    startEngine(ready, () => {}).catch((err) => log(`Couldn't wake the on-phone brain: ${err.message}`));
+  }
 }
 
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
@@ -311,10 +334,31 @@ async function prefetchWeights(id, onProgress) {
   if (!/\/resolve\/.+\//.test(base)) base += "resolve/main/";
   const cache = await caches.open("webllm/model");
   const have = new Set((await cache.keys()).map((r) => r.url));
+  // A private brain is fetched with the user's Hugging Face key, and every file WebLLM would fetch itself is put in
+  // its caches first, so it never has to ask Hugging Face without the key.
+  const key = record.private ? store.get("hfKey", "").trim() : "";
+  if (record.private && !key) throw new Error("This brain is private. Add your Hugging Face key in Settings › Bigger brains first.");
+  const save = async (url, into = cache) => {
+    if (!key) return into.add(url);
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${key}` } });
+    if (res.status === 401 || res.status === 403) throw new Error("Hugging Face didn't accept your key. Check it in Settings › Bigger brains.");
+    if (!res.ok) throw new Error(`Hugging Face said ${res.status} for ${url.split("/").pop()}`);
+    await into.put(url, res);
+  };
+  if (key) {
+    const configs = await caches.open("webllm/config");
+    const configUrl = new URL("mlc-chat-config.json", base).href;
+    if (!(await configs.match(configUrl))) await save(configUrl, configs);
+    const config = await (await configs.match(configUrl)).json();
+    for (const name of ["tensor-cache.json", ...(config.tokenizer_files ?? ["tokenizer.json"])]) {
+      const url = new URL(name, base).href;
+      if (!have.has(url)) await save(url);
+    }
+  }
 
   const listUrl = new URL("ndarray-cache.json", base).href;
   log(`${have.size} files already in the cache`);
-  if (!have.has(listUrl)) await cache.add(listUrl);
+  if (!have.has(listUrl)) await save(listUrl);
   const records = (await (await cache.match(listUrl)).json()).records;
   const total = records.reduce((sum, r) => sum + r.nbytes, 0);
 
@@ -323,7 +367,7 @@ async function prefetchWeights(id, onProgress) {
     const url = new URL(rec.dataPath, base).href;
     if (!have.has(url)) {
       log(`Downloading part ${i + 1}/${records.length} (${Math.round(rec.nbytes / 1e6)} MB)`);
-      await cache.add(url);
+      await save(url);
     } else if (i === 0 || i === records.length - 1) {
       log(`Part ${i + 1}/${records.length} already downloaded`);
     }
@@ -369,8 +413,11 @@ async function loadEngine(id, onProgress) {
       },
     }, CHAT_OPTS);
     store.set("readyModel", id);
+    store.set("phoneCrash", 0);
     log(`Loaded ${id}`);
-    modelName = id === OPAL_1 ? "Opal-1" : id.split("-q4")[0].replace("-", " ");
+    store.set("justLoaded", id);
+    setTimeout(() => store.set("justLoaded", null), 30000);
+    modelName = isOpalBrain(id) ? id.split("-q4")[0] : id.split("-q4")[0].replace("-", " ");
   } finally {
     Cache.prototype.match = originalMatch;
     store.set("loading", null);
@@ -715,7 +762,7 @@ function scrollDown(force = false) {
 // What Opal is told about the app. It never changes, so it sits in the unchanging opening of her instructions.
 const ABOUT_APP = "\n\nAbout the app: IMPERIAL has a Today's brief screen (the banner at the top of the chats list). The app writes it itself, from the weather for the town set in Settings › Morning brief, the user's to-do list, upcoming reminders and the news topics set there. You can't write to it from a chat. If the user says it's empty or wrong, tell them to tap the refresh button at the top of the brief, and to check their town and news topics in Settings › Morning brief. Protocols are set up in Settings › Protocols. The Life screen (the grid button at the top of the chats list) holds the user's lists, habits, spending, the things you're watching for, Listen later and their journal, which you write each night from their day; your tools change them. Notifications and arrival reminders are set up in Settings › Notifications, and Use my location is a switch in Settings. How your memory works: the user's memory list and your own notes (both below, editable in Settings › Memory), this chat plus a running summary of its older part, decisions with their reasons noted from earlier chats (shown below when relevant), and the recall tool, which searches every earlier chat by meaning. Everything stays on the user's iPhone.";
 
-// Opal-1 learned her character in training, so she gets the short prompt she was trained with
+// Opal's own brains learned her character in training, so they get the short prompt they were trained with
 // (training/compact_prompt.py): the date, the coming week, her mood, what she knows and the tools.
 const OPAL_1_TOOLS = `Tools (reply with only the tool line, and the app sends back the result):
 [[calc: sum]] [[weather: place]] [[search: query]] [[lookup: topic]] [[read: url]]
@@ -745,7 +792,8 @@ function opal1Prompt() {
 // the free allowance, so keeping the unchanging part first and identical makes most of each request free.
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
-  if (!serverModel && store.get("readyModel", null) === OPAL_1) return opal1Prompt();
+  // Opal's own brains learned the short prompt, whether on the phone or on the Opal server.
+  if (serverModel ? /^Opal-\d/.test(serverModel) : isOpalBrain(store.get("readyModel", null))) return opal1Prompt();
   let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   text += ABOUT_APP;
@@ -1952,7 +2000,13 @@ function openRouter() {
 const ROUTER_SIZES = [[/kimi-k\d/i, 1000], [/deepseek-(v\d|r\d|chat)/i, 671], [/qwen3[\d.]*-coder(?!-\d)/i, 480], [/glm-[45]/i, 355], [/minimax-m\d/i, 230], [/nemotron[\w.-]*super/i, 120]];
 let routerModels = null;
 async function routerModelList(router) {
-  if (routerModels) return routerModels;
+  if (!routerModels) await readRouterModels(router);
+  // Models that were stuck or retired lately wait their turn at the back.
+  const skip = store.get("routerSkip", {});
+  const resting = (id) => skip[id] > Date.now();
+  return [...routerModels.filter((id) => !resting(id)), ...routerModels.filter(resting)];
+}
+async function readRouterModels(router) {
   const size = (m) => Math.max(0, ...[...m.id.matchAll(/(\d+(?:\.\d+)?)b(?![a-z])/gi)].map((x) => Number(x[1])),
     ...ROUTER_SIZES.filter(([re]) => re.test(m.id)).map(([, n]) => n));
   try {
@@ -1967,7 +2021,12 @@ async function routerModelList(router) {
   }
   if (!routerModels?.length) routerModels = ["nvidia/nemotron-3-ultra-550b-a55b:free"];
   // OpenRouter's own picker, which finds whichever free model is up.
-  return (routerModels = [...routerModels, "openrouter/free"]);
+  routerModels = [...routerModels, "openrouter/free"];
+}
+function skipRouter(model, ms) {
+  const now = Date.now();
+  const skip = Object.fromEntries(Object.entries(store.get("routerSkip", {})).filter(([, until]) => until > now));
+  store.set("routerSkip", { ...skip, [model]: now + ms });
 }
 
 // Asks OpenRouter's biggest free models in turn. The daily allowance covers every free model at once,
@@ -2006,8 +2065,10 @@ async function askRouter(messages, onText, maxTokens, { only, models } = {}) {
         store.set("routerSpent", midnight.getTime());
         break;
       }
-      // A retired model: read the list again next time.
-      if (/Server replied 404/.test(err.message)) routerModels = null;
+      // A retired model: leave it out for a week and read the list again next time.
+      if (/Server replied (404|410)/.test(err.message)) { skipRouter(model, 7 * 86400000); routerModels = null; }
+      // Stuck in a queue: leave it out for an hour.
+      if (/took too long|went quiet/.test(err.message)) skipRouter(model, 3600000);
     }
   }
   throw failure ?? new Error("no free OpenRouter model answered");
@@ -2031,8 +2092,9 @@ const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free 
 // NVIDIA's developer API (build.nvidia.com) lends out its biggest models free, with no card and no daily cap,
 // only about 40 requests a minute. That's enough for the biggest one to answer every chat.
 // If a model isn't on the user's account yet (NVIDIA wants some families registered first), the next is tried.
-const NVIDIA_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "mistralai/mistral-large-3-675b-instruct-2512",
-  "nvidia/llama-3.1-nemotron-ultra-253b-v1", "nvidia/nemotron-3-super-120b-a12b"];
+// Nemotron Ultra comes first for hard problems; the other two stand in for the everyday brain.
+// (Mistral Large 3 was here until NVIDIA retired it in July 2026.)
+const NVIDIA_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-super-120b-a12b", "nvidia/llama-3.1-nemotron-ultra-253b-v1"];
 function nvidiaBrain() {
   const key = store.get("nvidiaKey", "").trim();
   return key ? { url: "https://integrate.api.nvidia.com", key, router: true, nvidia: true } : null;
@@ -2064,7 +2126,8 @@ function nvidiaEveryday() {
 function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const skip = store.get("nvidiaSkip", {});
   const everyday = nvidiaEveryday().slice(0, 1);
-  const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1, 2), NVIDIA_MODELS[0], ...NVIDIA_MODELS])];
+  // Ultra is slow to start and often queued, so everyday chats only reach it after the quicker ones.
+  const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1), NVIDIA_MODELS[0]])];
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
 }
@@ -2096,12 +2159,11 @@ async function askSeeing(messages, onText, maxTokens) {
   throw failure ?? new Error("no brain that can see photos is set up");
 }
 
-// NVIDIA's big brains that can see photos, best first.
-const NVIDIA_VISION = ["mistralai/mistral-large-3-675b-instruct-2512", "meta/llama-4-maverick-17b-128e-instruct"];
+// NVIDIA's big brains that can see photos, best first (Gemini and OpenRouter stand behind them).
+const NVIDIA_VISION = ["meta/llama-4-maverick-17b-128e-instruct"];
 // Each brain is told which one it is, so Opal doesn't guess from what the chat says about the routing.
 const BRAIN_NAMES = {
   "nvidia/nemotron-3-ultra-550b-a55b": "NVIDIA Nemotron 3 Ultra (550B)",
-  "mistralai/mistral-large-3-675b-instruct-2512": "Mistral Large 3 (675B)",
   "nvidia/llama-3.1-nemotron-ultra-253b-v1": "NVIDIA Llama 3.1 Nemotron Ultra (253B)",
   "nvidia/nemotron-3-super-120b-a12b": "NVIDIA Nemotron 3 Super (120B)",
   "meta/llama-4-maverick-17b-128e-instruct": "Llama 4 Maverick",
@@ -2129,8 +2191,11 @@ async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, m
       log(`NVIDIA ${model} failed: ${err.message}`);
       // Not on this account, or retired: leave it out for a day.
       if (/Server replied (403|404)/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 86400000 });
-      // Stuck in NVIDIA's queue: leave it out for an hour.
-      if (/took too long/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 3600000 });
+      // Stuck in NVIDIA's queue: leave it out for an hour, and OpenRouter's free copy of it too, which is as slow.
+      if (/took too long|went quiet/.test(err.message)) {
+        store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 3600000 });
+        skipRouter(`${model}:free`, 3600000);
+      }
       // Retired for good: leave it out for a year.
       if (/Server replied 410/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 365 * 86400000 });
       if (/Server replied 401/.test(err.message)) break;
@@ -2252,7 +2317,9 @@ function renderUsage() {
 function serverBrain() {
   const url = store.get("serverUrl", "").trim().replace(/\/+$/, "");
   if (!url || !store.get("useServer", false)) return null;
-  return { url, key: store.get("serverKey", "").trim(), model: store.get("serverModel", "").trim() || "opal" };
+  // The Opal server on Hugging Face takes the same Hugging Face key as Settings › Bigger brains.
+  const key = store.get("serverKey", "").trim() || (/\.hf\.space$/.test(url) ? store.get("hfKey", "").trim() : "");
+  return { url, key, model: store.get("serverModel", "").trim() || "opal" };
 }
 
 let controller = null;
@@ -2373,11 +2440,11 @@ function replyRoom(server) {
 async function askServerOnce(server, messages, onText, maxTokens) {
   controller = new AbortController();
   // Give up on the server if it hasn't started replying within 20 seconds.
-  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes,
-  // and OpenRouter's free brains, which are big and often queued, get one.
+  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes.
   const timeout = new AbortController();
-  // NVIDIA has other big brains to hand over to, so one stuck in a queue gets 35 seconds.
-  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.nvidia ? 35000 : server.router ? 60000 : 20000);
+  // NVIDIA has other big brains to hand over to, so one stuck in a queue gets 35 seconds. OpenRouter's get 45, as
+  // its picker stands behind them.
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.nvidia ? 35000 : server.router ? 45000 : 20000);
   const res = await brainFetch(server, "/chat/completions", {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
@@ -3514,6 +3581,7 @@ function openSheet() {
   $("long-key").value = store.get("longKey", "");
   $("router-key").value = store.get("routerKey", "");
   $("nvidia-key").value = store.get("nvidiaKey", "");
+  $("hf-key").value = store.get("hfKey", "");
   $("server-model").value = store.get("serverModel", "");
   show("sheet");
 }
@@ -3914,7 +3982,7 @@ function feelingsContext() {
 
 // ---------- Backup ----------
 // Everything in one file the user saves to iCloud Drive: chats, memories, settings and shared files' text.
-const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "nvidiaKey", "lockId"];
+const SECRET_KEYS = ["serverKey", "longKey", "routerKey", "nvidiaKey", "hfKey", "lockId"];
 // Never in any copy: the safe copy's passphrase, and this iPhone's own Face ID record.
 const NEVER_COPIED = ["safePass", "lockId"];
 async function backupBundle(withKeys) {
@@ -4025,6 +4093,48 @@ function renderBackupNote() {
   const at = store.get("backupAt", 0);
   $("backup-note").textContent = (at ? `Last backup: ${new Date(at).toLocaleDateString([], { day: "numeric", month: "long" })}. ` : "No backup yet. ") +
     "Your iPhone can clear a web app's data if it runs short of space, so save a backup to iCloud Drive now and then: tap Back up, then Save to Files.";
+}
+
+// ---------- Learning ----------
+// Once a week, the chats that changed are sent to a private dataset on the user's Hugging Face account, with the
+// user's key. A weekly job there picks the replies worth learning from, retrains Opal-2 and rebuilds her for the
+// phone (training/learning.py). Locked chats, photos and files never leave the iPhone.
+const LEARN_REPO = "Chawtin01/opal-learning";
+async function hfApi(path, init = {}) {
+  const res = await fetch(`https://huggingface.co/api/${path}`, { ...init, headers: { Authorization: `Bearer ${store.get("hfKey", "").trim()}`, ...init.headers } });
+  if (!res.ok && res.status !== 409) throw new Error(`Hugging Face said ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  return res;
+}
+function learningBundle(since) {
+  const strip = (m) => ({ role: m.role, content: String(m.content ?? "").slice(0, 6000), ...(m.brain && { brain: m.brain }), ...(m.at && { at: m.at }), ...(m.hidden && { hidden: true }) });
+  return {
+    made: Date.now(), since,
+    chats: chats.filter((c) => !c.locked && (c.updated ?? 0) > since).map((c) => ({ id: c.id, title: c.title, messages: c.messages.map(strip) })),
+    feelings: store.get("feelings", []).filter((f) => f.at > since),
+    rejected: store.get("rejected", []).filter((r) => r.at > since),
+    memories,
+  };
+}
+async function shareForLearning() {
+  const since = store.get("learnAt", 0);
+  const bundle = learningBundle(since);
+  if (!bundle.chats.length && !bundle.rejected.length) return "nothing new";
+  await hfApi("repos/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "dataset", name: LEARN_REPO.split("/")[1], private: true }) });
+  const text = JSON.stringify(bundle);
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const b64 = btoa(binary);
+  const path = `learning/${new Date().toISOString().slice(0, 10)}-${Date.now()}.json`;
+  const body = [{ key: "header", value: { summary: `Opal's chats since ${since ? new Date(since).toLocaleDateString("en-GB") : "the start"}` } },
+    { key: "file", value: { path, content: b64, encoding: "base64" } }].map((x) => JSON.stringify(x)).join("\n");
+  await hfApi(`datasets/${LEARN_REPO}/commit/main`, { method: "POST", headers: { "Content-Type": "application/x-ndjson" }, body });
+  store.set("learnAt", bundle.made);
+  return `${bundle.chats.length} chats`;
+}
+async function weeklyLearning() {
+  if (!store.get("learnChats", false) || !store.get("hfKey", "").trim() || Date.now() - store.get("learnAt", 0) < 6.5 * 86400000) return;
+  try { log(`Shared for learning: ${await shareForLearning()}`); } catch (err) { log(`Not shared for learning: ${err.message}`); }
 }
 
 // ---------- Neural voice ----------
@@ -4248,6 +4358,12 @@ function swipeMessage(div, icon, action) {
 function rewindTo(msg) {
   const i = current.messages.indexOf(msg);
   if (i < 0) return false;
+  // Answers the user redid or edited away are what Opal's own brains should learn not to say.
+  const gone = current.messages.slice(i);
+  const rejected = gone.filter((m) => m.role === "assistant" && !m.hidden && m.content).map((m) => ({
+    asked: current.messages.slice(0, current.messages.indexOf(m)).reverse().find((x) => x.role === "user" && !x.hidden)?.content ?? "",
+    answer: m.content, brain: m.brain ?? "", at: Date.now() }));
+  if (rejected.length) store.set("rejected", [...store.get("rejected", []), ...rejected].slice(-300));
   current.messages.splice(i);
   if ((current.summarised ?? 0) > i) { current.summary = ""; current.summarised = 0; }
   current.updated = Date.now();
@@ -6627,7 +6743,7 @@ function renderDesk() {
   $("desk-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const next = nextUp()[0], weather = store.get("greetWeather", null)?.text?.replace(/ in .*$/, "");
   $("desk-line").textContent = [next && `${next.title} at ${new Date(next.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, weather].filter(Boolean).join(" · ") || "All quiet";
-  $("desk-hint").textContent = store.get("alwaysListen", false) && Recognition ? `Say "Opal" to talk · tap to leave` : "Tap the orb to talk · tap anywhere else to leave";
+  $("desk-hint").textContent = store.get("alwaysListen", false) && Recognition ? `Say "${useWake() ? "Hey Opal" : "Opal"}" to talk · tap to leave` : "Tap the orb to talk · tap anywhere else to leave";
   const m = now.getMinutes();
   $("desk-orb").style.translate = `${Math.sin(m / 3) * 14}px ${Math.cos(m / 4) * 10}px`;
 }
@@ -7102,12 +7218,20 @@ function renderPods() {
 }
 
 // ---------- Always listening ----------
-// With Settings › Always listening on, saying "Opal" anywhere in the app (while it's open) starts voice mode.
+// With Settings › Always listening on, saying "Hey Opal" anywhere in the app (while it's open) starts voice mode.
+// The Hey Opal model (wake.js) listens on the phone without gaps. Until it's trained, or if it can't load,
+// Apple's speech recognition listens in 12-second turns for "Opal" instead.
 let ambientRec = null, ambientOff = false, ambientWoke = false;
-const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !busy &&
-  !ambientOff && ["list", "chat", "life", "home", "desk"].includes(document.body.dataset.screen);
+let wakeModel = null, wakeFailed = false, wakeMic = null;
+wakeInfo().then((i) => (wakeModel = i));
+const useWake = () => !!wakeModel && !wakeFailed;
+const ambientScreen = () => ["list", "chat", "life", "home", "desk"].includes(document.body.dataset.screen);
+const canAmbient = () => store.get("alwaysListen", false) && Recognition && !document.hidden && !voiceOn && !cameraOn && !recognizer && !ambientOff;
 function ambient() {
-  if (ambientRec || !canAmbient()) return;
+  if (!canAmbient()) return stopWake();
+  if (!ambientScreen() || ambientRec || wakeMic) return;
+  if (useWake()) return startWake();
+  if (busy) return;
   let heard = "";
   const rec = (ambientRec = new Recognition());
   rec.interimResults = true;
@@ -7121,17 +7245,39 @@ function ambient() {
   rec.onend = () => {
     if (ambientRec === rec) ambientRec = null;
     const m = heard.match(/\b(?:opal|opel|o pal)\b[\s,.!?]*(.*)$/i);
-    if (!m || !store.get("alwaysListen", false) || voiceOn) return;
-    haptic();
-    if (["home", "desk"].includes(document.body.dataset.screen)) { /* voice uses the main conversation */ }
-    else if (document.body.dataset.screen !== "chat" || !current) newChat();
-    else if (current.messages.length && busy) return;
-    ambientWoke = true;
-    openVoice(m[1].trim());
-    ambientWoke = false;
+    if (m) woken(m[1].trim());
   };
   setTimeout(() => { try { rec.stop(); } catch {} }, 12000);
   try { rec.start(); } catch (err) { ambientRec = null; log(`Always listening: ${err.message}`); }
+}
+function woken(firstWords = "") {
+  if (!store.get("alwaysListen", false) || voiceOn || !ambientScreen()) return;
+  haptic();
+  if (["home", "desk"].includes(document.body.dataset.screen)) { /* voice uses the main conversation */ }
+  else if (document.body.dataset.screen !== "chat" || !current) newChat();
+  else if (current.messages.length && busy) return;
+  ambientWoke = true;
+  openVoice(firstWords);
+  ambientWoke = false;
+}
+// The microphone stays on between screens, since asking for it again and again is slow on iPhone.
+// It's let go whenever something else needs it, and when IMPERIAL leaves the screen.
+async function startWake() {
+  const starting = (wakeMic = listenForWake({ onWake: () => woken(), log }));
+  try {
+    const mic = await starting;
+    if (wakeMic === starting) wakeMic = mic; else mic.stop();
+  } catch (err) {
+    if (wakeMic === starting) wakeMic = null;
+    log(`Hey Opal couldn't listen: ${err.message}`);
+    // No microphone without a tap: try again after the next one. Anything else: use speech recognition.
+    if (err.name === "NotAllowedError") ambientOff = true; else wakeFailed = true;
+  }
+}
+function stopWake() {
+  const mic = wakeMic;
+  wakeMic = null;
+  mic?.stop?.();
 }
 let ambientHush = 0;
 function stopAfterPauseOf(rec) {
@@ -7139,6 +7285,7 @@ function stopAfterPauseOf(rec) {
   ambientHush = setTimeout(() => { try { rec.stop(); } catch {} }, 1200);
 }
 function stopAmbient() {
+  stopWake();
   const rec = ambientRec;
   ambientRec = null;
   try { rec?.abort(); } catch {}
@@ -8141,6 +8288,7 @@ $("use-server").onchange = () => store.set("useServer", $("use-server").checked)
 $("server-url").onchange = () => store.set("serverUrl", $("server-url").value);
 $("server-key").onchange = () => store.set("serverKey", $("server-key").value);
 $("long-key").onchange = () => { store.set("longKey", $("long-key").value.trim()); longModels = null; };
+$("hf-key").onchange = () => store.set("hfKey", $("hf-key").value.trim());
 $("nvidia-key").onchange = () => { store.set("nvidiaKey", $("nvidia-key").value.trim()); store.set("nvidiaSkip", {}); };
 $("router-key").onchange = () => { store.set("routerKey", $("router-key").value.trim()); store.set("routerSpent", 0); routerModels = null; everydayRouter(); };
 $("server-model").onchange = () => store.set("serverModel", $("server-model").value);
@@ -8298,6 +8446,8 @@ function setAurora() {
 setAurora();
 showFeeling();
 setTimeout(() => catchUpDecisions(), 8000);
+$("learn-chats").checked = store.get("learnChats", false);
+$("learn-chats").onchange = (e) => { store.set("learnChats", e.target.checked); if (e.target.checked) weeklyLearning(); };
 $("why-memory").checked = store.get("whyMemory", true);
 $("why-memory").onchange = (e) => store.set("whyMemory", e.target.checked);
 setInterval(setAurora, 15 * 60000);
@@ -8723,3 +8873,4 @@ if (!store.get("removed4B", false)) {
 }
 startup();
 setTimeout(dailySafeCopy, 20000);
+setTimeout(weeklyLearning, 40000);
