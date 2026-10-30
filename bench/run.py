@@ -105,12 +105,32 @@ def post(url, key, body, timeout=120):
             raise RuntimeError(str(e))
 
 
+# For "groq:auto": Groq's line-up changes, so the bench picks the first of these the account has, else any chat model.
+GROQ_PREFERRED = ["qwen/qwen3-32b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct",
+                  "meta-llama/llama-4-scout-17b-16e-instruct", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+
+
+def listed_models(provider, key):
+    req = urllib.request.Request(APIS[provider][0].replace("/chat/completions", "/models"),
+                                 headers={"Authorization": f"Bearer {key}", "User-Agent": "imperial-opal-bench/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return [m["id"] for m in json.loads(r.read())["data"]]
+
+
 class ApiBrain:
-    def __init__(self, provider, model):
+    def __init__(self, provider, model, avoid=()):
         self.url, env = APIS[provider]
         self.key = os.environ.get(env, "")
         if not self.key:
             raise SystemExit(f"::error::{provider} needs the {env} repository secret.")
+        if model == "auto":
+            have = listed_models(provider, self.key)
+            print(f"{provider} lists: {', '.join(sorted(have))}", flush=True)
+            chat = [m for m in have if not re.search(r"whisper|guard|tts|orpheus|playai|compound|embed", m) and m not in avoid]
+            model = next((m for m in GROQ_PREFERRED if m in chat), chat[0] if chat else None)
+            if not model:
+                raise SystemExit(f"::error::{provider} lists no chat model to test.")
+            print(f"Testing {provider}:{model}", flush=True)
         self.model = model
 
     def __call__(self, messages, max_tokens=700, temperature=0.3):
@@ -150,13 +170,17 @@ def weights_gb(repo, token):
         return 0
 
 
+JUDGES = set()  # the judge's model, which "auto" never picks to be tested
+
+
 def make_brain(spec):
     spec, _, mode = spec.partition("@")
     provider, _, model = spec.partition(":")
     if provider == "hf":
         return HfBrain(model), mode or "compact"
     if provider in APIS:
-        return ApiBrain(provider, model), mode or "full"
+        brain = ApiBrain(provider, model, avoid=JUDGES)
+        return brain, mode or "full"
     raise SystemExit(f"Unknown brain {spec!r}: use groq:, nvidia: or hf:")
 
 
@@ -364,7 +388,7 @@ def run(spec, judge_brain, tasks, arch="baseline"):
     for r in rows:
         cats.setdefault(r["category"], []).append(r["score"])
     return {
-        "brain": spec, "arch": arch, "prompt": mode, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "brain": spec.replace(":auto", f":{brain.model}") if hasattr(brain, "model") else spec, "arch": arch, "prompt": mode, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "commit": git("rev-parse", "--short", "HEAD"), "app_version": app_version(),
         "judge": getattr(judge_brain, "spec", None),
         "score": round(sum(r["score"] for r in rows) / len(rows), 1),
@@ -431,6 +455,7 @@ def main():
         if os.environ.get(APIS[provider][1]):
             judge_brain = ApiBrain(provider, model)
             judge_brain.spec = args.judge
+            JUDGES.add(model)
         else:
             print(f"No {APIS[provider][1]}, so answers get the automatic checks only.")
     results = []
