@@ -36,6 +36,8 @@ from tasks import DATE, DEFAULT_MEMORIES, TASKS  # noqa: E402
 APIS = {
     "groq": ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
     "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_API_KEY"),
+    # The frontier comparison: Google's best model on the free AI Studio key, sent everything at once (brute force).
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
 }
 TOOLS = ("python|research|calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|"
          "translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown|deep")
@@ -65,7 +67,9 @@ def mind(request):
 
 def room_for(spec, mode):
     """How many characters of a shared file the app gives this brain: NVIDIA's big brains 120,000, Groq's 12,000,
-    and the phone, which has room for very little, 2,000."""
+    and the phone, which has room for very little, 2,000. The frontier comparison gets the whole file, however long."""
+    if spec.startswith("gemini:"):
+        return 4_000_000
     return 2000 if mode == "compact" else 120000 if spec.startswith("nvidia:") else 12000
 
 
@@ -123,6 +127,15 @@ class ApiBrain:
         self.key = os.environ.get(env, "")
         if not self.key:
             raise SystemExit(f"::error::{provider} needs the {env} repository secret.")
+        if model == "auto" and provider == "gemini":
+            # The newest Pro model on the list, e.g. models/gemini-3-pro before models/gemini-2.5-pro.
+            have = [m.removeprefix("models/") for m in listed_models(provider, self.key)]
+            pro = sorted((m for m in have if re.fullmatch(r"gemini-[\d.]+-pro(-latest)?", m)),
+                         key=lambda m: [float(x) for x in re.findall(r"[\d.]+", m)[:1]], reverse=True)
+            model = pro[0] if pro else next((m for m in have if "pro" in m), None)
+            if not model:
+                raise SystemExit("::error::Gemini lists no Pro model to compare with.")
+            print(f"Comparing with gemini:{model}", flush=True)
         if model == "auto":
             have = listed_models(provider, self.key)
             print(f"{provider} lists: {', '.join(sorted(have))}", flush=True)
@@ -134,7 +147,11 @@ class ApiBrain:
         self.model = model
 
     def __call__(self, messages, max_tokens=700, temperature=0.3):
-        return post(self.url, self.key, {"model": self.model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens})
+        body = {"model": self.model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+        if "generativelanguage" in self.url:
+            # Gemini's Pro models always think first, and the thinking counts against max_tokens.
+            body.update(max_tokens=max_tokens + 8000, reasoning_effort="low")
+        return post(self.url, self.key, body)
 
 
 class HfBrain:
@@ -181,7 +198,7 @@ def make_brain(spec):
     if provider in APIS:
         brain = ApiBrain(provider, model, avoid=JUDGES)
         return brain, mode or "full"
-    raise SystemExit(f"Unknown brain {spec!r}: use groq:, nvidia: or hf:")
+    raise SystemExit(f"Unknown brain {spec!r}: use groq:, nvidia:, gemini: or hf:")
 
 
 # Scoring.
@@ -437,7 +454,7 @@ def summary(results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--brain", action="append", required=True, help="groq:<model>, nvidia:<model> or hf:<repo>, optionally @full/@compact")
+    ap.add_argument("--brain", action="append", required=True, help="groq:<model>, nvidia:<model>, gemini:<model> or hf:<repo>, optionally @full/@compact; <model> can be auto")
     ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on NVIDIA or Groq, or 'none'")
     ap.add_argument("--only", help="comma-separated task ids or categories")
     ap.add_argument("--arch", action="append", choices=["baseline", "smart"], help="baseline, smart, or both (repeat the flag)")
@@ -460,7 +477,8 @@ def main():
             print(f"No {APIS[provider][1]}, so answers get the automatic checks only.")
     results = []
     for spec in args.brain:
-        for arch in args.arch or ["smart"]:
+        # A frontier model is the yardstick: it answers as it is, with everything in its window, no mind.js round it.
+        for arch in (["baseline"] if spec.startswith("gemini:") else args.arch or ["smart"]):
             print(f"{spec} [{arch}]: {len(tasks)} tasks", flush=True)
             r = run(spec, judge_brain, tasks, arch)
             results.append(r)

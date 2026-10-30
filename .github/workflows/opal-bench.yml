@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       brains:
-        description: "Brains to test, separated by spaces: hf:<repo>, groq:<model> or nvidia:<model>"
+        description: "Brains to test, separated by spaces: hf:<repo>, groq:<model>, nvidia:<model> or gemini:<model> (any <model> can be auto)"
         default: "hf:Chawtin01/Opal-1"
       only:
         description: Only these task ids or categories, separated by commas (blank for all)
@@ -46,6 +46,7 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY || secrets.NVIDIA_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -77,6 +78,8 @@ jobs:
                 brains="groq:auto"
                 echo "only=long book,memory updates,multi-step" >> "$GITHUB_OUTPUT"
               fi
+              # With a free Gemini key, a frontier model answers the same tasks with everything in its window, as the yardstick.
+              if [ -n "$brains" ] && [ "${{ github.event_name }}" = pull_request ] && [ -n "$GEMINI_API_KEY" ]; then brains="$brains gemini:auto"; fi
               if [ -z "$brains" ]; then echo "No NVIDIA_API_KEY secret, so this change isn't tested automatically." >> "$GITHUB_STEP_SUMMARY"; fi;;
           esac
           case "${{ github.event_name }}" in

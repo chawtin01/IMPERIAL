@@ -30,6 +30,11 @@ one check of the answer for sums, plans and questions about files). Both run the
 read on a shared file) until there's an answer, as the app does. The answer check uses the brain being tested, so no
 stronger model helps; the app uses a second free brain for it. Pull requests that change `mind.js` or the bench run both.
 
+**The frontier yardstick.** With a `GEMINI_API_KEY` secret (a free key from Google AI Studio), pull requests also run
+`gemini:auto`, Google's newest Pro model, as it is: no `mind.js`, and every shared file sent whole however long (the
+brute-force approach). It's only compared with, never trained on, so it stays within Google's terms and Opal's rule of
+never learning from Claude, GPT or Gemini.
+
 **Running it.** The "Opal test bench" workflow runs by hand with any list of brains, on its own after "Train Opal-1" or
 "Opal learns" uploads a new Opal-1 or Opal-2, and on changes to `persona.js` or `tools.js` when there's an NVIDIA key. Locally:
 
