@@ -63,7 +63,7 @@
   </section>
 </main>
 <script>
-const DATA = new URLSearchParams(location.search).get("data") || "https://raw.githubusercontent.com/chawtin01/imperial/bench-results/";
+const DATA = new URLSearchParams(location.search).get("data") || "https://raw.githubusercontent.com/chawtin01/IMPERIAL/bench-results/";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const tone = (n) => (n >= 80 ? "good" : n >= 60 ? "mid" : "bad");
