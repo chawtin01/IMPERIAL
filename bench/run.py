@@ -10,6 +10,7 @@ Brains:
   gguf:<name>      Opal's own brains as llama.cpp files from the private Chawtin01/Opal-GGUF (gguf:Opal-1, gguf:Opal-2),
                    or any gguf:<owner>/<repo>/<file>.gguf, served here by llama-server (LLAMA_SERVER, or on the PATH).
                    The quickest way to test them on a plain CPU. Short phone prompt, which is what they learned.
+  opal:Opal-Cloud  Opal Cloud, Opal's LoRA on Mistral 7B, through its Cloudflare worker (HF_TOKEN), short prompt.
   hf:<repo>        a Hugging Face model run here with transformers (HF_TOKEN for private ones), short prompt.
                    For the untrained Qwen3 to compare them with.
   Add @full or @compact to choose the prompt yourself, e.g. hf:Qwen/Qwen3-4B@full.
@@ -41,7 +42,10 @@ APIS = {
     "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_API_KEY"),
     # The frontier comparison: Google's best model on the free AI Studio key, sent everything at once (brute force).
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
+    # Opal Cloud: Opal's LoRA on Mistral 7B, on a Cloudflare worker (server/brain-worker.js) that takes the owner's HF key.
+    "opal": ("https://opal-brain.conahhawtin.workers.dev/v1/chat/completions", "HF_TOKEN"),
 }
+OWN_BRAINS = ("opal",)  # trained on the short phone prompt, so they get it here too
 TOOLS = ("python|research|calc|lookup|weather|search|read|event|remind|image|recall|list|habit|spending|spend|watch|save|"
          "translator|nearby|person|rehearse|home|mission|music|ha|email|agenda|countdown|deep")
 TOOL_LINE = re.compile(rf"(?:^|\n)\s*\[\[\s*({TOOLS})\s*:\s*([\s\S]+?)\s*\]\]", re.I)
@@ -243,9 +247,9 @@ def make_brain(spec):
     if provider == "gguf":
         return GgufBrain(model), mode or "compact"
     if provider in APIS:
-        brain = ApiBrain(provider, model, avoid=JUDGES)
-        return brain, mode or "full"
-    raise SystemExit(f"Unknown brain {spec!r}: use gguf:, hf:, groq:, nvidia: or gemini:")
+        brain = ApiBrain(provider, model or "Opal-Cloud", avoid=JUDGES)
+        return brain, mode or ("compact" if provider in OWN_BRAINS else "full")
+    raise SystemExit(f"Unknown brain {spec!r}: use gguf:, hf:, opal:, groq:, nvidia: or gemini:")
 
 
 # Scoring.
@@ -523,7 +527,7 @@ def paired(results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--brain", action="append", required=True, help="gguf:<name>, hf:<repo>, groq:<model>, nvidia:<model> or gemini:<model>, optionally @full/@compact; <model> can be auto")
+    ap.add_argument("--brain", action="append", required=True, help="gguf:<name>, hf:<repo>, opal:Opal-Cloud, groq:<model>, nvidia:<model> or gemini:<model>, optionally @full/@compact; <model> can be auto")
     ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on NVIDIA or Groq, or 'none'")
     ap.add_argument("--only", help="comma-separated task ids or categories")
     ap.add_argument("--arch", action="append", choices=["baseline", "smart"], help="baseline, smart, or both (repeat the flag)")

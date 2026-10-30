@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       brains:
-        description: "Brains to test, separated by spaces: gguf:Opal-1, gguf:Opal-2, hf:<repo>, groq:<model>, nvidia:<model> or gemini:<model> (any <model> can be auto)"
-        default: "gguf:Opal-1 gguf:Opal-2"
+        description: "Brains to test, separated by spaces: gguf:Opal-1, gguf:Opal-2, opal:Opal-Cloud, hf:<repo>, groq:<model>, nvidia:<model> or gemini:<model> (any <model> can be auto)"
+        default: "gguf:Opal-1 gguf:Opal-2 opal:Opal-Cloud"
       only:
         description: Only these task ids or categories, separated by commas (blank for all)
         default: ""
@@ -22,7 +22,7 @@ on:
         default: smart
   # A newly trained Opal-1 or Opal-2 is tested as soon as training finishes.
   workflow_run:
-    workflows: [Train Opal-1, Opal learns]
+    workflows: [Train Opal-1, Opal learns, Opal Cloud]
     types: [completed]
   # A change to Opal's instructions or tools is tested on a server brain, so you can see whether it helped.
   # Only with an NVIDIA key, because a full run would use up Groq's daily allowance, which Opal shares.
@@ -57,16 +57,17 @@ jobs:
           case "${{ github.event_name }}" in
             workflow_dispatch) brains="${{ inputs.brains }}";;
             workflow_run)
-              # Whichever of Opal-1 and Opal-2 that run uploaded, if either. Nothing new means no test.
+              # Whichever of Opal-1, Opal-2 and Opal Cloud that run uploaded, if any. Nothing new means no test.
               python -m pip install -q huggingface_hub
               brains=$(python - "${{ github.event.workflow_run.created_at }}" <<'PY'
           import sys, datetime
           from huggingface_hub import HfApi
           since = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
-          for repo in ("Chawtin01/Opal-1", "Chawtin01/Opal-2"):
+          for repo, brain in (("Chawtin01/Opal-1", "hf:Chawtin01/Opal-1"), ("Chawtin01/Opal-2", "hf:Chawtin01/Opal-2"),
+                              ("Chawtin01/Opal-Cloud", "opal:Opal-Cloud")):
               try:
                   if HfApi().model_info(repo).last_modified > since:
-                      print(f"hf:{repo}")
+                      print(brain)
               except Exception:
                   pass
           PY

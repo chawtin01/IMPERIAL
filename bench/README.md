@@ -21,7 +21,7 @@ not too long for a nod, and so on), then gpt-oss-120b marks it 1 to 5 against th
 checks passed averaged with the judge's mark, out of 100. Tasks that only need a tool line are scored by the checks alone.
 
 **Brains.** `gguf:Opal-1` and `gguf:Opal-2` run Opal's own brains from their llama.cpp files in the private
-`Chawtin01/Opal-GGUF` repo, with llama-server on the runner. `hf:` runs any Hugging Face model with transformers (the
+`Chawtin01/Opal-GGUF` repo, with llama-server on the runner. `opal:Opal-Cloud` calls Opal Cloud through its Cloudflare worker. `hf:` runs any Hugging Face model with transformers (the
 untrained Qwen3, say), and `groq:` and `nvidia:` use those services.
 
 **Prompts.** Brains get the prompt the app would send them: the short phone prompt from `training/compact_prompt.py`
