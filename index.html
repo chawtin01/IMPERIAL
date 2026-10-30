@@ -34,6 +34,7 @@
     <p id="setup-detail" class="muted">One-time download. Use Wi-Fi and keep this screen open.</p>
     <div id="setup-choices" class="choices">
       <button data-model="Opal-1-q4f16_1-MLC">Wake Opal-1 <span>Opal's own brain, trained to be her · about 1 GB</span></button>
+      <button data-model="Opal-2-q4f16_1-MLC" class="secondary">Opal-2 <span>Bigger, learns from your chats · private · about 2.3 GB · experimental</span></button>
       <button data-model="Qwen3-1.7B-q4f16_1-MLC" class="secondary">Standard brain <span>Qwen3 1.7B · about 1 GB</span></button>
       <button data-model="Qwen3-4B-q3f16_1-MLC" class="secondary" id="custom-4b" hidden>Smarter brain <span>Opal's own build of Qwen3 4B · about 1.9 GB · experimental</span></button>
       <button data-model="Qwen3-0.6B-q4f16_1-MLC" class="secondary">Lighter brain <span>Qwen3 0.6B · about 400 MB</span></button>
@@ -687,6 +688,9 @@
         <input id="nvidia-key" type="password" placeholder="NVIDIA key" autocapitalize="off">
         <p class="muted">The biggest free open models, like Nemotron Ultra, through OpenRouter. Paste a free key from openrouter.ai (no card needed). Opal uses them for hard problems, second opinions and when Groq's allowance runs out, about 50 times a day. Add $10 of credit to your OpenRouter account once (free models don't spend it) and the allowance becomes 1,000 a day, so the biggest one answers every chat. Free models may keep what's sent to them.</p>
         <input id="router-key" type="password" placeholder="OpenRouter key" autocapitalize="off">
+        <p class="muted">Opal-2, the on-phone brain that learns from your chats, is kept private on your Hugging Face account. Paste a read key from huggingface.co › Settings › Access Tokens so this iPhone can download her. It stays on this iPhone.</p>
+        <input id="hf-key" type="password" placeholder="Hugging Face key" autocapitalize="off">
+        <label class="toggle"><span>Learn from my chats<small>Once a week, your chats go to a private dataset on your Hugging Face account, and Opal-2 is retrained on the replies you kept (only from open brains whose terms allow it, never Gemini or Llama, and never your redos). Locked chats, photos and files stay on this iPhone. Needs a key with write access.</small></span><input type="checkbox" id="learn-chats"></label>
       </div>
 
       <h3>Usage</h3>
