@@ -139,7 +139,7 @@ def export(model, rows):
         def forward(self, input_ids, attention_mask, token_type_ids):
             return self.m(input_ids=input_ids, attention_mask=attention_mask, token_type_ids=token_type_ids).last_hidden_state
 
-    sample = tok(["a short example", "and a slightly longer one to set the shapes"], padding=True, return_tensors="pt")
+    sample = tok(["a short example", "and a slightly longer one to set the shapes"], padding=True, return_token_type_ids=True, return_tensors="pt")
     names = ["input_ids", "attention_mask", "token_type_ids"]
     args = tuple(sample[n] for n in names)
     axes = {n: {0: "batch_size", 1: "sequence_length"} for n in names + ["last_hidden_state"]}
@@ -158,7 +158,7 @@ def export(model, rows):
         sess = ort.InferenceSession(f"{OUT}/onnx/{name}.onnx", providers=["CPUExecutionProvider"])
         got = []
         for t in texts:  # one at a time, as the phone does, so padding can't hide a mistake
-            enc = tok([t], truncation=True, max_length=512, return_tensors="np")
+            enc = tok([t], truncation=True, max_length=512, return_token_type_ids=True, return_tensors="np")
             h = sess.run(None, {n: enc[n].astype(np.int64) for n in names})[0][:, 0]  # BGE uses the first token
             got.append(h[0] / np.linalg.norm(h[0]))
         agreement[name] = float(np.mean(np.sum(np.array(got) * want, axis=1)))
@@ -183,7 +183,7 @@ def main():
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm"], check=True)
         subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchaudio"])
         subprocess.run([sys.executable, "/kaggle/temp/imperial/training/kaggle/recall_kernel.py", "generate"], check=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "sentence-transformers==6.2.0", "datasets", "onnx", "onnxruntime"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "sentence-transformers[train]==6.2.0", "accelerate>=1.1.0", "datasets", "onnx", "onnxruntime"], check=True)
 
     import torch
     from datasets import Dataset
