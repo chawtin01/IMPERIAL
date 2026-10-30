@@ -44,7 +44,7 @@
 <body>
 <main>
   <h1>Opal test bench</h1>
-  <p class="lead">Every brain answers the same everyday tasks: reminders, calendar, lists, advice, venting, book questions, coding and maths.
+  <p class="lead">Every brain answers the same everyday tasks: reminders, calendar, lists, advice, venting, book questions, a whole novel, memories that change, coding and maths.
     Each answer is scored by automatic checks and marked by a judge model, out of 100.</p>
 
   <h2>Latest score for each brain</h2>
@@ -68,7 +68,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const tone = (n) => (n >= 80 ? "good" : n >= 60 ? "mid" : "bad");
 const day = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-const name = (r) => `${r.brain}${r.prompt === (r.brain.startsWith("hf:") ? "compact" : "full") ? "" : " @" + r.prompt}`;
+const name = (r) => `${r.brain}${r.prompt === (r.brain.startsWith("hf:") ? "compact" : "full") ? "" : " @" + r.prompt}${r.arch === "baseline" ? " · before mind.js" : ""}`;
 const loaded = {};
 let runs = [], current = null;
 
@@ -110,7 +110,7 @@ async function render() {
   const list = current.tasks.filter((t) => !show || (show === "weak" ? t.score < 70 : before[t.id] && Math.abs(t.score - before[t.id].score) >= 10));
   $("tasks").innerHTML = list.map((t) => {
     const b = before[t.id], d = b ? Math.round(t.score - b.score) : null;
-    return `<article class="task"><header><div><span class="brain">${esc(t.id)}</span> <span class="sub">${esc(t.category)} · ${t.seconds}s</span></div>
+    return `<article class="task"><header><div><span class="brain">${esc(t.id)}</span> <span class="sub">${esc(t.category)} · ${t.seconds}s${t.steps?.length ? ` · ${esc(t.steps.join(" → "))}` : ""}</span></div>
       <div><span class="score ${tone(t.score)}">${t.score}</span>${d ? `<span class="delta ${d > 0 ? "good" : "bad"}">${d > 0 ? "+" : ""}${d}</span>` : ""}</div></header>
       <pre>${esc(t.error ? "Error: " + t.error : t.reply || "(no reply)")}</pre>
       <ul class="checks">${t.checks.map(([n, ok]) => `<li class="${ok ? "" : "no"}">${esc(n)}</li>`).join("")}</ul>

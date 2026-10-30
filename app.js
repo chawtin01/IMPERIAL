@@ -1,6 +1,7 @@
 import { instructions, aboutUser } from "./persona.js";
 import { readFile, isPhoto, saveFileText, loadFileText, deleteFileText, allFileTexts } from "./files.js";
 import { runPython } from "./python.js";
+import { strategyFor, COMPUTE_NOTE, noteFact, factsFrom, pickMemories, memoryText, pickPassages, READ_AGAIN } from "./mind.js";
 import { wakeInfo, listenForWake } from "./wake.js";
 import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventFile, imageUrl, nearby, placeName, distanceKm, read, rainAhead, findPlace } from "./tools.js";
 
@@ -9,8 +10,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.2.0";
-const BUILD = 154;
+const APP_VERSION = "2.3.0";
+const BUILD = 155;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -754,7 +755,7 @@ const OPAL_1_TOOLS = `Tools (reply with only the tool line, and the app sends ba
 [[remind: what | YYYY-MM-DD HH:MM]] [[event: title | YYYY-MM-DD HH:MM | duration | place]]
 [[list: add | list | item, item]] [[recall: what to look for]]
 [[deep: the whole problem]] hands a genuinely hard problem to a much bigger brain.`;
-function opal1Prompt() {
+function opal1Prompt(query = "") {
   const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const pad = (n) => String(n).padStart(2, "0");
@@ -766,7 +767,7 @@ function opal1Prompt() {
     `\nComing days: ${week.map((d) => `${DAYS[d.getDay()].slice(0, 3)} ${iso(d)}`).join(", ")}.`;
   const f = currentFeeling();
   if (f && !f.gone) text += `\nYour current mood: ${f.emotion}.`;
-  if (memories.length) text += `\nWhat you know about the user:\n${memories.slice(-8).map((m) => `- ${m}`).join("\n")}`;
+  text += memoryText(pickMemories(memoryFacts(), query, { max: 8, dated: false, past: pastMemories }), { compact: true });
   if (store.get("tools", true)) text += `\n${OPAL_1_TOOLS}`;
   return text;
 }
@@ -777,11 +778,13 @@ function opal1Prompt() {
 // the free allowance, so keeping the unchanging part first and identical makes most of each request free.
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
-  if (!serverModel && isOpalBrain(store.get("readyModel", null))) return opal1Prompt();
+  if (!serverModel && isOpalBrain(store.get("readyModel", null))) return opal1Prompt(query);
   let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   text += ABOUT_APP;
-  text += aboutUser(memories, store.get("custom", ""));
+  // Who the user is and what's relevant now, newest facts winning, rather than every memory every time.
+  text += memoryText(pickMemories(memoryFacts(), query, { max: serverModel ? 30 : 12, past: pastMemories }));
+  text += aboutUser([], store.get("custom", ""));
   if (protocols.length) text += "\n\nThe user's protocols. When they say one's name (with or without the word \"protocol\"), carry out its steps in order, using a tool for each step that needs one, then report back like a crisp status report:\n" +
     protocols.map((p) => `- ${p.name} protocol: ${p.steps}`).join("\n");
   if (opalRules.length) text += `\n\nChanges you promised the user you'd make, which they agreed to (always follow them):\n${opalRules.map((r) => `- ${r}`).join("\n")}`;
@@ -982,9 +985,14 @@ async function answerTurn(text, { hidden = false } = {}) {
     else if (server && !server.long) server = { ...server, model: store.get("visionModel", null) || server.model };
   }
 
-  // Bigger tasks get a short plan first, so Opal works through them a tool at a time, then a check of her answer.
-  const plan = server && !voiceOn && !current.rehearsal && store.get("tools", true) && store.get("agent", true)
-    && (deep || MULTI_STEP.test(text)) ? await makePlan(text, trailStep) : null;
+  // How much work goes round the brain for this message (mind.js): bigger tasks get a short plan first, so Opal
+  // works through them a tool at a time; sums are worked out with a tool; and plans, sums and questions about the
+  // user's files get a second look before they're shown.
+  const agent = server && !voiceOn && !current.rehearsal && store.get("tools", true) && store.get("agent", true);
+  const strategy = strategyFor(text, { files: filesRelevant(current, text), deep });
+  if (agent && strategy.compute) messages[0].content += COMPUTE_NOTE;
+  const plan = agent && strategy.plan ? await makePlan(text, trailStep) : null;
+  const verify = !!plan || (agent && strategy.verify);
   if (plan) messages[0].content += `\n\nYour plan for this request. Work through it one tool at a time, skip any step that turns out not to be needed, and answer once you have what you need:\n${plan.map((p, i) => `${i + 1}. ${p}`).join("\n")}`;
   const toolNotes = []; // what each tool found, for checking the answer
   let checked = false;
@@ -1277,11 +1285,13 @@ async function answerTurn(text, { hidden = false } = {}) {
         call = { name: "image", arg: `${text}. ${described}`.slice(0, 800) };
       }
       if (!call) {
-        // A planned task's answer is checked by a second brain once. If it finds real problems, Opal fixes them.
-        if (plan && !checked && visible(raw).trim()) {
+        // A planned task's answer, sums and answers from the user's files are checked by a second brain once.
+        // If it finds real problems, Opal fixes them.
+        if (verify && !checked && visible(raw).trim()) {
           checked = true;
           const checkRow = trailStep("Checking my answer");
-          const problems = await checkAnswer(text, toolNotes, visible(raw).trim());
+          const shown = strategy.files ? [`The parts of the user's files you were shown:\n${chatFilesContext(current.files, 6000, text).slice(-6000)}`] : [];
+          const problems = await checkAnswer(text, [...toolNotes, ...shown], visible(raw).trim());
           checkRow.classList.replace("live", "done");
           if (problems) {
             checkRow.textContent = "Checked my answer: fixing it";
@@ -1366,10 +1376,12 @@ async function answerTurn(text, { hidden = false } = {}) {
         result = "Done. The picture appears under your reply. Say in one short sentence what you made, and offer to change it. Don't include any link.";
       } else if (call.name === "read" && !/^https?:\/\//i.test(call.arg)) {
         // Brains sometimes try to "open" a shared file with the web reader. Hand them the file instead.
-        const name = call.arg.replace(/^file:\s*/i, "").trim().toLowerCase();
+        // [[read: file | what to look for]] searches the file again for that, so a question needing two parts gets both.
+        const [named, want] = call.arg.replace(/^file:\s*/i, "").split("|").map((x) => x.trim());
+        const name = named.toLowerCase();
         const file = (current.files ?? []).find((f) => f.name.toLowerCase() === name || f.name.toLowerCase().includes(name) || name.includes(f.name.toLowerCase()));
         result = file
-          ? `Text of "${file.name}":\n${excerpts(fileText(file), server?.long ? LONG_ROOM : 8000, text)}`
+          ? `Text of "${file.name}":\n${excerpts(fileText(file), server?.long ? LONG_ROOM : server ? 12000 : 2000, want || text)}`
           : "That isn't a web address. The text of the user's shared files is already in your instructions, so answer from it.";
       } else {
         result = await runTool(call, serverBrain());
@@ -1711,29 +1723,16 @@ function chatFilesContext(files, room, query = "") {
     }
     const seen = Math.round((share / full.length) * 100) || "under 1";
     text += `\n\nFile "${file.name}" is long (about ${Math.round(full.length / 5.5).toLocaleString()} words), so you're only shown about ${seen}% of it: ` +
-      `its opening and the passages that best match the question. If asked about the whole thing, say honestly that you can only see parts of it.\n` +
+      `its opening and the passages that best match the question. If asked about the whole thing, say honestly that you can only see parts of it. ${READ_AGAIN(file.name)}\n` +
       excerpts(full, share, query);
   }
   return text;
 }
 
-// Picks the opening of a long text, then the passages sharing the most words with the query, in document order.
-function excerpts(full, room, query) {
-  const size = 1500;
-  const chunks = [];
-  for (let i = 0; i < full.length; i += size) chunks.push({ at: i, text: full.slice(i, i + size) });
-  const words = [...new Set(query.toLowerCase().match(/[a-z0-9']{4,}/g) ?? [])];
-  const score = (c) => { const t = c.text.toLowerCase(); return words.reduce((n, w) => n + (t.split(w).length - 1), 0); };
-  const picked = new Set([0]);
-  const ranked = chunks.map((c, i) => ({ i, s: score(c) })).filter((c) => c.s > 0).sort((a, b) => b.s - a.s);
-  for (const { i } of ranked) {
-    if ((picked.size + 1) * size > room) break;
-    picked.add(i);
-  }
-  return [...picked].sort((a, b) => a - b).map((i) => {
-    const c = chunks[i];
-    return `[From about ${Math.round((c.at / full.length) * 100)}% of the way through]\n${c.text}`;
-  }).join("\n[…]\n").slice(0, room + 400);
+// The file's map (chapters and who's in each), then the passages that best match the query, in document order (mind.js).
+// scores, when given, rank the passages by meaning as well as by their words.
+function excerpts(full, room, query, scores = null) {
+  return pickPassages(full, room, query, scores);
 }
 
 // The phone brain only has room for about 1,000 tokens, so trim what it's sent to fit.
@@ -1813,8 +1812,6 @@ async function proModels(reader) {
 }
 
 // ---------- Planning and checking ----------
-// Requests with several parts, or that need looking things up and weighing them, get a plan of a few steps first.
-const MULTI_STEP = /\b(compare|comparison|research|find out|look into|plan (a|my|the|out)|itinerary|step[- ]by[- ]step|pros and cons|work out|figure out|investigate|which (one|is better|should)|versus|vs\.?|best \w+ (for|to)|and (then|also)|as well as|break (it|this) down)\b/i;
 
 // The Groq brain that plans and checks: a different one from the brain answering where possible, for a fresh eye.
 async function agentBrain() {
@@ -3017,14 +3014,14 @@ function dropSignOff(text) {
 function offerToRemember(bubble, facts) {
   if (store.get("autoMemory", true)) {
     for (const fact of facts) {
-      addMemory(fact);
+      const retired = addMemory(fact);
       const box = document.createElement("div");
       box.className = "suggest";
-      box.innerHTML = `<span class="muted">Remembered: <strong></strong></span><button class="save">Undo</button>`;
+      box.innerHTML = `<span class="muted">Remembered: <strong></strong><em></em></span><button class="save">Undo</button>`;
       box.querySelector("strong").textContent = fact;
+      if (retired.length) box.querySelector("em").textContent = ` (instead of ${retired.map((r) => `"${r.text}"`).join(", ")})`;
       box.querySelector(".save").onclick = () => {
-        const i = memories.lastIndexOf(fact);
-        if (i >= 0) { memories.splice(i, 1); store.set("memories", memories); renderMemories(); }
+        undoMemory(fact, retired);
         box.remove();
       };
       bubble.querySelector(".brain").before(box);
@@ -3045,15 +3042,42 @@ function offerToRemember(bubble, facts) {
   }
 }
 
-function addMemory(text) {
+// Each memory keeps when it was noted (memoryMeta), and a new fact retires the ones it replaces: "Moved to York"
+// retires "Lives in Leeds". Retired facts become the user's past (pastMemories), shown in Settings › Memory.
+let memoryMeta = store.get("memoryMeta", {}); // {text: {at, source}}
+let pastMemories = store.get("pastMemories", []); // [{text, at, until, by, why}]
+const memoryFacts = () => factsFrom(memories, memoryMeta);
+function addMemory(text, source = "chat") {
   text = text.trim();
-  if (!text) return;
-  memories.push(text);
+  if (!text) return [];
+  const { store: next, retired } = noteFact({ facts: memoryFacts(), past: pastMemories }, text, Date.now(), source);
+  memories = next.facts.map((f) => f.text);
+  memoryMeta = Object.fromEntries(next.facts.map((f) => [f.text, { at: f.at, source: f.source }]));
+  pastMemories = next.past;
   store.set("memories", memories);
+  store.set("memoryMeta", memoryMeta);
+  store.set("pastMemories", pastMemories);
+  for (const r of retired) log(`Memory replaced: "${r.text}" by "${text}"`);
+  renderMemories();
+  return retired;
+}
+
+// Takes a new fact back out and puts back what it replaced.
+function undoMemory(fact, retired = []) {
+  memories = memories.filter((m) => m !== fact);
+  for (const r of retired) {
+    if (!memories.includes(r.text)) memories.push(r.text);
+    memoryMeta[r.text] = { at: r.at, source: r.source };
+  }
+  pastMemories = pastMemories.filter((p) => !retired.some((r) => r.text === p.text && r.until === p.until));
+  store.set("memories", memories);
+  store.set("memoryMeta", memoryMeta);
+  store.set("pastMemories", pastMemories);
   renderMemories();
 }
 
 function renderMemories() {
+  renderPastMemories();
   const ul = $("memories");
   ul.replaceChildren();
   memories.forEach((m, i) => {
@@ -3066,13 +3090,37 @@ function renderMemories() {
     span.onblur = () => {
       const text = span.textContent.trim();
       if (!text) return li.querySelector("button").click();
-      if (text !== memories[i]) { memories[i] = text; store.set("memories", memories); }
+      if (text !== memories[i]) {
+        memoryMeta[text] = { at: Date.now(), source: "user" };
+        memories[i] = text;
+        store.set("memories", memories);
+        store.set("memoryMeta", memoryMeta);
+      }
     };
     span.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); span.blur(); } };
     li.querySelector("button").onclick = () => {
       memories.splice(i, 1);
       store.set("memories", memories);
       renderMemories();
+    };
+    ul.append(li);
+  });
+}
+
+// Facts that a newer one replaced, newest first. They only come back when the user asks about their past.
+function renderPastMemories() {
+  const ul = $("past-memories");
+  ul.replaceChildren();
+  $("past-head").hidden = !pastMemories.length;
+  pastMemories.slice(0, 30).forEach((p) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span><s></s><small></small></span><button aria-label="Delete">✕</button>`;
+    li.querySelector("s").textContent = p.text;
+    li.querySelector("small").textContent = ` replaced by "${p.by}"${p.until > 1e11 ? `, ${new Date(p.until).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}`;
+    li.querySelector("button").onclick = () => {
+      pastMemories = pastMemories.filter((x) => x !== p);
+      store.set("pastMemories", pastMemories);
+      renderPastMemories();
     };
     ul.append(li);
   });
@@ -8360,7 +8408,7 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   if (busy) { controller?.abort(); engine?.interruptGenerate(); } else send($("input").value);
 };
-$("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-input").value); $("memory-input").value = ""; };
+$("memory-form").onsubmit = (e) => { e.preventDefault(); addMemory($("memory-input").value, "user"); $("memory-input").value = ""; };
 $("custom").onchange = () => store.set("custom", $("custom").value);
 $("speak").onchange = () => store.set("speak", $("speak").checked);
 $("sounds").onchange = () => store.set("sounds", $("sounds").checked);

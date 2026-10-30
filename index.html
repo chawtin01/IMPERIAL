@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="IMPERIAL">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=154">
+  <link rel="stylesheet" href="style.css?v=155">
 </head>
 <body>
   <!-- Shown while the app starts -->
@@ -352,6 +352,8 @@
         <label class="toggle"><span>Remember automatically<small>Opal saves lasting facts you tell her straight away, with an Undo. Turn off to approve each one.</small></span><input type="checkbox" id="auto-memory"></label>
         <form id="memory-form"><input id="memory-input" placeholder="Add something Opal should know"><button>Add</button></form>
         <ul id="memories"></ul>
+        <p id="past-head" class="muted notes-head" hidden>No longer true: facts a newer one replaced. Opal only brings these up when you ask about your past.</p>
+        <ul id="past-memories"></ul>
         <p class="muted notes-head">Opal's own notes: running jokes, opinions she's shared and your history together.</p>
         <ul id="opal-notes"></ul>
         <label class="toggle"><span>Remember why<small>When a chat goes quiet, Opal notes each decision you made in it and the reason, and brings them back in later chats on the same subject.</small></span><input type="checkbox" id="why-memory"></label>
@@ -786,7 +788,7 @@
       };
       retry.after(repair);
     };
-    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=154").catch(failed); };
+    const start = () => { document.getElementById("gate").hidden = true; import("./app.js?v=155").catch(failed); };
     const owned = () => { window.ownerUnlocked = true; start(); };
     if (!OWNER.length) start();
     else {

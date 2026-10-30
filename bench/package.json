@@ -1,0 +1,9 @@
+{
+  "name": "imperial-opal-bench",
+  "private": true,
+  "type": "module",
+  "description": "Only for ranking passages by meaning in the test bench (BENCH_MEANING=1). The bench runs without it.",
+  "dependencies": {
+    "@huggingface/transformers": "3.5.1"
+  }
+}

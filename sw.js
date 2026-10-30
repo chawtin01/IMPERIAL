@@ -1,11 +1,11 @@
 // Caches the app shell so IMPERIAL opens offline. The model itself is cached by WebLLM.
-const CACHE = "imperial-v154";
+const CACHE = "imperial-v155";
 // Where the page keeps the notification service's address, so a push can fetch its words.
 const PUSH = "imperial-push";
 // Libraries the app loads from jsDelivr. Their addresses carry a version, so a saved copy never goes stale,
 // and keeping them is what lets IMPERIAL start with no signal.
 const LIBS = "imperial-libs";
-const SHELL = ["./", "index.html", "style.css", "app.js", "persona.js", "tools.js", "files.js", "python.js", "wake.js", "manifest.webmanifest",
+const SHELL = ["./", "index.html", "style.css", "app.js", "mind.js", "persona.js", "tools.js", "files.js", "python.js", "wake.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/JosefinSans.woff2"];
 
 self.addEventListener("install", (e) => {

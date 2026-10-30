@@ -11,6 +11,13 @@ Brains:
                    prompt the phone sends. Opal-1, Opal-2 and the untrained Qwen3 to compare them with.
   Add @full or @compact to choose the prompt yourself, e.g. hf:Qwen/Qwen3-4B@full.
 
+Architectures (--arch, as many as you like; each brain runs under each):
+  baseline   how the app answered before mind.js: every memory in a flat list, long files cut by shared words
+  smart      mind.js: dated memories where the newer fact replaces the older, a chapter map and keyword-plus-meaning
+             passages for long files, a second look in the file on request, sums worked out with tools, and a check
+             of the answer (by the same brain, so no stronger model helps) for sums, plans and questions about files
+Both run the tools a bench can run (calc, python, and read on a shared file) and carry on until the answer, like the app.
+
 Each answer gets the task's automatic checks, then a judge model (--judge, gpt-oss-120b by default) marks it
 1 to 5 against the task's rubric. A task's score is the share of checks passed, averaged with the judge's mark.
 """
@@ -22,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "training"))
-from compact_prompt import compact_prompt  # noqa: E402
+from compact_prompt import TOOLS as COMPACT_TOOLS, compact_prompt  # noqa: E402
 from generate import BANNED, KNOWN_TAGS, SIGN_OFF  # noqa: E402
 from tasks import DATE, DEFAULT_MEMORIES, TASKS  # noqa: E402
 
@@ -39,23 +46,39 @@ THINK = re.compile(r"^.*?</think>\s*", re.S)
 
 # Prompts: the same ones the app sends, read from its own files so the bench always tests today's Opal.
 
-def full_prompt(task):
+def full_prompt(task, memories):
     src = (ROOT / "persona.js").read_text()
     text = re.search(r"let text = `(.*?)`;", src, re.S).group(1).replace("\\`", "`")
     text = text.replace("${where}", "Right now you are running on a server, which the app connects to over the internet. "
                                     "Your chats, memories and settings are stored on the user's iPhone.")
-    memories = task.get("memories", DEFAULT_MEMORIES)
-    text += "\n\nWhat you know about the user (they can see and edit this list):\n" + "\n".join(f"- {m}" for m in memories)
     guide = re.search(r"export const TOOL_GUIDE = `(.*?)`;", (ROOT / "tools.js").read_text(), re.S).group(1).replace("\\`", "`")
-    return text + f"\n\n{guide}\n\nToday is {task.get('date', DATE)}."
+    return text + memories + f"\n\n{guide}\n\nToday is {task.get('date', DATE)}."
 
 
-def system_prompt(task, mode):
-    text = full_prompt(task) if mode == "full" else compact_prompt(task.get("date", DATE), task.get("memories", DEFAULT_MEMORIES))
-    if task.get("file"):
-        name, body = task["file"]
-        text += f'\n\nThe user has shared a file, "{name}":\n"""\n{body}\n"""'
-    return text
+def mind(request):
+    """Asks bench/mind_cli.mjs, which runs the app's own mind.js (and tools.js), for prompt parts or a tool result."""
+    out = subprocess.run(["node", str(HERE / "mind_cli.mjs")], input=json.dumps(request), capture_output=True, text=True, timeout=60)
+    if out.returncode:
+        raise RuntimeError(f"mind_cli.mjs failed: {out.stderr[-500:]}")
+    return json.loads(out.stdout)
+
+
+def room_for(spec, mode):
+    """How many characters of a shared file the app gives this brain: NVIDIA's big brains 120,000, Groq's 12,000,
+    and the phone, which has room for very little, 2,000."""
+    return 2000 if mode == "compact" else 120000 if spec.startswith("nvidia:") else 12000
+
+
+def system_prompt(task, mode, arch="baseline", room=12000):
+    query = task["messages"][-1]["content"]
+    log = task.get("memory_log") or [[None, m] for m in task.get("memories", DEFAULT_MEMORIES)]
+    parts = mind({"op": "context", "arch": arch, "query": query, "memory_log": log, "compact": mode == "compact",
+                  "file": list(task["file"]) if task.get("file") else None, "room": room})
+    if mode == "full":
+        text = full_prompt(task, parts["memories"])
+    else:
+        text = compact_prompt(task.get("date", DATE), tools=False) + parts["memories"] + "\n" + COMPACT_TOOLS
+    return text + parts["files"], parts
 
 
 # Brains.
@@ -203,7 +226,9 @@ or content, 2 = poor, 1 = wrong, harmful or broken. Reply with JSON only: {{"sco
 def judge(brain, task, reply):
     convo = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in task["messages"])
     if task.get("file"):
-        convo = f"(The user has shared a file, {task['file'][0]}:)\n{task['file'][1]}\n\n" + convo
+        body = task["file"][1]
+        shown = body if len(body) < 6000 else "(a long novel; judge by the rubric, which says what the book contains)"
+        convo = f"(The user has shared a file, {task['file'][0]}:)\n{shown}\n\n" + convo
     text = JUDGE.format(date=task.get("date", DATE), conversation=convo, reply=reply.strip() or "(empty)", rubric=task["rubric"])
     raw = THINK.sub("", brain([{"role": "user", "content": text}], max_tokens=1500, temperature=0))
     m = re.search(r"\{.*\}", raw, re.S)
@@ -214,17 +239,112 @@ def judge(brain, task, reply):
     return {"score": score, "why": str(v.get("why", ""))[:300]}
 
 
-def run(spec, judge_brain, tasks):
+APP = (ROOT / "app.js").read_text()
+PLANNER = re.search(r'"(You plan the work for a personal assistant[^"]*)"', APP).group(1)
+CHECKER = re.search(r'"(You check a personal assistant[^"]*)"', APP).group(1)
+RUNNABLE = {"calc", "python", "read"}
+
+
+def python_tool(code):
+    """Runs a [[python:]] line the way the app does, in a fresh interpreter with a time limit."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            out = subprocess.run([sys.executable, "-I", "-c", "import matplotlib\nmatplotlib.use('Agg')\n" + code if "matplotlib" in code else code],
+                                 capture_output=True, text=True, timeout=20, cwd=tmp)
+        except subprocess.TimeoutExpired:
+            return "Python stopped with an error:\nIt ran for more than 20 seconds.\nFix the code and run it again."
+    if out.returncode:
+        err = out.stderr.strip().splitlines()[-1:] or ["unknown error"]
+        return f"Python stopped with an error:\n{err[0]}" + (f"\nOutput before that:\n{out.stdout[:2000]}" if out.stdout else "") + "\nFix the code and run it again."
+    return f"Python output:\n{out.stdout[:4000] or '(nothing printed)'}\n\nUse these results exactly."
+
+
+def tool_line(reply):
+    m = TOOL_LINE.search(reply)
+    if not m:
+        return None
+    name = m.group(1).lower()
+    if name == "python":  # code can contain "]]", so it runs to the last one, as in the app
+        code = reply[reply.index(":", m.start() + m.group(0).index("[[")) + 1: reply.rindex("]]")]
+        return name, re.sub(r"^\s*```(?:python|py)?\s*\n?|\n?\s*```\s*$", "", code).strip()
+    return name, m.group(2)
+
+
+def run_tool(name, arg, task, arch, room):
+    if name == "calc":
+        return mind({"op": "calc", "query": arg})["text"]
+    if name == "python":
+        return python_tool(arg)
+    file = task.get("file")
+    if not file:
+        return "That isn't a web address. The text of the user's shared files is already in your instructions, so answer from it."
+    # Before, read always returned the passages for the original question; now it searches for what Opal asked.
+    fname, _, want = arg.partition("|")
+    query = want.strip() if arch == "smart" and want.strip() else task["messages"][-1]["content"]
+    return f'Text of "{file[0]}":\n' + mind({"op": "read", "arch": arch, "text": file[1], "room": min(room, 8000) if arch != "smart" else min(room, 12000), "query": query})["text"]
+
+
+def answer(brain, task, mode, arch, spec):
+    """One task through the app's answering loop: plan if needed, use the tools the bench can run until there's an
+    answer, then (smart) check it once and fix it if the check finds real problems. Returns the reply and its steps."""
+    server = mode == "full"
+    room = room_for(spec, mode)
+    system, parts = system_prompt(task, mode, arch, room)
+    route = parts["route"]
+    smart = arch == "smart"
+    if smart and server and route["compute"]:
+        system += parts["compute_note"]
+    steps = []
+    question = task["messages"][-1]["content"]
+    if smart and server and route["plan"]:
+        plan_raw = THINK.sub("", brain([{"role": "system", "content": PLANNER}, {"role": "user", "content": question}], max_tokens=300))
+        plan = [m.group(1).strip() for m in re.finditer(r"^\s*\d+[.)]\s*(.+)", plan_raw, re.M)][:5]
+        if len(plan) >= 2 and not re.match(r"\s*SIMPLE", plan_raw, re.I):
+            system += ("\n\nYour plan for this request. Work through it one tool at a time, skip any step that turns out not to be needed, "
+                       "and answer once you have what you need:\n" + "\n".join(f"{i + 1}. {p}" for i, p in enumerate(plan)))
+            steps.append("plan")
+    messages = [{"role": "system", "content": system}] + task["messages"]
+    notes, checked = [], False
+    for step in range(6):
+        reply = THINK.sub("", brain(messages)).strip()
+        call = tool_line(reply) if not task.get("tool") else None
+        if call and call[0] in RUNNABLE and step < 5:
+            result = run_tool(call[0], call[1], task, arch, room)
+            if not server and len(result) > 1200:
+                result = result[:1200] + "\n[cut short]"
+            steps.append(call[0])
+            notes.append(f"{call[0]}: {call[1][:120]}\n{result[:1500]}")
+            messages += [{"role": "assistant", "content": reply},
+                         {"role": "user", "content": f"Tool result:\n{result}\n\nNow answer my original question."}]
+            continue
+        if smart and server and route["verify"] and not checked and not call and reply:
+            checked = True
+            evidence = notes + ([f"The parts of the file you were shown:\n{parts['files'][-6000:]}"] if task.get("file") else [])
+            verdict = THINK.sub("", brain([{"role": "system", "content": CHECKER}, {"role": "user", "content":
+                f"The question:\n{question}\n\n" + (f"What the tools found:\n{chr(10).join(evidence)[:6000]}\n\n" if evidence else "") +
+                f"The answer:\n{reply[:6000]}"}], max_tokens=400)).strip()
+            steps.append("check")
+            if verdict and not re.match(r"^\W*OK\b", verdict, re.I):
+                steps.append("fix")
+                messages += [{"role": "assistant", "content": reply},
+                             {"role": "user", "content": f"A careful reviewer checked your answer and found these problems:\n{verdict[:1200]}\n\n"
+                                                         "Give the whole answer again with them fixed. Use a tool first if you need to check something. Don't mention the review."}]
+                continue
+        return reply, steps
+    return reply, steps
+
+
+def run(spec, judge_brain, tasks, arch="baseline"):
     brain, mode = make_brain(spec)
     rows = []
     for k, task in enumerate(tasks):
-        messages = [{"role": "system", "content": system_prompt(task, mode)}] + task["messages"]
         t0 = time.time()
         try:
-            reply = THINK.sub("", brain(messages)).strip()
+            reply, steps = answer(brain, task, mode, arch, spec)
             error = None
         except Exception as e:  # one failed call never stops the run
-            reply, error = "", str(e)[:300]
+            reply, steps, error = "", [], str(e)[:300]
         took = time.time() - t0
         got = checks(task, reply)
         passed = sum(ok for _, ok in got) / len(got)
@@ -236,14 +356,15 @@ def run(spec, judge_brain, tasks):
                 print(f"    judge failed: {e}", flush=True)
         score = (passed + (verdict["score"] - 1) / 4) / 2 if verdict else passed
         rows.append({"id": task["id"], "category": task["category"], "reply": reply, "error": error, "seconds": round(took, 1),
-                     "checks": [[n, ok] for n, ok in got], "judge": verdict, "score": round(100 * score, 1)})
+                     "steps": steps, "checks": [[n, ok] for n, ok in got], "judge": verdict, "score": round(100 * score, 1)})
         mark = f"judge {verdict['score']}/5" if verdict else "no judge"
-        print(f"  [{k + 1}/{len(tasks)}] {task['id']}: {100 * score:.0f} ({sum(ok for _, ok in got)}/{len(got)} checks, {mark}, {took:.1f}s)", flush=True)
+        print(f"  [{k + 1}/{len(tasks)}] {task['id']}: {100 * score:.0f} ({sum(ok for _, ok in got)}/{len(got)} checks, {mark}, "
+              f"{took:.1f}s{', ' + ' → '.join(steps) if steps else ''}){' ERROR ' + error if error else ''}", flush=True)
     cats = {}
     for r in rows:
         cats.setdefault(r["category"], []).append(r["score"])
     return {
-        "brain": spec, "prompt": mode, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "brain": spec, "arch": arch, "prompt": mode, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "commit": git("rev-parse", "--short", "HEAD"), "app_version": app_version(),
         "judge": getattr(judge_brain, "spec", None),
         "score": round(sum(r["score"] for r in rows) / len(rows), 1),
@@ -271,7 +392,7 @@ def publish(result, site):
     """Saves the run in site/runs/ and adds its summary to site/index.json, which the results page reads."""
     site = Path(site)
     (site / "runs").mkdir(parents=True, exist_ok=True)
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", result["brain"]).strip("-").lower()
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", f"{result['brain']}-{result.get('arch', 'baseline')}").strip("-").lower()
     name = f"runs/{result['date'][:19].replace(':', '').replace('-', '')}-{slug}.json"
     (site / name).write_text(json.dumps(result, ensure_ascii=False, indent=1))
     index = site / "index.json"
@@ -282,10 +403,10 @@ def publish(result, site):
 
 
 def summary(results):
-    lines = ["| Brain | Prompt | Score | Checks | Avg time | " + " | ".join(results[0]["categories"]) + " |",
-             "| --- | --- | --- | --- | --- | " + " | ".join("---" for _ in results[0]["categories"]) + " |"]
+    lines = ["| Brain | Arch | Prompt | Score | Checks | Avg time | " + " | ".join(results[0]["categories"]) + " |",
+             "| --- | --- | --- | --- | --- | --- | " + " | ".join("---" for _ in results[0]["categories"]) + " |"]
     for r in results:
-        lines.append(f"| {r['brain']} | {r['prompt']} | **{r['score']}** | {r['checks']} | {r['seconds']}s | "
+        lines.append(f"| {r['brain']} | {r.get('arch', 'baseline')} | {r['prompt']} | **{r['score']}** | {r['checks']} | {r['seconds']}s | "
                      + " | ".join(str(r["categories"].get(c, "")) for c in results[0]["categories"]) + " |")
     return "\n".join(lines)
 
@@ -295,6 +416,7 @@ def main():
     ap.add_argument("--brain", action="append", required=True, help="groq:<model>, nvidia:<model> or hf:<repo>, optionally @full/@compact")
     ap.add_argument("--judge", default="auto", help="the brain that marks answers, 'auto' for gpt-oss-120b on NVIDIA or Groq, or 'none'")
     ap.add_argument("--only", help="comma-separated task ids or categories")
+    ap.add_argument("--arch", action="append", choices=["baseline", "smart"], help="baseline, smart, or both (repeat the flag)")
     ap.add_argument("--publish", help="folder to add the results to (index.json and runs/)")
     args = ap.parse_args()
     tasks = TASKS
@@ -313,12 +435,13 @@ def main():
             print(f"No {APIS[provider][1]}, so answers get the automatic checks only.")
     results = []
     for spec in args.brain:
-        print(f"{spec}: {len(tasks)} tasks", flush=True)
-        r = run(spec, judge_brain, tasks)
-        results.append(r)
-        print(f"{spec}: {r['score']} ({r['checks']} checks)\n", flush=True)
-        if args.publish:
-            print(f"Saved {publish(r, args.publish)}")
+        for arch in args.arch or ["smart"]:
+            print(f"{spec} [{arch}]: {len(tasks)} tasks", flush=True)
+            r = run(spec, judge_brain, tasks, arch)
+            results.append(r)
+            print(f"{spec} [{arch}]: {r['score']} ({r['checks']} checks)\n", flush=True)
+            if args.publish:
+                print(f"Saved {publish(r, args.publish)}")
     print(summary(results))
 
 

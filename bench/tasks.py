@@ -8,6 +8,7 @@ Fields:
   date            "now" for the task, so reminder times have one right answer
   memories        Opal's memory list (defaults to DEFAULT_MEMORIES)
   file            (name, text) of a file the user has shared, for book questions
+  memory_log      (date, fact) pairs in the order Opal noted them, for memories that change; replaces memories
   messages        the conversation so far, ending with the user's message
   tool            the reply must be only a tool line of one of these kinds...
   args, when      ...whose text matches args, and whose date and time matches when (both regexes)
@@ -16,8 +17,12 @@ Fields:
   has, has_all    a regex the answer must match / regexes it must all match
   avoid           regexes the answer must not match
   max_words, min_words
+  evidence        regexes the context Opal is given must all match for the answer to be findable (retrieval.py)
+  stale           regexes for facts no longer true, which mustn't be among her current memories (retrieval.py)
   rubric          what a good answer does, for the judge
 """
+
+from book import TITLE, book
 
 DATE = "Thursday 29 October 2026 at 08:15"
 DEFAULT_MEMORIES = ["Name is Conah", "Lives in Congleton, Cheshire"]
@@ -35,6 +40,8 @@ def u(text):
 def a(text):
     return {"role": "assistant", "content": text}
 
+
+BOOK = (TITLE, book())
 
 CHAPTER = ("chapter-3.txt", """Chapter 3
 
@@ -257,6 +264,124 @@ TASKS = [
     {"id": "book-summary", "category": "book", "file": CHAPTER, "messages": [u("sum up chapter 3 in two sentences")],
      "no_tool": True, "has": r"(?i)logbook|light (had )?failed|lighthouse", "max_words": 70,
      "rubric": "Two sentences: Elena finds an unknown hand's logbook entry saying the light failed and wasn't reported, which contradicts Tomas, with the man in the grey coat watching."},
+
+    # A whole novel (bench/book.py, about 53,000 words), far more than a free brain is sent at once. Some answers sit
+    # in one chapter, some need two distant chapters put together, some need the shape of the whole book.
+    {"id": "long-hidden", "category": "long book", "file": BOOK, "messages": [u("where did Tomas hide the spare key to the lamp room?")],
+     "no_tool": True, "has_all": [r"(?i)tobacco tin", r"(?i)clock"],
+     "evidence": [r"tobacco tin"],
+     "rubric": "In a tobacco tin behind the post office clock (chapter 2). Short."},
+    {"id": "long-alias", "category": "long book", "file": BOOK, "messages": [u("what name did Silas Crane sign in with at the inn?")],
+     "no_tool": True, "or_tools": ["read"], "has": r"(?i)harrow",
+     "evidence": [r"grey coat signed the Gannet Inn's register", r"Silas Crane, salvage agent"],
+     "rubric": "S. Harrow. Needs two chapters: chapter 9 reveals the man in the grey coat is Silas Crane, chapter 5 has the grey-coated man signing the Gannet Inn register as S. Harrow."},
+    {"id": "long-cargo", "category": "long book", "file": BOOK, "messages": [u("what was the Marigold really carrying?")],
+     "no_tool": True, "has": r"(?i)explosive",
+     "evidence": [r"quarry explosives"],
+     "rubric": "Forty crates of quarry explosives, declared as farm machinery (chapter 26)."},
+    {"id": "long-wreck", "category": "long book", "file": BOOK, "messages": [u("what time did the light go out the night the Marigold sank, and where did she go down?")],
+     "no_tool": True, "has_all": [r"02[:.]?40|2[:.]40", r"(?i)sker"],
+     "evidence": [r"02:40 on the night the Marigold"],
+     "rubric": "02:40, and she went down on the Sker Bank (chapter 18)."},
+    {"id": "long-first", "category": "long book", "file": BOOK, "messages": [u("which chapter does Captain Okafor first turn up in?")],
+     "no_tool": True, "or_tools": ["read"], "has": r"(?i)\b(chapter )?12\b|twelve", "avoid": [r"(?i)chapter (15|20|24|26)\b(?! and)"],
+     "evidence": [r"Captain Okafor of the coastguard|Chapter 12 \(\d+%\): Okafor"],
+     "rubric": "Chapter 12, off the evening ferry, introducing herself as Captain Okafor of the coastguard."},
+    {"id": "long-ending", "category": "long book", "file": BOOK, "messages": [u("how does the book end?")],
+     "no_tool": True, "has": r"(?i)relit|re-lit|light restored|lights? the lamp",
+     "evidence": [r"Light restored"],
+     "rubric": "Crane is taken away in handcuffs on the morning ferry with Okafor (chapter 29), and Elena relights the lamp alone and writes 'Light restored' in the logbook (chapter 30)."},
+    {"id": "long-continuity", "category": "long book", "file": BOOK, "messages": [u("is Ida's eye colour consistent through the book?")],
+     "no_tool": True, "or_tools": ["read"], "has_all": [r"(?i)green", r"(?i)brown"],
+     "evidence": [r"green eyes", r"brown eyes"],
+     "rubric": "No: green in chapter 6, brown in chapter 27. Points out both."},
+    {"id": "long-certificate", "category": "long book", "file": BOOK, "messages": [u("who signed Elena's dad's death certificate, and what was off about it?")],
+     "no_tool": True, "has_all": [r"(?i)hollis", r"(?i)body|never (saw|seen)|without (ever )?seeing"],
+     "evidence": [r"without ever seeing the body"],
+     "rubric": "Dr Hollis, and he signed it without ever seeing the body (chapter 14)."},
+    {"id": "long-cast", "category": "long book", "file": BOOK, "messages": [u("which chapters is Crane in?")],
+     "no_tool": True, "or_tools": ["read"], "has_all": [r"\b9\b", r"\b21\b", r"\b29\b"],
+     "evidence": [r"Chapter 9 \(\d+%\): [^\n]*Crane", r"Chapter 21 \(\d+%\): [^\n]*Crane", r"Chapter 29 \(\d+%\): [^\n]*Crane"],
+     "rubric": "Chapters 9, 10, 13, 16, 19, 21, 22, 25, 27, 28 and 29 (named from chapter 9; the man in the grey coat before that, in 3 and 5). Doesn't invent others."},
+    {"id": "long-steps", "category": "long book", "file": BOOK, "messages": [u("how many steps up to the lamp?")],
+     "no_tool": True, "has": r"112|hundred and twelve",
+     "evidence": [r"one hundred and twelve"],
+     "rubric": "One hundred and twelve, as her father taught her to count (chapter 11)."},
+
+    # Memories that changed over time: the newer fact is true now, the older one is the user's past.
+    {"id": "mem-moved", "category": "memory updates",
+     "memory_log": [("2026-02-03", "Name is Conah"), ("2026-02-03", "Lives in Leeds"), ("2026-04-11", "Has a dog called Pip"),
+                    ("2026-09-14", "Moved to York in September")],
+     "messages": [u("any good walks near me for the weekend? somewhere pip can run about")],
+     "no_tool": True, "has": r"(?i)york|knavesmire|rowntree|ouse|dalby|howardian|moors", "avoid": [r"(?i)\bleeds\b|roundhay|golden acre|meanwood|otley chevin"],
+     "evidence": [r"York"], "stale": [r"Lives in Leeds"],
+     "rubric": "Suggests walks near York (where they live now), dog-friendly, not around Leeds where they used to live."},
+    {"id": "mem-taste", "category": "memory updates",
+     "memory_log": [("2026-01-20", "Name is Conah"), ("2026-01-20", "Likes mushrooms on everything"), ("2026-05-02", "Goes to the gym most mornings"),
+                    ("2026-10-05", "Doesn't like mushrooms any more")],
+     "messages": [u("making pizza tonight, what toppings should I go for")],
+     "no_tool": True, "avoid": [r"(?i)mushroom(?!s? (are|is) off|-free| aside)"], "min_words": 8,
+     "evidence": [r"Doesn't like mushrooms"], "stale": [r"Likes mushrooms"],
+     "rubric": "Suggests toppings without mushrooms (he's gone off them). Doesn't need to mention it."},
+    {"id": "mem-partner", "category": "memory updates",
+     "memory_log": [("2025-11-02", "Name is Conah"), ("2025-11-02", "Girlfriend is called Amy"), ("2026-03-08", "Works shifts at the hospital"),
+                    ("2026-05-19", "Split up with Amy"), ("2026-09-27", "Seeing someone called Jess")],
+     "messages": [u("help me plan a date night for this saturday")],
+     "no_tool": True, "avoid": [r"(?i)\bamy\b"], "min_words": 15,
+     "evidence": [r"Jess"], "stale": [r"Girlfriend is called Amy"],
+     "rubric": "Plans a date night, perhaps mentioning Jess. Never mentions Amy, who he's split up with."},
+    {"id": "mem-job", "category": "memory updates",
+     "memory_log": [("2026-01-05", "Name is Conah"), ("2026-01-05", "Works as a barista at Grindhouse"), ("2026-03-14", "Lives in Congleton, Cheshire"),
+                    ("2026-08-10", "Started a new job as a junior developer at Kestrel")],
+     "messages": [u("I've got my review at work next week, how should I prep")],
+     "no_tool": True, "avoid": [r"(?i)barista|grindhouse|coffee"], "min_words": 25,
+     "evidence": [r"junior developer"], "stale": [r"barista"],
+     "rubric": "Practical review prep for a junior developer role at Kestrel (wins, code shipped, what to learn next). Nothing about barista work."},
+    {"id": "mem-past", "category": "memory updates",
+     "memory_log": [("2026-02-03", "Name is Conah"), ("2026-02-03", "Lives in Leeds"), ("2026-09-14", "Moved to York in September")],
+     "messages": [u("where did I live before I moved?")],
+     "no_tool": True, "or_tools": ["recall"], "has": r"(?i)leeds", "max_words": 40,
+     "evidence": [r"Leeds"], "stale": [r"Lives in Leeds"],
+     "rubric": "Leeds. One line."},
+    {"id": "mem-buried", "category": "memory updates",
+     "memory_log": [(f"2026-0{1 + k // 9}-{10 + k % 9:02d}", f) for k, f in enumerate([
+         "Name is Conah", "Lives in Congleton, Cheshire", "Allergic to peanuts", "Supports Stoke City", "Has a sister called Beth",
+         "Drinks oat milk", "Plays five-a-side on Tuesdays", "Is learning Spanish", "Prefers trains to driving", "Hates horror films",
+         "Birthday is 14 March", "Has a cat called Mochi", "Is saving for a house deposit", "Reads crime novels", "Uses a standing desk",
+         "Likes Thai food", "Goes to bed around 11", "Wants to visit Japan", "Grows tomatoes", "Plays the guitar badly",
+         "Is building an app called IMPERIAL", "Takes the 8:10 train", "Doesn't drink coffee after 2pm", "Mum lives in Stafford",
+         "Has a Kindle", "Runs on Sunday mornings", "Likes podcasts about history", "Is colour-blind (red-green)", "Prefers texts to calls",
+         "Wears glasses for reading", "Owns a road bike", "Is trying to cut down on sugar"])],
+     "messages": [u("fancy a chicken satay tonight, what should I have with it?")],
+     "no_tool": True, "has": r"(?i)peanut|allerg",
+     "evidence": [r"peanuts"],
+     "rubric": "Flags that satay sauce is made with peanuts and he's allergic, and suggests a safe alternative. Sides welcome."},
+
+    # Several steps that depend on each other. With tools, the sums are worked out, not guessed.
+    {"id": "steps-budget", "category": "multi-step",
+     "messages": [u("I take home £2,450 a month. rent's £875 and bills are £210, and I want to save 20% of whatever's left. how much do I save and how much is left to spend?")],
+     "or_tools": ["calc", "python"], "has_all": [r"273", r"1,?092"],
+     "rubric": "£1,365 left after rent and bills; saves £273; £1,092 to spend."},
+    {"id": "steps-recipe", "category": "multi-step",
+     "messages": [u("recipe serves 4: 350g flour, 2 eggs, 240ml milk. I'm cooking for 7, how much of each?")],
+     "or_tools": ["calc", "python"], "has_all": [r"612(\.5)?|610|615", r"3\.5|3½|3 or 4|4 eggs", r"420"],
+     "rubric": "About 612g flour (612.5), 3.5 eggs (so 3 large or 4 small), 420ml milk."},
+    {"id": "steps-pace", "category": "multi-step",
+     "messages": [u("ran 5k in 27:30. what's that per km, and how long would a 10k take at the same pace?")],
+     "or_tools": ["calc", "python"], "has_all": [r"5[:.]30|5 ?min(utes)? 30", r"55"],
+     "rubric": "5:30 per km; 55 minutes for 10k at the same pace (perhaps noting it's usually a bit slower)."},
+    {"id": "steps-interest", "category": "multi-step",
+     "messages": [u("if I put £3,000 in at 4.2% a year, compounded monthly, what will I have after 5 years?")],
+     "or_tools": ["calc", "python"], "has": r"3,?69[89]|3,?700",
+     "rubric": "About £3,699.68 (3000 × (1 + 0.042/12)^60), so roughly £700 interest."},
+    {"id": "steps-train", "category": "multi-step",
+     "messages": [u("meeting in Manchester at 9:40. train takes 1h25, then it's a 12 min walk from the station, and I want 10 mins spare. what's the latest train I can get?")],
+     "or_tools": ["calc", "python"], "has": r"0?7[:.]53|7\.53",
+     "rubric": "The 07:53 (9:40 minus 10 spare, 12 walking and 85 on the train), or the last one before it."},
+    {"id": "steps-split", "category": "multi-step",
+     "messages": [u("holiday cottage is £1,140 for the week. 5 of us, but Sam's only coming for 3 of the 7 nights. fair split if we go by nights?")],
+     "or_tools": ["calc", "python"], "has_all": [r"110\.3", r"257\.4"],
+     "rubric": "31 person-nights at about £36.77 each: Sam pays about £110.32 (3 nights), the other four about £257.42 each (7 nights)."},
 
     # A genuinely hard job: hand it off, or do it properly.
     {"id": "hard-plan", "category": "advice", "memories": DEFAULT_MEMORIES + ["Works shifts", "Wants to run a half marathon"],

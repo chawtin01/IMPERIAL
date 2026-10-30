@@ -201,6 +201,11 @@ progress::-webkit-progress-value { background: var(--opal); border-radius: 3px; 
 .suggest span { flex: 1; }
 .suggest .save { color: var(--opal-bright); font-weight: 600; }
 .suggest .skip { color: var(--muted); }
+#past-memories { list-style: none; padding: 0; margin: 0; }
+#past-memories li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+#past-memories li span { flex: 1; }
+#past-memories li small { font-size: 12px; }
+#past-memories li button { color: var(--muted); }
 #memories li span[contenteditable]:focus { outline: none; border-bottom: 1px solid var(--opal-deep); }
 #usage-meter { width: 100%; }
 
