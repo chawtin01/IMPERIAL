@@ -1,0 +1,118 @@
+# Opal Cloud: trains Opal's LoRA adapter on Mistral 7B (training/kaggle/train_cloud_kernel.py) on Kaggle's free GPU,
+# keeps a private copy on Hugging Face, uploads it to Cloudflare Workers AI and deploys the worker that serves it
+# (server/brain-worker.js) as an OpenAI-compatible server brain.
+# Needs KAGGLE_USERNAME, KAGGLE_KEY, HF_TOKEN and a CLOUDFLARE_API_TOKEN that also has Workers AI: Edit.
+name: Opal Cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      real_chats:
+        description: Include the real chats from the private Kaggle dataset opal-1-private
+        type: boolean
+        default: true
+      collect_only:
+        description: Only collect the last training run (if this workflow timed out waiting)
+        type: boolean
+        default: false
+      deploy_only:
+        description: Skip training and serve the adapter already on Hugging Face
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      real_chats: {type: boolean, default: true}
+      collect_only: {type: boolean, default: false}
+      deploy_only: {type: boolean, default: false}
+
+env:
+  ADAPTER_REPO: Chawtin01/Opal-Cloud
+  WORKER: opal-brain
+
+jobs:
+  cloud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CF: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN || secrets.CLOUDFARE_TOKEN || secrets.CLOUDFARE_API_KEY || secrets.CLOUDFLARE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in
+        run: |
+          case "$KAGGLE_KEY" in KGAT_*) echo "KAGGLE_API_TOKEN=$KAGGLE_KEY" >> "$GITHUB_ENV";; esac
+          echo "KAGGLE_USERNAME=$(echo "$KAGGLE_USERNAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          python -m pip install -q --upgrade kaggle huggingface_hub
+
+      - name: Send the training script to Kaggle
+        if: ${{ !inputs.collect_only && !inputs.deploy_only }}
+        run: |
+          mkdir -p kernel
+          cp training/kaggle/train_cloud_kernel.py kernel/
+          sources='[]'
+          if [ "${{ inputs.real_chats }}" = "true" ]; then sources="[\"$KAGGLE_USERNAME/opal-1-private\"]"; fi
+          cat > kernel/kernel-metadata.json <<JSON
+          {"id": "$KAGGLE_USERNAME/train-opal-cloud", "title": "Train Opal Cloud", "code_file": "train_cloud_kernel.py",
+           "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true,
+           "machine_shape": "NvidiaTeslaT4", "dataset_sources": $sources, "competition_sources": [], "kernel_sources": [], "model_sources": []}
+          JSON
+          kaggle kernels push -p kernel --accelerator NvidiaTeslaT4 || kaggle kernels push -p kernel
+
+      - name: Wait for training to finish
+        if: ${{ !inputs.collect_only && !inputs.deploy_only }}
+        run: |
+          sleep 60
+          for i in $(seq 1 330); do
+            s=$(kaggle kernels status "$KAGGLE_USERNAME/train-opal-cloud" 2>&1 | tail -1)
+            echo "$(date +%H:%M) $s"
+            case "$s" in *COMPLETE*|*complete*|*ERROR*|*error*|*CANCEL*|*cancel*) exit 0;; esac
+            sleep 60
+          done
+
+      - name: Collect the adapter and keep a private copy
+        if: ${{ !inputs.deploy_only }}
+        run: |
+          mkdir -p out
+          kaggle kernels output "$KAGGLE_USERNAME/train-opal-cloud" -p out || true
+          python3 -c "import json,sys; print(''.join(x['data'] for x in json.load(open(sys.argv[1]))))" out/*.log > out/log.txt 2>/dev/null || cp out/*.log out/log.txt
+          grep -E "Practice conversations|Real chats|Training on|trainable|loss|USER:|OPAL:|Saved|Error|error" out/log.txt | tail -80 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          test -f out/opal-cloud/adapter_model.safetensors || { echo "::error::Training didn't produce an adapter. See the log above."; tail -c 3000 out/log.txt; exit 1; }
+          python -c "from huggingface_hub import create_repo; create_repo('$ADAPTER_REPO', private=True, exist_ok=True)"
+          hf upload "$ADAPTER_REPO" out/opal-cloud . --commit-message "Opal Cloud run ${{ github.run_number }}" > /dev/null
+
+      - name: Upload the adapter to Cloudflare and serve it
+        run: |
+          if [ -z "$CF" ]; then echo "::error::Add the CLOUDFLARE_API_TOKEN repository secret first."; exit 1; fi
+          rm -rf adapter && hf download "$ADAPTER_REPO" --local-dir adapter --include "adapter_*" > /dev/null
+          api() { curl -sS -H "Authorization: Bearer $CF" "$@"; }
+          ACCOUNT=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id // empty')
+          AI="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/ai"
+          NAME="opal-cloud-${{ github.run_number }}-${{ github.run_attempt }}"
+          made=$(api -X POST "$AI/finetunes" -H "Content-Type: application/json" \
+            -d "{\"model\": \"@cf/mistral/mistral-7b-instruct-v0.2-lora\", \"name\": \"$NAME\", \"description\": \"Opal, the IMPERIAL assistant\"}")
+          LORA=$(echo "$made" | jq -r '.result.id // empty')
+          if [ -z "$LORA" ]; then
+            echo "$made" | jq '.errors'
+            echo "::error::Cloudflare wouldn't make the fine-tune. The CLOUDFLARE_API_TOKEN needs the Workers AI: Edit permission too."; exit 1
+          fi
+          for f in adapter_config.json adapter_model.safetensors; do
+            up=$(api -X POST "$AI/finetunes/$LORA/finetune-assets" -F "file_name=$f" -F "file=@adapter/$f")
+            echo "$f: $(echo "$up" | jq -c '{success, errors}')"
+            [ "$(echo "$up" | jq -r .success)" = "true" ] || { echo "::error::Cloudflare didn't take $f."; exit 1; }
+          done
+          META=$(jq -nc --arg lora "$LORA" '{main_module: "brain-worker.js", compatibility_date: "2026-10-01",
+            bindings: [{type: "ai", name: "AI"}, {type: "plain_text", name: "LORA", text: $lora}]}')
+          SCRIPTS="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/$WORKER"
+          put=$(api -X PUT "$SCRIPTS" -F "metadata=$META;type=application/json" \
+            -F "brain-worker.js=@server/brain-worker.js;filename=brain-worker.js;type=application/javascript+module")
+          echo "$put" | jq -c '{success, errors}'
+          [ "$(echo "$put" | jq -r .success)" = "true" ] || { echo "::error::Cloudflare didn't take the worker."; exit 1; }
+          api -X POST "$SCRIPTS/subdomain" -H "Content-Type: application/json" -d '{"enabled": true}' | jq -c '{success}'
+          SUB=$(api "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/subdomain" | jq -r '.result.subdomain')
+          URL="https://$WORKER.$SUB.workers.dev"
+          sleep 10
+          echo "Health: $(curl -s "$URL/health")"
+          echo "Opal Cloud is serving $NAME at $URL (model name Opal-Cloud)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -11,7 +11,7 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
 const APP_VERSION = "2.3.0";
-const BUILD = 157;
+const BUILD = 159;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -794,7 +794,7 @@ function opal1Prompt(query = "") {
 // room is how many characters of shared files Opal is given; query picks which parts of a long file.
 function systemPrompt(serverModel, room = serverModel ? 12000 : 400, query = "") {
   // Opal's own brains learned the short prompt, whether on the phone or on the Opal server.
-  if (serverModel ? /^Opal-\d/.test(serverModel) : isOpalBrain(store.get("readyModel", null))) return opal1Prompt(query);
+  if (serverModel ? /^Opal-/.test(serverModel) : isOpalBrain(store.get("readyModel", null))) return opal1Prompt(query);
   let text = instructions([], "", serverModel);
   if (store.get("tools", true)) text += `\n\n${TOOL_GUIDE}`;
   text += ABOUT_APP;
@@ -949,7 +949,10 @@ async function answerTurn(text, { hidden = false } = {}) {
   // Big writing jobs from the user's files (the next chapter of their book, say) go to Gemini Pro, which
   // reads the whole thing and writes at length, with the Flash models behind it if Pro is busy.
   const bookFiles = (current.files ?? []).length + (projects.find((x) => x.id === current.project)?.files?.length ?? 0);
-  const writing = HEAVY_WRITING.test(text) && bookFiles > 0 && longReader();
+  // Telling Opal about the book ("I've changed the story so…") is a chat, not a job: only a question or a request
+  // sends it to Gemini to read or write, otherwise the usual brain answers from the best-matching parts.
+  const asking = asksOfFiles(text);
+  const writing = asking && HEAVY_WRITING.test(text) && bookFiles > 0 && longReader();
   // With NVIDIA's big brain set up, it reads the best-matching parts of long files itself (up to BIG_ROOM).
   // Gemini still takes big writing jobs, and questions about a whole book, which need all of it at once.
   // Photos go to NVIDIA's big brains that can see, rather than Groq's small one.
@@ -959,7 +962,7 @@ async function answerTurn(text, { hidden = false } = {}) {
   const hugeServer = huge && { ...huge, model: photo ? (nvidiaBrain() ? NVIDIA_VISION[0] : longReader() ? "gemini" : ROUTER_VISION) : huge.nvidia ? nvidiaModels()[0] : (await routerModelList(huge))[0], fallback: server, seeing: !!photo };
   // Naming a big file ("in Book Two", "the manuscript") sends the question to Gemini, which reads all of it at once.
   const named = referencedFiles(text, true).filter((f) => fileText(f).length > BIG_ROOM);
-  const reader = (writing || named.length || (filesRelevant(current, text) && filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
+  const reader = asking && (writing || named.length || (filesRelevant(current, text) && filesLength(current) > room && (!huge || (filesLength(current) > BIG_ROOM && WHOLE_BOOK.test(text))))) && longReader();
   if (reader) {
     // Gemini Pro takes writing, close reading and hard questions about the files; Flash the rest, and stands in for Pro.
     const pro = writing || deep || CLOSE_READING.test(text);
@@ -1788,6 +1791,10 @@ function referencedFiles(text, here = false) {
   if (here && !seen.size && FILE_WORDS.test(text)) for (const f of current?.files ?? []) seen.set(f.name, f);
   return [...seen.values()];
 }
+// A question, or a request to read, check or write. "I've changed the ending so she lives" isn't one;
+// "what happens at the end?" and "check the timeline" are.
+const FILE_ASKS = /\?|(?:^|[.!\n]\s*)(?:what|which|where|when|who|why|how|does|did|do|is|are|can|could|would|will|please)\b|\b(?:read|check|look (?:at|for|through|over)|find|search|tell me|show me|quote|list|summari[sz]e|review|analy[sz]e|critique|compare|explain|go through|write|draft|continue|carry on)\b/i;
+const asksOfFiles = (text) => FILE_ASKS.test(text);
 const WHOLE_BOOK = /\b(whole|entire|all of (it|the|my)|every (chapter|scene|character)|throughout|continuity|timeline|character bible|summar\w*|plot holes?|consisten\w*|from start to finish)\b/i;
 function longReader() {
   const key = store.get("longKey", "").trim();
@@ -2314,8 +2321,8 @@ function renderUsage() {
 function serverBrain() {
   const url = store.get("serverUrl", "").trim().replace(/\/+$/, "");
   if (!url || !store.get("useServer", false)) return null;
-  // The Opal server on Hugging Face takes the same Hugging Face key as Settings › Bigger brains.
-  const key = store.get("serverKey", "").trim() || (/\.hf\.space$/.test(url) ? store.get("hfKey", "").trim() : "");
+  // Opal Cloud takes the same Hugging Face key as Settings › Bigger brains.
+  const key = store.get("serverKey", "").trim() || (/\/\/opal-brain\.|\.hf\.space$/.test(url) ? store.get("hfKey", "").trim() : "");
   return { url, key, model: store.get("serverModel", "").trim() || "opal" };
 }
 
