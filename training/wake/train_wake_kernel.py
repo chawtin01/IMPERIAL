@@ -256,9 +256,12 @@ def main():
     bce = torch.nn.BCEWithLogitsLoss()
 
     @torch.no_grad()
-    def score(x, batch=8192):
-        return np.concatenate([torch.sigmoid(model(torch.tensor(x[i:i + batch], device=dev).float())).squeeze(1).cpu().numpy()
+    def logits(x, batch=8192):
+        return np.concatenate([model(torch.tensor(x[i:i + batch], device=dev).float()).squeeze(1).cpu().numpy()
                                for i in range(0, len(x), batch)])
+
+    def score(x):
+        return 1 / (1 + np.exp(-logits(x)))
 
     # Hard negatives: the everyday sounds and near misses the model currently mistakes for her name, found
     # every so often and drilled hardest. This is what brings false wakes down.
@@ -295,10 +298,10 @@ def main():
     # ---------- Testing ----------
     def best_over_time(t):
         n = t.shape[1] - 15
-        return score(np.stack([t[:, i:i + 16] for i in range(n)], 1).reshape(-1, 16, 96)).reshape(len(t), n).max(1)
+        return logits(np.stack([t[:, i:i + 16] for i in range(n)], 1).reshape(-1, 16, 96)).reshape(len(t), n).max(1)
 
     p_scores, n_scores = best_over_time(T_pos), best_over_time(T_near)
-    stream = score(np.lib.stride_tricks.sliding_window_view(val, (16, 96))[:, 0])
+    stream = logits(np.lib.stride_tricks.sliding_window_view(val, (16, 96))[:, 0])
 
     def false_wakes(th):
         hits, quiet = 0, 0
@@ -310,9 +313,12 @@ def main():
         return hits / val_hours
 
     rows = []
-    for th in [0.5, 0.7, 0.8, 0.9, 0.95, 0.97, 0.98, 0.99, 0.995, 0.998, 0.999, 0.9995, 0.9999]:
+    # Bars are set on the raw scores, picked to give up a little more of her name each time: a model this sure
+    # of itself puts every bar worth trying above 0.9999, where the 0-to-1 score can't tell them apart.
+    for keep in [0.99, 0.97, 0.95, 0.92, 0.9, 0.87, 0.85, 0.82, 0.8, 0.75, 0.7, 0.6, 0.5]:
+        th = float(np.quantile(p_scores, 1 - keep))
         rows.append((th, float((p_scores >= th).mean()), false_wakes(th), float((n_scores >= th).mean())))
-        print(f"threshold {th:g}: hears {rows[-1][1]:.1%} of 'Hey Opal' from new voices, "
+        print(f"bar {th:.2f}: hears {rows[-1][1]:.1%} of 'Hey Opal' from new voices, "
               f"{rows[-1][2]:.2f} false wakes per hour, wakes for {rows[-1][3]:.1%} of near misses", flush=True)
     # The lowest bar that keeps false wakes rare (and, if it can, near misses too) hears her most often.
     fine = [r for r in rows if r[2] <= TARGET_FA_PER_HOUR]
@@ -321,7 +327,12 @@ def main():
 
     # ---------- Saving ----------
     x0 = torch.zeros(1, 16, 96)
-    cpu = torch.nn.Sequential(model.cpu(), torch.nn.Sigmoid()).eval()
+    # The saved model is shifted so the chosen bar sits at 0.5, which is what the app compares against.
+    class Shift(torch.nn.Module):
+        def forward(self, x):
+            return x - th
+
+    cpu = torch.nn.Sequential(model.cpu(), Shift(), torch.nn.Sigmoid()).eval()
     kwargs = dict(input_names=["input"], output_names=["score"], opset_version=13)
     try:
         torch.onnx.export(cpu, x0, f"{OUT}/hey_opal.onnx", dynamo=False, **kwargs)
@@ -331,7 +342,7 @@ def main():
     check = np.asarray(X_pos[:4], np.float32)
     got = np.concatenate([ort.InferenceSession(f"{OUT}/hey_opal.onnx").run(None, {"input": check[i:i + 1]})[0] for i in range(4)])
     assert np.allclose(got.ravel(), cpu(torch.tensor(check)).detach().numpy().ravel(), atol=1e-4), "ONNX export doesn't match"
-    meta = {"version": time.strftime("%Y%m%d%H%M"), "threshold": th, "recall": round(recall, 4),
+    meta = {"version": time.strftime("%Y%m%d%H%M"), "threshold": 0.5, "raw_bar": round(th, 3), "recall": round(recall, 4),
             "false_wakes_per_hour": round(fa, 3), "near_miss_wakes": round(near_rate, 4),
             "test_hours": round(val_hours, 1), "voices": len(train_voices), "positives": int(len(X_pos))}
     json.dump(meta, open(f"{OUT}/hey_opal.json", "w"), indent=1)
