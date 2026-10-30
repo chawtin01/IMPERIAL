@@ -20,6 +20,13 @@ on:
         description: Only collect the last training run (if this workflow timed out waiting)
         type: boolean
         default: false
+  # The weekly "Opal learns" workflow retrains Opal-2 with this.
+  workflow_call:
+    inputs:
+      hf_repo: {type: string, required: true}
+      base_model: {type: string, default: Qwen/Qwen3-1.7B}
+      real_chats: {type: boolean, default: true}
+      collect_only: {type: boolean, default: false}
 
 jobs:
   train:
