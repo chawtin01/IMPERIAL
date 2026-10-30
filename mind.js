@@ -43,8 +43,10 @@ function fuse(...lists) {
   }
   return out;
 }
-// How much meaning counts against keywords when ranking a file's passages. Measured with bench/retrieval.py.
-export const MEANING_WEIGHT = 0.5;
+// How much meaning counts against keywords when ranking a file's passages. Measured with bench/retrieval.py on the
+// bench's novel with MiniLM: at 0 or 0.25 the evidence was found 15 times in 16 on Groq's room, at 0.5 13, at 1 11.
+// It stays in at a quarter so a better meaning model (Opal Recall) can still lift a passage keywords miss.
+export const MEANING_WEIGHT = 0.25;
 
 // ---------- Router ----------
 // Which strategy a message needs. The brain still decides what to say; this decides how much work goes round it:

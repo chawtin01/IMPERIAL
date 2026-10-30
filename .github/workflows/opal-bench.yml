@@ -74,7 +74,7 @@ jobs:
               # Without an NVIDIA key, a pull request is scored on Groq, but only on the tasks the system round the brain
               # changes most, so it takes a small share of the free daily allowance Opal shares.
               if [ -z "$brains" ] && [ "${{ github.event_name }}" = pull_request ] && [ -n "$GROQ_API_KEY" ]; then
-                brains="groq:llama-3.3-70b-versatile"
+                brains="groq:qwen/qwen3-32b"
                 echo "only=long book,memory updates,multi-step" >> "$GITHUB_OUTPUT"
               fi
               if [ -z "$brains" ]; then echo "No NVIDIA_API_KEY secret, so this change isn't tested automatically." >> "$GITHUB_STEP_SUMMARY"; fi;;
@@ -114,7 +114,7 @@ jobs:
           echo "## What Opal is given to read, before and after mind.js" >> "$GITHUB_STEP_SUMMARY"
           BENCH_MEANING=1 python bench/retrieval.py | tee -a "$GITHUB_STEP_SUMMARY"
           # How much meaning should count against keywords: the totals at other weights, for comparison.
-          for w in 0 0.25 1; do
+          for w in 0 0.5 1; do
             echo "### Meaning weighted $w" >> "$GITHUB_STEP_SUMMARY"
             BENCH_MEANING=1 BENCH_MEANING_WEIGHT=$w python bench/retrieval.py --room 12000 --room 120000 | tail -4 | tee -a "$GITHUB_STEP_SUMMARY"
           done

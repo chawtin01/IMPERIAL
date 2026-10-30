@@ -440,8 +440,10 @@ def main():
             r = run(spec, judge_brain, tasks, arch)
             results.append(r)
             print(f"{spec} [{arch}]: {r['score']} ({r['checks']} checks)\n", flush=True)
-            if args.publish:
+            if args.publish and r["errors"] < len(tasks):
                 print(f"Saved {publish(r, args.publish)}")
+            elif args.publish:
+                print("Every task failed, so this run isn't saved.")
     print(summary(results))
 
 
