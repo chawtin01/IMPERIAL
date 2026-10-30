@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Opal test bench</title>
+<!-- The results of bench/run.py, read from the bench-results branch, which the "Opal test bench" workflow keeps. -->
+<style>
+  :root { --opal: #9d4edd; --opal-bright: #b67cf0; --bg: #000; --fg: #f2eefa; --muted: #8e8799; --line: #1f1b26;
+    --raised: #141118; --good: #3fbf7f; --mid: #e0a43a; --bad: #e5484d; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-weight: 300; letter-spacing: .2em; text-transform: uppercase; font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 32px 0 10px; }
+  p.lead { color: var(--muted); margin: 0 0 8px; max-width: 70ch; }
+  .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.on { background: var(--raised); }
+  .brain { font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .score { font-weight: 700; }
+  .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--opal); vertical-align: middle; margin-left: 8px; }
+  .good { color: var(--good); } .mid { color: var(--mid); } .bad { color: var(--bad); }
+  select { font: inherit; color: var(--fg); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; max-width: 100%; }
+  .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .task { border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  .task header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .task pre { white-space: pre-wrap; word-break: break-word; background: var(--raised); border-radius: 10px; padding: 10px 12px; margin: 10px 0;
+    font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .checks { list-style: none; padding: 0; margin: 0; font-size: 13px; columns: 2 260px; }
+  .checks li::before { content: "✓ "; color: var(--good); }
+  .checks li.no::before { content: "✗ "; color: var(--bad); }
+  .judge { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .delta { font-size: 12px; margin-left: 6px; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+  a { color: var(--opal-bright); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Opal test bench</h1>
+  <p class="lead">Every brain answers the same everyday tasks: reminders, calendar, lists, advice, venting, book questions, coding and maths.
+    Each answer is scored by automatic checks and marked by a judge model, out of 100.</p>
+
+  <h2>Latest score for each brain</h2>
+  <div class="wrap"><table id="board"></table></div>
+
+  <h2>Every run</h2>
+  <div class="wrap"><table id="history"></table></div>
+
+  <section id="detail" hidden>
+    <h2 id="detail-title"></h2>
+    <div class="tools">
+      <label>Compare with <select id="compare"><option value="">nothing</option></select></label>
+      <label>Show <select id="filter"><option value="">every task</option><option value="weak">tasks under 70</option><option value="changed">tasks that changed by 10+</option></select></label>
+    </div>
+    <div id="tasks"></div>
+  </section>
+</main>
+<script>
+const DATA = new URLSearchParams(location.search).get("data") || "https://raw.githubusercontent.com/chawtin01/imperial/bench-results/";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const tone = (n) => (n >= 80 ? "good" : n >= 60 ? "mid" : "bad");
+const day = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const name = (r) => `${r.brain}${r.prompt === (r.brain.startsWith("hf:") ? "compact" : "full") ? "" : " @" + r.prompt}`;
+const loaded = {};
+let runs = [], current = null;
+
+async function load(file) {
+  return (loaded[file] ??= fetch(DATA + file, { cache: "no-cache" }).then((r) => r.json()));
+}
+
+function rows(list, cats) {
+  return list.map((r) => `<tr data-file="${esc(r.file)}">
+    <td><div class="brain">${esc(name(r))}</div><div class="sub">${day(r.date)} · app ${esc(r.app_version)} · ${esc(r.commit)}</div></td>
+    <td><span class="score ${tone(r.score)}">${r.score}</span><span class="bar" style="width:${Math.max(2, r.score * 0.8)}px"></span></td>
+    ${cats.map((c) => (c in r.categories ? `<td class="${tone(r.categories[c])}">${r.categories[c]}</td>` : "<td class=sub>–</td>")).join("")}
+    <td class="sub">${esc(r.checks)}</td><td class="sub">${r.seconds}s</td></tr>`).join("");
+}
+
+function table(el, list) {
+  const cats = [...new Set(list.flatMap((r) => Object.keys(r.categories)))].sort();
+  el.innerHTML = `<thead><tr><th>Brain</th><th>Score</th>${cats.map((c) => `<th>${esc(c)}</th>`).join("")}<th>Checks</th><th>Time</th></tr></thead>
+    <tbody>${rows(list, cats)}</tbody>`;
+  el.querySelectorAll("tbody tr").forEach((tr) => (tr.onclick = () => showRun(tr.dataset.file)));
+}
+
+async function showRun(file) {
+  current = await load(file);
+  document.querySelectorAll("tr[data-file]").forEach((tr) => tr.classList.toggle("on", tr.dataset.file === file));
+  $("detail").hidden = false;
+  $("detail-title").textContent = `${name(current)} · ${current.score} · ${day(current.date)}${current.judge ? " · marked by " + current.judge : ""}`;
+  $("compare").innerHTML = '<option value="">nothing</option>' + runs.filter((r) => r.file !== file)
+    .map((r) => `<option value="${esc(r.file)}">${esc(name(r))} · ${r.score} · ${day(r.date)}</option>`).join("");
+  history.replaceState(null, "", "#" + file);
+  render();
+  $("detail").scrollIntoView({ behavior: "smooth" });
+}
+
+async function render() {
+  const other = $("compare").value ? await load($("compare").value) : null;
+  const before = Object.fromEntries((other?.tasks ?? []).map((t) => [t.id, t]));
+  const show = $("filter").value;
+  const list = current.tasks.filter((t) => !show || (show === "weak" ? t.score < 70 : before[t.id] && Math.abs(t.score - before[t.id].score) >= 10));
+  $("tasks").innerHTML = list.map((t) => {
+    const b = before[t.id], d = b ? Math.round(t.score - b.score) : null;
+    return `<article class="task"><header><div><span class="brain">${esc(t.id)}</span> <span class="sub">${esc(t.category)} · ${t.seconds}s</span></div>
+      <div><span class="score ${tone(t.score)}">${t.score}</span>${d ? `<span class="delta ${d > 0 ? "good" : "bad"}">${d > 0 ? "+" : ""}${d}</span>` : ""}</div></header>
+      <pre>${esc(t.error ? "Error: " + t.error : t.reply || "(no reply)")}</pre>
+      <ul class="checks">${t.checks.map(([n, ok]) => `<li class="${ok ? "" : "no"}">${esc(n)}</li>`).join("")}</ul>
+      ${t.judge ? `<div class="judge">Judge: ${t.judge.score}/5. ${esc(t.judge.why)}</div>` : ""}
+      ${b ? `<details class="judge"><summary>${esc(name(other))} said</summary><pre>${esc(b.reply)}</pre></details>` : ""}</article>`;
+  }).join("") || '<div class="empty">No tasks match.</div>';
+}
+
+$("compare").onchange = render;
+$("filter").onchange = render;
+
+load("index.json").then((list) => {
+  runs = list.slice().reverse();
+  if (!runs.length) throw new Error("empty");
+  const latest = {};
+  for (const r of runs) latest[name(r)] ??= r;
+  table($("board"), Object.values(latest).sort((a, b) => b.score - a.score));
+  table($("history"), runs);
+  const want = decodeURIComponent(location.hash.slice(1));
+  if (runs.some((r) => r.file === want)) showRun(want);
+}).catch(() => {
+  $("board").innerHTML = '<tr><td class="empty">No results yet. Run the "Opal test bench" workflow in GitHub Actions.</td></tr>';
+  $("history").innerHTML = "";
+});
+</script>
+</body>
+</html>

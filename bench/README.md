@@ -1,0 +1,25 @@
+# Opal's test bench
+
+61 everyday tasks in the shape of real use (reminders, calendar, lists, tools, maths, coding, advice, venting, chat,
+memory, questions about Opal and about a book chapter), run through any brain and scored, so each new brain or app
+version can be compared with the last. Results: **https://chawtin01.github.io/IMPERIAL/bench/**
+
+| File | What it is |
+| --- | --- |
+| `tasks.py` | The tasks, each with automatic checks and a rubric for the judge. Written fresh, never copied from real chats, because this repository is public |
+| `run.py` | Runs the tasks through brains, scores them and saves the results |
+| `index.html` | The results page, which reads the `bench-results` branch |
+
+**Scoring.** Each answer gets its task's checks (the right tool, the right day and time, the key fact, no stock sign-off,
+not too long for a nod, and so on), then gpt-oss-120b marks it 1 to 5 against the rubric. A task's score is the share of
+checks passed averaged with the judge's mark, out of 100. Tasks that only need a tool line are scored by the checks alone.
+
+**Prompts.** Brains get the prompt the app would send them: the short phone prompt from `training/compact_prompt.py` for
+`hf:` brains (Opal-1, Opal-2), and the full `persona.js` and `tools.js` prompt for server brains.
+
+**Running it.** The "Opal test bench" workflow runs by hand with any list of brains, on its own after "Train Opal-1"
+finishes, and on changes to `persona.js` or `tools.js` when there's an NVIDIA key. Locally:
+
+    python bench/run.py --brain hf:Chawtin01/Opal-1 --brain groq:llama-3.3-70b-versatile --only reminders,maths
+
+Secrets: `HF_TOKEN` for private models, `GROQ_API_KEY` and `NVIDIA_API_KEY` for server brains and the judge.
