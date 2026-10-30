@@ -44,9 +44,9 @@ NEAR = [
     "hey oval", "hey hope", "hey poll", "hey bowl", "hey people", "hey apollo", "hey opera", "hey okay", "hey o",
     "hey google", "hey siri", "hey jarvis", "hey alexa", "hey ophelia", "hey nopal", "hey dopple", "hey hopper",
     "hey hole", "hey hold on", "hey, oh well", "a opal", "the opal", "an opal ring", "my opal necklace", "okay",
-    "hello", "hey", "hey you", "hey there", "hey mabel", "hey april", "hey local", "hey pebble", "hey a pal",
+    "hello", "hey", "hey you", "hey there", "hey mabel", "hey april", "hey local", "hey pebble",
     "they hope all", "may all", "hey ho", "hey soap", "hey rope", "hey coat", "hey total", "hey mobile",
-    "eh? oh, pal", "hey, opportunity", "hey Opa", "hey chopper", "hey popular", "hey, appeal", "hey, appal",
+    "hey, opportunity", "hey Opa", "hey chopper", "hey popular", "hey, appeal", "hey oak", "hey Otto",
 ]
 
 WORDS = ("the a my your this that one two time day way people world life work home night water money house school "
@@ -234,7 +234,7 @@ def main():
     # ---------- Everyday sound: openWakeWord's 2,000 hours, already as features ----------
     acav = np.load(hf_hub_download("davidscripka/openwakeword_features", "openwakeword_features_ACAV100M_2000_hrs_16bit.npy",
                                    repo_type="dataset", local_dir=f"{TMP}/hf"), mmap_mode="r")
-    take = min(len(acav), 1_500_000)
+    take = min(len(acav), 3_000_000)
     start = random.Random(5).randrange(0, len(acav) - take + 1)
     X_acav = np.asarray(acav[start:start + take], dtype=np.float16)
     val = np.load(hf_hub_download("davidscripka/openwakeword_features", "validation_set_features.npy",
@@ -254,17 +254,35 @@ def main():
     tp, tn, tz = (torch.tensor(a, device=dev) for a in (X_pos, X_near, X_noise))
     nprng = np.random.default_rng(0)
     bce = torch.nn.BCELoss(reduction="none")
+
+    @torch.no_grad()
+    def score(x, batch=8192):
+        return np.concatenate([model(torch.tensor(x[i:i + batch], device=dev).float()).squeeze(1).cpu().numpy()
+                               for i in range(0, len(x), batch)])
+
+    # Hard negatives: the everyday sounds and near misses the model currently mistakes for her name, found
+    # every so often and drilled hardest. This is what brings false wakes down.
+    hard = torch.zeros((0, 16, 96), device=dev)
     for step in range(STEPS):
+        if step >= STEPS // 5 and step % 2500 == 0:
+            pick = np.sort(nprng.choice(len(X_acav), min(400_000, len(X_acav)), replace=False))
+            pool = np.concatenate([X_acav[pick].astype(np.float32), X_near])
+            s_ = score(pool)
+            worst = pool[np.argsort(-s_)[:20000]][np.sort(-s_)[:20000] < -0.05]
+            hard = torch.cat([hard, torch.tensor(worst, device=dev)])[-60000:]
+            print(f"step {step}: {int((s_ > 0.5).sum())} of {len(pool)} negatives still fool it, hard pool {len(hard)}", flush=True)
         a = tp[torch.randint(len(tp), (256,), device=dev)]
         b = tn[torch.randint(len(tn), (256,), device=dev)]
         z = tz[torch.randint(len(tz), (64,), device=dev)]
         c = torch.tensor(X_acav[np.sort(nprng.integers(0, len(X_acav), 1024))], device=dev).float()
-        x = torch.cat([a, b, z, c])
-        y = torch.cat([torch.ones(256, device=dev), torch.zeros(256 + 64 + 1024, device=dev)])
-        # Everyday sound counts more as training goes on, which is what keeps false wakes rare.
-        w_neg = 1 + 19 * min(1, step / (0.6 * STEPS))
-        w = torch.cat([torch.ones(256, device=dev), torch.full((320,), 2.0, device=dev), torch.full((1024,), w_neg, device=dev)])
-        loss = (bce(model(x).squeeze(1), y) * w).mean()
+        h = hard[torch.randint(len(hard), (256,), device=dev)] if len(hard) else hard
+        x = torch.cat([a, b, z, c, h])
+        y = torch.cat([torch.ones(256, device=dev), torch.zeros(len(x) - 256, device=dev)])
+        # Mistakes count more as training goes on, which is what keeps false wakes rare.
+        ramp = min(1, step / (0.6 * STEPS))
+        w = torch.cat([torch.ones(256, device=dev), torch.full((256,), 2 + 28 * ramp, device=dev), torch.full((64,), 2.0, device=dev),
+                       torch.full((1024,), 1 + 99 * ramp, device=dev), torch.full((len(h),), 100.0, device=dev)])
+        loss = (bce(model(x).squeeze(1).clamp(1e-7, 1 - 1e-7), y) * w).mean()
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -274,11 +292,6 @@ def main():
     model.eval()
 
     # ---------- Testing ----------
-    @torch.no_grad()
-    def score(x, batch=8192):
-        return np.concatenate([model(torch.tensor(x[i:i + batch], device=dev).float()).squeeze(1).cpu().numpy()
-                               for i in range(0, len(x), batch)])
-
     def best_over_time(t):
         n = t.shape[1] - 15
         return score(np.stack([t[:, i:i + 16] for i in range(n)], 1).reshape(-1, 16, 96)).reshape(len(t), n).max(1)
@@ -296,12 +309,13 @@ def main():
         return hits / val_hours
 
     rows = []
-    for th in [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 0.97, 0.99]:
+    for th in [0.5, 0.7, 0.8, 0.9, 0.95, 0.97, 0.98, 0.99, 0.995, 0.998, 0.999, 0.9995, 0.9999]:
         rows.append((th, float((p_scores >= th).mean()), false_wakes(th), float((n_scores >= th).mean())))
-        print(f"threshold {th:.2f}: hears {rows[-1][1]:.1%} of 'Hey Opal' from new voices, "
+        print(f"threshold {th:g}: hears {rows[-1][1]:.1%} of 'Hey Opal' from new voices, "
               f"{rows[-1][2]:.2f} false wakes per hour, wakes for {rows[-1][3]:.1%} of near misses", flush=True)
     # The lowest bar that keeps false wakes rare (and, if it can, near misses too) hears her most often.
-    ok = [r for r in rows if r[2] <= TARGET_FA_PER_HOUR and r[3] <= 0.1] or [r for r in rows if r[2] <= TARGET_FA_PER_HOUR]
+    fine = [r for r in rows if r[2] <= TARGET_FA_PER_HOUR]
+    ok = [r for r in fine if r[1] >= 0.8 and r[3] <= 0.1] or [r for r in fine if r[1] >= 0.8] or fine
     th, recall, fa, near_rate = ok[0] if ok else rows[-1]
 
     # ---------- Saving ----------
