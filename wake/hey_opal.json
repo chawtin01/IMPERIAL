@@ -1,0 +1,11 @@
+{
+ "version": "202610301050",
+ "threshold": 0.5,
+ "raw_bar": 13.257,
+ "recall": 0.95,
+ "false_wakes_per_hour": 0.0,
+ "near_miss_wakes": 0.0967,
+ "test_hours": 10.7,
+ "voices": 11,
+ "positives": 27000
+}
