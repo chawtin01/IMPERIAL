@@ -9,8 +9,8 @@ import { TOOL_GUIDE, parseToolCall, mightBeToolCall, runTool, parseEvent, eventF
 // a 1,024-token context (about 750 words of conversation) and small processing chunks.
 const CHAT_OPTS = { context_window_size: 1024, prefill_chunk_size: 128 };
 // The version you see. BUILD goes up with every change so phones fetch fresh files.
-const APP_VERSION = "2.2.0";
-const BUILD = 154;
+const APP_VERSION = "2.2.1";
+const BUILD = 155;
 
 // Brains we build ourselves (see .github/workflows/build-brain.yml), hosted on Hugging Face.
 const HF_USER = "";
@@ -282,23 +282,32 @@ function setupMessage(title, detail) {
   $("setup-detail").textContent = detail;
 }
 
+// iOS stops the app when the on-phone brain (about 1 GB) doesn't fit, sometimes while it loads and sometimes just
+// after. Loading it again on the next launch only crashes again, so after a crash the phone brain rests for a day
+// and a bigger brain answers. It still wakes if nothing else can answer, or when it's picked again in the brain choices.
+const PHONE_REST = 86400000;
+const phoneResting = () => store.get("phoneCrash", 0) > Date.now() - PHONE_REST;
 async function startup() {
   await collectDeviceInfo();
-  const crashed = store.get("loading", null);
-  if (crashed) {
+  // "justLoaded" is set for a short while after a load, so a crash straight after loading counts too.
+  const crashed = store.get("loading", null) ?? store.get("justLoaded", null);
+  const crashedAnswering = store.get("answering", false);
+  if (crashed || crashedAnswering) {
     store.set("loading", null);
-    log(`Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`);
-    setupMessage("Opal crashed last time",
-      "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and take a screenshot.");
-    $("diag").open = true;
-    return;
-  }
-  if (store.get("answering", false)) {
+    store.set("justLoaded", null);
     store.set("answering", false);
-    log("Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
-    setupMessage("Opal crashed while answering", "Try the lighter brain, or tap Code details and take a screenshot.");
-    $("diag").open = true;
-    return;
+    store.set("phoneCrash", Date.now());
+    log(crashed ? `Previous launch stopped while loading ${crashed} (iOS probably ran out of memory)`
+      : "Previous launch stopped while Opal was answering (iOS probably ran out of memory)");
+    // With a bigger brain to answer, open as usual and leave the phone brain resting, rather than stop on a warning.
+    if (!serverBrain() && !bigBrain()) {
+      setupMessage(crashed ? "Opal crashed last time" : "Opal crashed while answering",
+        crashed ? "Your iPhone stopped the app while loading her brain. Try the lighter brain, or tap Code details and take a screenshot."
+          : "Try the lighter brain, or tap Code details and take a screenshot.");
+      $("diag").open = true;
+      return;
+    }
+    log("The on-phone brain rests for a day, and the bigger brains answer");
   }
   const ready = store.get("readyModel", null);
   log(`Opening: server brain ${serverBrain() ? "on" : "off"}, on-phone brain ${ready ?? "not chosen"}`);
@@ -310,8 +319,11 @@ async function startup() {
     await new Promise((r) => setTimeout(r, Math.max(0, 1300 - performance.now())));
   }
   home();
-  // With no server brain, the phone brain loads behind the home screen, so the app opens straight away.
-  if (!serverBrain() && navigator.gpu) startEngine(ready, () => {}).catch((err) => log(`Couldn't wake the on-phone brain: ${err.message}`));
+  // With no other brain, the phone brain loads behind the home screen, so the app opens straight away.
+  // With NVIDIA or OpenRouter set up it only loads when they can't answer, as holding it costs a gigabyte of memory.
+  if (!serverBrain() && !bigBrain() && ready && !phoneResting() && navigator.gpu) {
+    startEngine(ready, () => {}).catch((err) => log(`Couldn't wake the on-phone brain: ${err.message}`));
+  }
 }
 
 // WebLLM downloads four 30 MB parts at a time, which crashed Safari on iPhone.
@@ -401,7 +413,10 @@ async function loadEngine(id, onProgress) {
       },
     }, CHAT_OPTS);
     store.set("readyModel", id);
+    store.set("phoneCrash", 0);
     log(`Loaded ${id}`);
+    store.set("justLoaded", id);
+    setTimeout(() => store.set("justLoaded", null), 30000);
     modelName = isOpalBrain(id) ? id.split("-q4")[0] : id.split("-q4")[0].replace("-", " ");
   } finally {
     Cache.prototype.match = originalMatch;
@@ -1984,7 +1999,13 @@ function openRouter() {
 const ROUTER_SIZES = [[/kimi-k\d/i, 1000], [/deepseek-(v\d|r\d|chat)/i, 671], [/qwen3[\d.]*-coder(?!-\d)/i, 480], [/glm-[45]/i, 355], [/minimax-m\d/i, 230], [/nemotron[\w.-]*super/i, 120]];
 let routerModels = null;
 async function routerModelList(router) {
-  if (routerModels) return routerModels;
+  if (!routerModels) await readRouterModels(router);
+  // Models that were stuck or retired lately wait their turn at the back.
+  const skip = store.get("routerSkip", {});
+  const resting = (id) => skip[id] > Date.now();
+  return [...routerModels.filter((id) => !resting(id)), ...routerModels.filter(resting)];
+}
+async function readRouterModels(router) {
   const size = (m) => Math.max(0, ...[...m.id.matchAll(/(\d+(?:\.\d+)?)b(?![a-z])/gi)].map((x) => Number(x[1])),
     ...ROUTER_SIZES.filter(([re]) => re.test(m.id)).map(([, n]) => n));
   try {
@@ -1999,7 +2020,12 @@ async function routerModelList(router) {
   }
   if (!routerModels?.length) routerModels = ["nvidia/nemotron-3-ultra-550b-a55b:free"];
   // OpenRouter's own picker, which finds whichever free model is up.
-  return (routerModels = [...routerModels, "openrouter/free"]);
+  routerModels = [...routerModels, "openrouter/free"];
+}
+function skipRouter(model, ms) {
+  const now = Date.now();
+  const skip = Object.fromEntries(Object.entries(store.get("routerSkip", {})).filter(([, until]) => until > now));
+  store.set("routerSkip", { ...skip, [model]: now + ms });
 }
 
 // Asks OpenRouter's biggest free models in turn. The daily allowance covers every free model at once,
@@ -2038,8 +2064,10 @@ async function askRouter(messages, onText, maxTokens, { only, models } = {}) {
         store.set("routerSpent", midnight.getTime());
         break;
       }
-      // A retired model: read the list again next time.
-      if (/Server replied 404/.test(err.message)) routerModels = null;
+      // A retired model: leave it out for a week and read the list again next time.
+      if (/Server replied (404|410)/.test(err.message)) { skipRouter(model, 7 * 86400000); routerModels = null; }
+      // Stuck in a queue: leave it out for an hour.
+      if (/took too long|went quiet/.test(err.message)) skipRouter(model, 3600000);
     }
   }
   throw failure ?? new Error("no free OpenRouter model answered");
@@ -2063,8 +2091,9 @@ const routerName = (model) => model === "openrouter/free" ? "an OpenRouter free 
 // NVIDIA's developer API (build.nvidia.com) lends out its biggest models free, with no card and no daily cap,
 // only about 40 requests a minute. That's enough for the biggest one to answer every chat.
 // If a model isn't on the user's account yet (NVIDIA wants some families registered first), the next is tried.
-const NVIDIA_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "mistralai/mistral-large-3-675b-instruct-2512",
-  "nvidia/llama-3.1-nemotron-ultra-253b-v1", "nvidia/nemotron-3-super-120b-a12b"];
+// Nemotron Ultra comes first for hard problems; the other two stand in for the everyday brain.
+// (Mistral Large 3 was here until NVIDIA retired it in July 2026.)
+const NVIDIA_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-super-120b-a12b", "nvidia/llama-3.1-nemotron-ultra-253b-v1"];
 function nvidiaBrain() {
   const key = store.get("nvidiaKey", "").trim();
   return key ? { url: "https://integrate.api.nvidia.com", key, router: true, nvidia: true } : null;
@@ -2096,7 +2125,8 @@ function nvidiaEveryday() {
 function nvidiaModels(thinker = store.get("deepThinking", false)) {
   const skip = store.get("nvidiaSkip", {});
   const everyday = nvidiaEveryday().slice(0, 1);
-  const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1, 2), NVIDIA_MODELS[0], ...NVIDIA_MODELS])];
+  // Ultra is slow to start and often queued, so everyday chats only reach it after the quicker ones.
+  const order = [...new Set(thinker ? [NVIDIA_MODELS[0], ...everyday, ...NVIDIA_MODELS] : [...everyday, ...NVIDIA_MODELS.slice(1), NVIDIA_MODELS[0]])];
   const ok = order.filter((id) => !(skip[id] > Date.now()));
   return ok.length ? ok : order;
 }
@@ -2128,12 +2158,11 @@ async function askSeeing(messages, onText, maxTokens) {
   throw failure ?? new Error("no brain that can see photos is set up");
 }
 
-// NVIDIA's big brains that can see photos, best first.
-const NVIDIA_VISION = ["mistralai/mistral-large-3-675b-instruct-2512", "meta/llama-4-maverick-17b-128e-instruct"];
+// NVIDIA's big brains that can see photos, best first (Gemini and OpenRouter stand behind them).
+const NVIDIA_VISION = ["meta/llama-4-maverick-17b-128e-instruct"];
 // Each brain is told which one it is, so Opal doesn't guess from what the chat says about the routing.
 const BRAIN_NAMES = {
   "nvidia/nemotron-3-ultra-550b-a55b": "NVIDIA Nemotron 3 Ultra (550B)",
-  "mistralai/mistral-large-3-675b-instruct-2512": "Mistral Large 3 (675B)",
   "nvidia/llama-3.1-nemotron-ultra-253b-v1": "NVIDIA Llama 3.1 Nemotron Ultra (253B)",
   "nvidia/nemotron-3-super-120b-a12b": "NVIDIA Nemotron 3 Super (120B)",
   "meta/llama-4-maverick-17b-128e-instruct": "Llama 4 Maverick",
@@ -2161,8 +2190,11 @@ async function askNvidia(messages, onText, maxTokens, { only, thinker, vision, m
       log(`NVIDIA ${model} failed: ${err.message}`);
       // Not on this account, or retired: leave it out for a day.
       if (/Server replied (403|404)/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 86400000 });
-      // Stuck in NVIDIA's queue: leave it out for an hour.
-      if (/took too long/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 3600000 });
+      // Stuck in NVIDIA's queue: leave it out for an hour, and OpenRouter's free copy of it too, which is as slow.
+      if (/took too long|went quiet/.test(err.message)) {
+        store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 3600000 });
+        skipRouter(`${model}:free`, 3600000);
+      }
       // Retired for good: leave it out for a year.
       if (/Server replied 410/.test(err.message)) store.set("nvidiaSkip", { ...store.get("nvidiaSkip", {}), [model]: Date.now() + 365 * 86400000 });
       if (/Server replied 401/.test(err.message)) break;
@@ -2405,11 +2437,11 @@ function replyRoom(server) {
 async function askServerOnce(server, messages, onText, maxTokens) {
   controller = new AbortController();
   // Give up on the server if it hasn't started replying within 20 seconds.
-  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes,
-  // and OpenRouter's free brains, which are big and often queued, get one.
+  // Reading a whole book takes longer before the first word, so the long-reading brain gets three minutes.
   const timeout = new AbortController();
-  // NVIDIA has other big brains to hand over to, so one stuck in a queue gets 35 seconds.
-  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.nvidia ? 35000 : server.router ? 60000 : 20000);
+  // NVIDIA has other big brains to hand over to, so one stuck in a queue gets 35 seconds. OpenRouter's get 45, as
+  // its picker stands behind them.
+  const timer = setTimeout(() => timeout.abort(new Error("Server took too long to respond")), server.long ? 180000 : server.nvidia ? 35000 : server.router ? 45000 : 20000);
   const res = await brainFetch(server, "/chat/completions", {
     method: "POST",
     signal: AbortSignal.any([controller.signal, timeout.signal]),
